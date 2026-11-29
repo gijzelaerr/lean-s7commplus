@@ -1096,6 +1096,22 @@ def testV2Session : IO Unit := do
   let early : Session := { phase := .created, sessionId := 1, sequence := 1 }
   check (early.sendV2 {} (.read read)).isNone "no data request before the session is ready"
 
+/-- Facts from the run against a CPU 1211C FW V4.5.2 configured as V4.2 (key family 01,
+    V1 SessionKey, no TLS), on 2026-11-29. -/
+def testS71200Controller : IO Unit := do
+  check (!sendsActivation .s71200) "an S7-1200 session is not activated"
+  check (sendsActivation .s71500) "an S7-1500 session is"
+  -- A two-fragment reply opens under each chain s7commplus accepts, and not when changed.
+  let keyed := Keyed.install (seqBytes 24 3 1)
+  let pieces := [hexBytes "320000004bb0000000534000000000106a1", hexBytes "a3816900150a504c4350726f6772616d"]
+  for (label, sealed) in [("state-resume", sealFragments (.stateResume keyed.sessionKey) pieces),
+      ("per-fragment", sealFragments (.independent keyed.mac) pieces),
+      ("feed-forward", sealFragments (.feedForward keyed.mac) pieces)] do
+    match keyed.openReply sealed with
+    | .ok message => check (message == joinFragments pieces) s!"{label} reply opens to its message"
+    | .error _ => throw <| IO.userError s!"{label} reply refused"
+    check (keyed.openReply (flipByte sealed 40)).toBool.not s!"{label} reply with a changed byte refused"
+
 /-- Facts from the first run against a real controller, a CPU 1512SP F-1 PN FW V2.6.1
     (key family 00, V1 SessionKey, no TLS), on 2026-11-29. -/
 def testS71500Controller : IO Unit := do
@@ -1266,4 +1282,5 @@ def main : IO Unit := do
   testRenewal
   testS71500Controller
   testV2Session
+  testS71200Controller
   IO.println "All lean-s7commplus tests passed."

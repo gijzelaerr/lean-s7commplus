@@ -269,7 +269,7 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
   let (client, setupReply) ← client.step (.setupSessionKey reply.serverSessionVersion securityKey.encode)
   Client.checkSetupReply setupReply
   let client := { client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }
-  let (client, _) ← client.step .activate
+  let client ← if sendsActivation family then pure (← client.step .activate).1 else pure client
   let client := { client with
     keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }
   let client ← match password with
@@ -285,8 +285,11 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
     (`Keyed.finishRenewal`). Otherwise the connection is closed and an error raised. -/
 def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := none) : IO Client := do
   let some (family, publicKey) := client.keyOwner | throw <| IO.userError "renewal needs a SessionKey session"
-  let read : Request := if family = .s71200 then .getVarSubstreamedV1 AttributeId.serverSessionRequest
-    else .getVarSubstreamed AttributeId.serverSessionRequest
+  -- The challenge is read with the generic layout for every family, as s7commplus
+  -- `_renewal_challenge_payload` does: a CPU 1214C FW V4.2 rejects the S7-1200
+  -- legitimation layout mid-session (s7commplus#169), and a CPU 1211C FW V4.5.2
+  -- configured as V4.2 reset the connection on it (lean-s7commplus run of 2026-11-29).
+  let read : Request := .getVarSubstreamed AttributeId.serverSessionRequest
   let (client, payload) ← client.step read
   let challenge ← orFail "renewal challenge" (decodeLegitimationChallenge payload)
   if challenge.size ≠ 20 then

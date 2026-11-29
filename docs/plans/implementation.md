@@ -12,6 +12,23 @@ bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 
 decided (lean-s7 pinned to its 0.3.0 release). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
+## Phase 11 results (a real S7-1200)
+
+A CPU 1211C (6ES7 211-1AE40-0XB0) on FW V4.5.2, configured as V4.2 in TIA Portal, speaks a V1
+SessionKey session of key family 01 without TLS. It accepted the Lean-built blob and frames, and a
+keyed read matched s7commplus. Three facts s7commplus already had made the rest work:
+
+- **No session activation for key family 01** (`sendsActivation`). With it, the first write
+  carried write id 2 where the CPU expects 1, and was refused with a fatal SystemEvent.
+- **A multi-fragment reply may chain its tags differently.** The CPU's EXPLORE reply in two
+  fragments did not open under the state-resume chain; `Keyed.openReply` now tries state-resume,
+  per-fragment and feed-forward, as s7commplus does, and `Keyed.openReply_sound` states that an
+  accepted reply is the sealing of its message under one of them.
+- **The renewal reads its challenge with the generic GetVarSubstreamed layout**, not the S7-1200
+  legitimation layout, which the CPU answered with a reset.
+
+With these the CLI browses, reads, writes (read back and restored) and renews the key on that CPU.
+
 ## Phase 10 results (a real S7-1500)
 
 The CLI ran against a CPU 1512SP F-1 PN (6ES7 512-1SK01-0AB0), FW V2.6.1, key family 00,

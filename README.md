@@ -19,7 +19,8 @@ read data blocks from an S7-1200 FW V4.7 and two S7-1500 at FW V2.9 and V4.1. PL
 key family is not supported. One real controller, a CPU
 1512SP F-1 PN on FW V2.6.1 (key family 00), has accepted a Lean-built SessionKey: the
 client browses, reads, writes and renews the key there (2026-11-29, see the plan's
-phase 10). A Lean-built legitimation answer has not met a controller yet. The
+phase 10), and so has a CPU 1211C on FW V4.5.2 configured as V4.2 (key family 01, phase
+11). A Lean-built legitimation answer has not met a controller yet. The
 [implementation plan](docs/plans/implementation.md) describes the layers, the phases,
 the results, what remains, and the open decisions.
 

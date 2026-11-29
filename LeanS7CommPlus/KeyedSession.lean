@@ -59,6 +59,14 @@ def Session.sendKeyed (session : Session) (keyed : Keyed) (request : Request) :
       { session with sequence := session.sequence + 1 }, { keyed with counters })
   else none
 
+/-- Whether a SessionKey session is activated with the address-323 SetVariable. An
+    S7-1200 (key family 01) is not: s7commplus `_sends_session_activation` leaves it out,
+    because a CPU 1215C FW V4.2 resets the connection on the next CreateObject after it
+    (s7commplus#136), and a CPU 1211C FW V4.5.2 configured as V4.2 refused the first write
+    of a session that sent it, its write id one too high (lean-s7commplus run of
+    2026-11-29). -/
+def sendsActivation (family : KeyFamily) : Bool := family != .s71200
+
 /-- An S7-1500 (key family 00) expects the write counter to continue from the session
     activation: the activation's ObjectQualifier carries its sequence number as
     KEY_QUALIFIER, and the next write-class IntegrityId is that number plus one, which is
@@ -80,9 +88,24 @@ def Keyed.skipAfterLegitimation (keyed : Keyed) (family : KeyFamily) : Keyed :=
     { keyed with counters := { read := keyed.counters.read + 1, write := keyed.counters.write + 1 } }
   else keyed
 
-/-- Check a keyed reply, possibly fragmented, and return its message. -/
+/-- Check a keyed reply, possibly fragmented, and return its message. A multi-fragment
+    reply chains its fragments' tags in one of three ways, fixed for the whole reply, as
+    s7commplus `_fragment_hmac` detects them: the state-resume chain of real S7-1500
+    firmware, tags of their own on each fragment, or PLCSIM's feed-forward chain. A CPU
+    1211C FW V4.5.2 (key family 01) did not use the state-resume chain for an EXPLORE
+    reply in two fragments (lean-s7commplus run of 2026-11-29), which s7commplus accepts.
+    Every chain is keyed with the session key, and a single fragment opens the same way in
+    all three. -/
 def Keyed.openReply (keyed : Keyed) (reply : ByteArray) : Except OpenError ByteArray :=
-  openFragments (.stateResume keyed.sessionKey) reply
+  match openFragments (.stateResume keyed.sessionKey) reply with
+  | .ok message => .ok message
+  | .error error =>
+    match openFragments (.independent keyed.mac) reply with
+    | .ok message => .ok message
+    | .error _ =>
+      match openFragments (.feedForward keyed.mac) reply with
+      | .ok message => .ok message
+      | .error _ => .error error
 
 /-! ## Where a keyed reply carries its IntegrityId
 
@@ -335,12 +358,33 @@ theorem Keyed.finishRenewal_unopened (keyed : Keyed) (newKey reply : ByteArray) 
     (h : keyed.openReply reply = .error error) : keyed.finishRenewal newKey reply = none := by
   simp [Keyed.finishRenewal, h]
 
-/-- A keyed reply is accepted only if it is exactly the state-resume sealing of the
-    message it yields. -/
+/-- A keyed reply is accepted only if it is exactly the sealing of the message it yields
+    under one of the three chains, each keyed with the session key. -/
 theorem Keyed.openReply_sound (keyed : Keyed) (reply message : ByteArray)
     (h : keyed.openReply reply = .ok message) :
     ∃ pieces, message = joinFragments pieces ∧
-      reply = sealFragments (.stateResume keyed.sessionKey) pieces :=
-  openFragments_sound _ _ _ h
+      (reply = sealFragments (.stateResume keyed.sessionKey) pieces ∨
+        reply = sealFragments (.independent keyed.mac) pieces ∨
+        reply = sealFragments (.feedForward keyed.mac) pieces) := by
+  unfold Keyed.openReply at h
+  split at h
+  · rename_i hstate
+    injection h with h
+    subst h
+    obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hstate
+    exact ⟨pieces, hmessage, .inl hreply⟩
+  · split at h
+    · rename_i hindependent
+      injection h with h
+      subst h
+      obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hindependent
+      exact ⟨pieces, hmessage, .inr (.inl hreply)⟩
+    · split at h
+      · rename_i hforward
+        injection h with h
+        subst h
+        obtain ⟨pieces, hmessage, hreply⟩ := openFragments_sound _ _ _ hforward
+        exact ⟨pieces, hmessage, .inr (.inr hreply)⟩
+      · contradiction
 
 end LeanS7CommPlus
