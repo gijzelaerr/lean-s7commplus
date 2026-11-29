@@ -33,8 +33,9 @@ PASSWORD = "secret"
 
 def cli(port: int, *args: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     # --emulator: the emulator places keyed write replies' IntegrityIds differently from
-    # a real controller of the same key family (LeanS7CommPlus.responseIntegrity).
-    prefix = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD] if KEYED else []
+    # a real controller of the same key family (LeanS7CommPlus.responseIntegrity), and its
+    # EXPLORE reply has no ExploreId before the objects, plain or keyed.
+    prefix = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD] if KEYED else ["--emulator"]
     return subprocess.run(
         [str(CLI), *prefix, *flags, "127.0.0.1", str(port), *args], capture_output=True, text=True, timeout=60, check=False
     )

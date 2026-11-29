@@ -1042,8 +1042,14 @@ def testResponseIntegrity : IO Unit := do
     "a CPU 1214C's read reply: IntegrityId, then four fill bytes"
   check (responseIntegrity .emulator .s71200 FunctionCode.getMultiVariables == .trailing 0)
     "the emulator's read reply: IntegrityId, no fill"
-  check (responseIntegrity .controller .s71500 FunctionCode.setMultiVariables == .leading)
-    "an S7-1500's write reply leads with its IntegrityId"
+  check (responseIntegrity .controller .s71500 FunctionCode.setMultiVariables == .afterBody)
+    "an S7-1500's write reply carries its IntegrityId after the body (s7commplus#248)"
+  check (responseIntegrity .controller .s71500 FunctionCode.setVariable == .afterBody)
+    "an S7-1500's SetVariable reply carries its IntegrityId after the body"
+  check (responseIntegrity .controller .s71500 FunctionCode.getVarSubstreamed == .leading)
+    "an S7-1500's GetVarSubstreamed reply still leads with its IntegrityId"
+  check (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables == .leading)
+    "the emulator keeps its own layout"
   check (responseIntegrity .controller .plcsim FunctionCode.setMultiVariables == .afterBody)
     "PLCSIM's replies carry their IntegrityId after the body"
   let readBody := "000100140002aabb0000"
@@ -1067,6 +1073,40 @@ def testResponseIntegrity : IO Unit := do
   -- an S7-1200's write reply: the return value first, the id after the body
   check (writeOk .afterBody "000005") "a CPU 1214C write reply"
   check (!writeOk .leading "000005") "stripping a leading id misreads it"
+
+/-- Facts from the first run against a real controller, a CPU 1512SP F-1 PN FW V2.6.1
+    (key family 00, V1 SessionKey, no TLS), on 2026-11-29. -/
+def testS71500Controller : IO Unit := do
+  -- EXPLORE carries its IntegrityId before five fill bytes, as s7commplus sends it.
+  check ((Request.explore 3 [233, 2521]).integrityTail == 5) "EXPLORE IntegrityId before five bytes"
+  check ((Request.read { addresses := [], form := .vlq, keyQualifier := 0 }).integrityTail == 4)
+    "other requests keep four"
+  -- The write counter continues from the activation: activation 3, first write 4.
+  let keyed : Keyed := { sessionKey := ByteArray.empty, counters := { read := 1, write := 1 } }
+  let after := keyed.continueAfterActivation .s71500 4
+  check (after.counters.write == 4 && after.counters.read == 1) "S7-1500: writes continue at 4"
+  check ((keyed.continueAfterActivation .s71200 4).counters == keyed.counters)
+    "S7-1200: counters unchanged"
+  -- The controller's reply to the renewal's SetVariable: header, then return value 0,
+  -- IntegrityId 0x0a and four zero bytes.
+  let renewalReply := hexBytes "32000004f2000000063400" ++ hexBytes "0a00000000"
+  check (setVariableAcceptedAfterBody renewalReply) "the S7-1500 renewal reply is accepted"
+  check (setVariableAcceptedFor .afterBody renewalReply) "and through the per-peer check"
+  let refused := hexBytes "32000004f20000000634" ++ hexBytes "828000" ++ hexBytes "0a00000000"
+  check (!setVariableAcceptedAfterBody refused) "a return value with the sign bit is refused"
+  -- The 16-byte SystemEvent before the renewal reply is skippable; one with a Struct is not.
+  check (systemEventSkippable (hexBytes "00000000000004a80000000000000000"))
+    "the 16-byte SystemEvent is skipped"
+  check (!systemEventSkippable (hexBytes "0000000000000334000000000000000000000017000000009d6c"))
+    "a SystemEvent with a Struct is not skipped"
+  check (systemEventSkippable (hexBytes "000000000000033400000000000000000000000501"))
+    "a SystemEvent without a Struct is an informational message"
+  -- A SystemEvent and the start of the reply in one data unit: the reply is kept.
+  let unit := hexBytes "72fe001000000000000004a8000000000000000072fe0000" ++ hexBytes "7203"
+  check (systemEventPayload? unit == some (hexBytes "00000000000004a80000000000000000"))
+    "the SystemEvent's payload"
+  check (afterSystemEvent unit == hexBytes "7203") "what follows the SystemEvent and its trailer"
+  check (systemEventPayload? (hexBytes "72030004") == none) "a V3 frame is not a SystemEvent"
 
 def testLegitimation : IO Unit := do
   check (toHex (Sha1.hash ByteArray.empty) == "da39a3ee5e6b4b0d3255bfef95601890afd80709") "SHA-1 of nothing"
@@ -1202,4 +1242,5 @@ def main : IO Unit := do
   testChallengeMarker
   testResponseIntegrity
   testRenewal
+  testS71500Controller
   IO.println "All lean-s7commplus tests passed."

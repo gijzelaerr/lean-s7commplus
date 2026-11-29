@@ -13,8 +13,10 @@ framing and IntegrityIds are proved relative to an abstract MAC and run with a
 pure-Lean HMAC-SHA256 that matches Python's `hashlib`. The V1 SessionKey handshake is
 implemented: the client builds the encrypted blob, derives the session key and
 legitimates with a password, renews the key, and the session runs live against the
-emulator. TLS and PLCSIM's key family are not supported, and no real controller has
-yet checked a Lean-built blob or answer. The
+emulator. TLS and PLCSIM's key family are not supported. One real controller, a CPU
+1512SP F-1 PN on FW V2.6.1 (key family 00), has accepted a Lean-built SessionKey: the
+client browses, reads, writes and renews the key there (2026-11-29, see the plan's
+phase 10). A Lean-built legitimation answer has not met a controller yet. The
 [implementation plan](docs/plans/implementation.md) describes the layers, the phases,
 the results, what remains, and the open decisions.
 
