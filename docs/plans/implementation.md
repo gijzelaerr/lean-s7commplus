@@ -498,8 +498,12 @@ drain, read, write, certificate, exporter) is what such a stack would have to of
 
 On hardware: `lean-s7commplus-tls-cli` reads DB1 of a CPU 1211C FW V4.7.4, a CPU 1511-1
 PN FW V2.9.9 and a CPU 1512SP F-1 PN FW V4.1.6 over `TLS_AES_256_GCM_SHA384`, the same
-bytes as s7commplus, and refuses a wrong certificate fingerprint. Not done yet: writes,
-browse and legitimation over TLS (the exporter secret is there).
+bytes as s7commplus, and refuses a wrong certificate fingerprint. Since 2026-11-29 it also
+writes (read back and restored) and browses over TLS, on a CPU 1511-1 PN FW V2.9.9 and a
+CPU 1512SP F-1 PN FW V3.0.3: a write reply carries its IntegrityId after the body before four
+zero bytes, and the EXPLORE reply has the ExploreId and IntegrityId before the objects
+(`dataBlockList`, shared with the keyed client). Not done yet: legitimation over TLS (the
+exporter secret is there).
 
 ## What remains
 
@@ -523,8 +527,8 @@ done for families 00 and 01.
 legitimation answer, an S7-1200 (family 01) and PLCSIM have not met hardware; for those
 the known-answer agreement with s7commplus is the evidence.
 
-**TLS (phase 6):** reads work over the optional `tls/` package; writes, browse and
-legitimation over TLS are next.
+**TLS (phase 6):** reads, writes and browse work over the optional `tls/` package;
+legitimation over TLS is next.
 
 **Waiting for captures:**
 

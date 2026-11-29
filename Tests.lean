@@ -1096,6 +1096,20 @@ def testV2Session : IO Unit := do
   let early : Session := { phase := .created, sessionId := 1, sequence := 1 }
   check (early.sendV2 {} (.read read)).isNone "no data request before the session is ready"
 
+/-- The data-block list of an EXPLORE reply, with and without a controller's header. -/
+def testDataBlockList : IO Unit := do
+  let tree := encodeItems [.objectStart 0x8a0e0001 2574 0 0,
+    .attribute 233 (.scalar (.wstring "Read_only".toUTF8)), .attribute 2521 (.scalar (.uint 1)), .objectEnd,
+    .objectStart 0x8a0e0002 2574 0 0,
+    .attribute 233 (.scalar (.wstring "Data_block_2".toUTF8)), .attribute 2521 (.scalar (.udint 2)), .objectEnd]
+  let expected := [(0x8a0e0001, "Read_only", 1), (0x8a0e0002, "Data_block_2", 2)]
+  check ((dataBlockList (hexBytes "00" ++ tree) false false).toOption == some expected) "the emulator's layout"
+  check ((dataBlockList (hexBytes "00" ++ hexBytes "00000001" ++ tree) true false).toOption == some expected)
+    "a controller's layout without IntegrityId"
+  check ((dataBlockList (hexBytes "00" ++ hexBytes "00000001" ++ hexBytes "06" ++ tree) true true).toOption == some expected)
+    "a controller's layout with an IntegrityId (TLS or keyed)"
+  check (dataBlockList (hexBytes "8104") true true).toBool.not "an error return value"
+
 /-- Facts from the run against a CPU 1211C FW V4.5.2 configured as V4.2 (key family 01,
     V1 SessionKey, no TLS), on 2026-11-29. -/
 def testS71200Controller : IO Unit := do
@@ -1283,4 +1297,5 @@ def main : IO Unit := do
   testS71500Controller
   testV2Session
   testS71200Controller
+  testDataBlockList
   IO.println "All lean-s7commplus tests passed."

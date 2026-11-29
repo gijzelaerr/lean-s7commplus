@@ -29,11 +29,13 @@ symbols than Lean's sysroot advertises; they resolve at run time from the system
 
 ```console
 lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read DB START SIZE
+lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write DB START HEX
+lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 browse
 ```
 
 `--pin` checks the SHA-256 fingerprint of the PLC certificate (the DER bytes); TIA Portal
 shows it, and `openssl x509 -fingerprint -sha256` prints it. `--insecure` accepts any
 certificate and warns.
 
-Not supported yet: writes, browse and legitimation (a password or a user) over TLS. PLCs
-whose protection level allows reading without legitimation can be read.
+Not supported yet: legitimation (a password or a user) over TLS. A PLC is read, written
+and browsed as far as its protection level allows without one.
