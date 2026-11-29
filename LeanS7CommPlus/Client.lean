@@ -360,42 +360,51 @@ def decodeName (utf8OrUtf16 : ByteArray) : String :=
     String.ofList (pairs bytes)
   else String.ofList (bytes.map fun byte => Char.ofNat byte.toNat)
 
-/-- The data blocks of the program: relation id, name and block number. -/
+/-- Each data-block object (class 2574) of a tree, with its name and block number. -/
+def collectDataBlocks : List Item → Option (UInt32 × String × UInt32) → List (UInt32 × String × UInt32)
+  | [], _ => []
+  | .objectStart relationId 2574 _ _ :: rest, _ => collectDataBlocks rest (some (relationId, "", 0))
+  | .attribute 233 (.scalar (.wstring name)) :: rest, some (id, _, number) =>
+    collectDataBlocks rest (some (id, decodeName name, number))
+  | .attribute 2521 (.scalar (.udint number)) :: rest, some (id, name, _) =>
+    collectDataBlocks rest (some (id, name, number))
+  -- a CPU 1512SP F-1 PN FW V2.6 sends the block number as a UINT
+  | .attribute 2521 (.scalar (.uint number)) :: rest, some (id, name, _) =>
+    collectDataBlocks rest (some (id, name, number.toUInt32))
+  | .objectEnd :: rest, some block => block :: collectDataBlocks rest none
+  | _ :: rest, current => collectDataBlocks rest current
+
+/-- The data blocks in the reply to an EXPLORE of thePLCProgram: relation id, name and
+    number. A controller follows the return value with the ExploreId (a fixed UInt32)
+    and, in a session with IntegrityIds, the IntegrityId, before the objects: a CPU
+    1512SP F-1 PN FW V2.6 answers `00 00000001 06 a1 …` (lean-s7commplus run of
+    2026-11-29; s7commplus `_parse_alarm_explore_response`). The emulator starts the
+    objects right away (`exploreHeader := false`). s7commplus 0.3.0 sends the data blocks
+    as consecutive top-level objects, later versions wrap them in thePLCProgram; every
+    tree that follows is read. -/
+def dataBlockList (payload : ByteArray) (exploreHeader integrityId : Bool) :
+    Except String (List (UInt32 × String × UInt32)) := do
+  let (returnValue, cursor) ← (Vlq.decodeUInt64 { data := payload }).mapError
+    fun error => s!"EXPLORE reply: {reprStr error}"
+  if returnValue != 0 then
+    throw s!"EXPLORE failed with return value {returnValue}"
+  let cursor ← if exploreHeader then do
+      let (_, cursor) ← cursor.readUInt32BE.mapError fun error => s!"EXPLORE id: {reprStr error}"
+      if integrityId then
+        let (_, cursor) ← (Vlq.decodeUInt32 cursor).mapError
+          fun error => s!"EXPLORE IntegrityId: {reprStr error}"
+        pure cursor
+      else pure cursor
+    else pure cursor
+  let items ← (decodeTrees cursor.remaining cursor).mapError fun error => s!"EXPLORE tree: {reprStr error}"
+  pure (collectDataBlocks items none)
+
 def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × String × UInt32)) := do
   let (client, payload) ← client.step
     (.explore ObjectId.thePlcProgram [AttributeId.objectVariableTypeName, AttributeId.blockNumber])
-  let (returnValue, cursor) ← orFail "EXPLORE reply" (Vlq.decodeUInt64 { data := payload })
-  if returnValue != 0 then
-    throw <| IO.userError s!"EXPLORE failed with return value {returnValue}"
-  -- A controller follows the return value with the ExploreId (a fixed UInt32) and, in a
-  -- keyed session, the IntegrityId, before the objects: a CPU 1512SP F-1 PN FW V2.6
-  -- answers `00 00000001 06 a1 …` (lean-s7commplus run of 2026-11-29; s7commplus
-  -- `_parse_alarm_explore_response`). The emulator starts the objects right away.
-  let cursor ← match client.peer with
-    | .emulator => pure cursor
-    | .controller =>
-      let (_, cursor) ← orFail "EXPLORE id" cursor.readUInt32BE
-      if client.keyed.isSome then
-        let (_, cursor) ← orFail "EXPLORE IntegrityId" (Vlq.decodeUInt32 cursor)
-        pure cursor
-      else pure cursor
-  -- s7commplus 0.3.0 sends the data blocks as consecutive top-level objects; later
-  -- versions wrap them in thePLCProgram. Read every tree that follows.
-  let items ← orFail "EXPLORE tree" (decodeTrees cursor.remaining cursor)
-  -- Collect each data-block object (class 2574) with its name and block number.
-  let rec collect : List Item → Option (UInt32 × String × UInt32) → List (UInt32 × String × UInt32)
-    | [], _ => []
-    | .objectStart relationId 2574 _ _ :: rest, _ => collect rest (some (relationId, "", 0))
-    | .attribute 233 (.scalar (.wstring name)) :: rest, some (id, _, number) =>
-      collect rest (some (id, decodeName name, number))
-    | .attribute 2521 (.scalar (.udint number)) :: rest, some (id, name, _) =>
-      collect rest (some (id, name, number))
-    -- a CPU 1512SP F-1 PN FW V2.6 sends the block number as a UINT
-    | .attribute 2521 (.scalar (.uint number)) :: rest, some (id, name, _) =>
-      collect rest (some (id, name, number.toUInt32))
-    | .objectEnd :: rest, some block => block :: collect rest none
-    | _ :: rest, current => collect rest current
-  pure (client, collect items none)
+  match dataBlockList payload (client.peer == .controller) client.keyed.isSome with
+  | .ok blocks => pure (client, blocks)
+  | .error message => throw <| IO.userError message
 
 def Client.close (client : Client) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs

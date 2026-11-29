@@ -1,10 +1,12 @@
 import LeanS7CommPlusTls
 
 /-!
-    lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) HOST PORT read DB START SIZE
+    lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) HOST PORT
+        (read DB START SIZE | write DB START HEX | browse)
 
-Opens an S7CommPlus session over TLS and prints the bytes read as hex. `--pin` checks
-the PLC certificate's SHA-256 fingerprint; `--insecure` accepts any certificate and says so.
+Opens an S7CommPlus session over TLS. `read` prints the bytes as hex, `write` writes hex
+bytes, `browse` prints "number name" per data block. `--pin` checks the PLC
+certificate's SHA-256 fingerprint; `--insecure` accepts any certificate and says so.
 -/
 
 open LeanS7CommPlus LeanS7CommPlus.Tls
@@ -27,14 +29,34 @@ def toHex (data : ByteArray) : String :=
   String.join (data.toList.map fun b => String.ofList [digits[(b / 16).toNat]!, digits[(b % 16).toNat]!])
 
 def usage : String :=
-  "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) HOST PORT read DB START SIZE"
+  "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) HOST PORT " ++
+    "(read DB START SIZE | write DB START HEX | browse)"
 
-def run (check : CertificateCheck) (host : String) (port db start size : Nat) : IO UInt32 := do
+inductive Command where
+  | read (db start size : Nat)
+  | write (db start : Nat) (data : ByteArray)
+  | browse
+
+def parseCommand : List String → Option Command
+  | ["read", db, start, size] => do pure (.read (← db.toNat?) (← start.toNat?) (← size.toNat?))
+  | ["write", db, start, hex] => do pure (.write (← db.toNat?) (← start.toNat?) (← parseHex hex))
+  | ["browse"] => some .browse
+  | _ => none
+
+def run (check : CertificateCheck) (host : String) (port : Nat) (command : Command) : IO UInt32 := do
   try
     let (client, description) ← TlsClient.connect host (UInt16.ofNat port) check
     IO.eprintln s!"connected over {description}"
-    let (client, data) ← client.readDb (UInt16.ofNat db) (UInt32.ofNat start) (UInt32.ofNat size)
-    IO.println (toHex data)
+    let client ← match command with
+      | .read db start size => do
+        let (client, data) ← client.readDb (UInt16.ofNat db) (UInt32.ofNat start) (UInt32.ofNat size)
+        IO.println (toHex data)
+        pure client
+      | .write db start data => client.writeDb (UInt16.ofNat db) (UInt32.ofNat start) data
+      | .browse => do
+        let (client, blocks) ← client.listDataBlocks
+        for (_, name, number) in blocks do IO.println s!"{number} {name}"
+        pure client
     client.close
     return 0
   catch error =>
@@ -51,8 +73,8 @@ def main (args : List String) : IO UInt32 := do
   let some (check, rest) := parsed | do IO.eprintln usage; return 2
   if let .insecure := check then IO.eprintln "warning: --insecure accepts any certificate"
   match rest with
-  | [host, portText, "read", dbText, startText, sizeText] =>
-    match portText.toNat?, dbText.toNat?, startText.toNat?, sizeText.toNat? with
-    | some port, some db, some start, some size => run check host port db start size
-    | _, _, _, _ => do IO.eprintln usage; return 2
+  | host :: portText :: commandArgs =>
+    match portText.toNat?, parseCommand commandArgs with
+    | some port, some command => run check host port command
+    | _, _ => do IO.eprintln usage; return 2
   | _ => do IO.eprintln usage; return 2

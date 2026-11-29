@@ -8,7 +8,8 @@ InitSSL in the clear, then the TLS handshake in COTP data units, then, inside TL
 CreateObject (V1 frame), SetupSession (V2 frame) and V2 requests with IntegrityIds and
 no HMAC (`Session.sendV2`). The frames are those s7commplus sends a CPU 1511-1 PN FW
 V2.9.9 (its debug log of 2026-11-29). The PLC's certificate is pinned by its SHA-256
-fingerprint. No legitimation yet: a PLC with a password or users is not supported.
+fingerprint. No legitimation yet: a PLC with a password or users is read, written and
+browsed only as far as its protection level allows without one.
 -/
 
 namespace LeanS7CommPlus.Tls
@@ -144,6 +145,30 @@ def TlsClient.readDb (client : TlsClient) (db : UInt16) (start size : UInt32) :
   | [.ok _] => throw <| IO.userError "read returned a value that is not a byte block"
   | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
   | _ => throw <| IO.userError "read returned no result"
+
+/-- Write `data` at `start` of data block `db`. The reply carries its IntegrityId after
+    the body and before four zero bytes (`00 00 06 00000000` from a CPU 1511-1 PN FW
+    V2.9.9, s7commplus's debug log of 2026-11-29). -/
+def TlsClient.writeDb (client : TlsClient) (db : UInt16) (start : UInt32) (data : ByteArray) :
+    IO TlsClient := do
+  let request : WriteRequest :=
+    { addresses := [ItemAddress.db db start (UInt32.ofNat data.size)],
+      values := [.scalar (.blob 0 data)], form := .vlq, keyQualifier := 0 }
+  let (client, payload) ← client.step (.write request)
+  let reply ← orFail "write reply" (decodeWithIntegrity (.trailing 4) decodeWriteReply payload)
+  if reply.returnValue != 0 then
+    throw <| IO.userError s!"write failed with return value {reply.returnValue}"
+  if let some (_, code) := reply.errors.head? then
+    throw <| IO.userError s!"write failed with PLC error {code}"
+  pure client
+
+/-- The PLC's data blocks: relation id, name and number. -/
+def TlsClient.listDataBlocks (client : TlsClient) : IO (TlsClient × List (UInt32 × String × UInt32)) := do
+  let (client, payload) ← client.step
+    (.explore ObjectId.thePlcProgram [AttributeId.objectVariableTypeName, AttributeId.blockNumber])
+  match dataBlockList payload true true with
+  | .ok blocks => pure (client, blocks)
+  | .error message => throw <| IO.userError message
 
 def TlsClient.close (client : TlsClient) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs
