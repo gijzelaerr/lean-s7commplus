@@ -168,12 +168,13 @@ def Client.step (client : Client) (request : Request) (sessionId : ByteArray →
     | throw <| IO.userError s!"reply function {reply.function} sequence {reply.sequence} does not answer request {header.function} sequence {header.sequence}"
   pure ({ client with session := next, keyed }, payload)
 
-/-- Connect, then InitSSL and CreateObject: the client and the CreateObject reply. -/
+/-- Connect, then CreateObject: the client and the CreateObject reply. No InitSSL: it
+    announces TLS, and a CPU 1511-1 PN FW V2.9.9 ends a session that sent it without
+    starting TLS (see `LeanS7CommPlus.Session`). -/
 def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat) :
     IO (Client × CreateObjectReply) := do
   let connection ← connectTransport host port timeoutMs
   let client : Client := { connection, session := Session.initial, timeoutMs }
-  let (client, _) ← client.step .initSsl
   let (client, payload) ← client.step .createObject fun payload =>
     match decodeCreateObjectReply payload with
     | .ok reply => some reply.sessionId
@@ -191,7 +192,7 @@ def Client.checkSetupReply (setupReply : ByteArray) : IO Unit := do
   if returnValue != 0 then
     throw <| IO.userError s!"SetupSession failed with return value {returnValue}"
 
-/-- Connect and open a plain V1 session: InitSSL, CreateObject, SetupSession. -/
+/-- Connect and open a plain V1 session: CreateObject, SetupSession. -/
 def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := some 5000) : IO Client := do
   let (client, reply) ← Client.create host port timeoutMs
   let (client, setupReply) ← client.step (.setupSession reply.serverSessionVersion)

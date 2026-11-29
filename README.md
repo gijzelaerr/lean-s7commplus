@@ -98,10 +98,11 @@ Implemented and proved so far:
 - **Plain V1 sessions and a client** (`LeanS7CommPlus.Session`, `LeanS7CommPlus.Client`):
   the session requests (InitSSL, CreateObject, SetupSession, reads, writes, EXPLORE),
   byte for byte those of the Python client, and the state machine that orders them.
-  `Session.send_spec`, `Session.receive_spec`, `Phase.after_spec` and
-  `Session.ready_only_after_setup`: requests go out only in their phase with increasing
-  sequence numbers, a reply is accepted only if it answers the outstanding request, and
-  data requests need a completed SetupSession. `lean-s7commplus-cli` connects to the
+  `Session.send_spec`, `Session.receive_spec`, `Phase.after_spec`,
+  `Session.initSsl_only_before_createObject` and `Session.ready_only_after_setup`:
+  requests go out only in their phase with increasing sequence numbers, a reply is
+  accepted only if it answers the outstanding request, InitSSL (sent only before TLS)
+  can only come before CreateObject, and data requests need a completed SetupSession. `lean-s7commplus-cli` connects to the
   Python emulator and reads, writes and browses data blocks.
 - **SessionKey sessions, wire layer** (`LeanS7CommPlus.SessionKey`,
   `LeanS7CommPlus.KeyedSession`): the SecurityKey struct (`decodeSecurityKey_encode`,
