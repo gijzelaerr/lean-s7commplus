@@ -1,7 +1,8 @@
 # Plan: a proved S7CommPlus implementation in Lean
 
 Status: phases 0–5 done on 2026-10-29. Decision 3 takes option (a) for SHA-256 and
-HMAC-SHA256 (pure Lean, checked against `hashlib`); TLS (phase 6) stays out of scope.
+HMAC-SHA256 (pure Lean, checked against `hashlib`). TLS (phase 6) is done since
+2026-11-29 as option (b), OpenSSL behind a C shim, in the optional `tls/` package.
 Phase 7, the V1 SessionKey handshake for families 00 and 01, is done (7a–7e); 7f,
 PLCSIM's family 03, is optional and waits for the owner. Phase 8, canonical decoding
 for the decoders that predate that rule, is done (8a–8f, 2026-11-11): every
@@ -456,11 +457,32 @@ injection for the emulator, and the public-key table shipped as data.
 
 ## Phase 6 result (TLS)
 
-Out of scope, as decision 3 stands. Lean core has no TLS, and decision 3 has not chosen
-FFI to a native library. The client speaks plain V1 only: it never sends TLS records and
-it cannot open a V2 session, which the Python client refuses without TLS too. If decision
-3 picks FFI, this phase becomes: TLS 1.3 tunnelled in COTP data after the InitSSL
-exchange, with the record layer behind the same boundary as the MAC of phase 5.
+Done on 2026-11-29 as option (b) of decision 3, kept out of the library: the optional
+`tls/` package (its own Lake package, Linux, the system OpenSSL 3) has
+
+- **`c/s7tls.c`**, OpenSSL as a TLS 1.3 client over two memory BIOs: the caller feeds the
+  records the PLC sent and drains the records to send, because the PLC carries TLS in
+  COTP data units after InitSSL. It exposes the peer certificate and the RFC 8446
+  exporter (for legitimation, not used yet). OpenSSL verifies no chain; the caller pins
+  the certificate's SHA-256 fingerprint.
+- **`LeanS7CommPlusTls.Engine`**, the `@[extern]` bindings: the trusted boundary, as the
+  MAC is for V3 frames. Nothing there is proved.
+- **`LeanS7CommPlusTls.Client`**: InitSSL in the clear, the handshake, then CreateObject
+  (V1 frame), SetupSession (V2) and V2 requests with IntegrityIds and no HMAC.
+
+The proved part is in the library: **`Session.sendV2`** sends the keyed request message
+(`Session.keyedMessage`) in a V2 frame, and `Session.sendV2_spec` states it. Its frames
+for the protection-level read and a DB read are byte-identical to s7commplus's
+(`testV2Session`). The engine was chosen over a Lean TLS stack because none fits yet: the
+three TLS PLCs negotiate TLS 1.3 with AES-GCM (`TLS_AES_256_GCM_SHA384`, and they accept
+`TLS_AES_128_GCM_SHA256`) and refuse ChaCha20-Poly1305, the only suite of
+`keithadler/tls13-lean`, which also has no exporter. The engine's interface (feed,
+drain, read, write, certificate, exporter) is what such a stack would have to offer.
+
+On hardware: `lean-s7commplus-tls-cli` reads DB1 of a CPU 1211C FW V4.7.4, a CPU 1511-1
+PN FW V2.9.9 and a CPU 1512SP F-1 PN FW V4.1.6 over `TLS_AES_256_GCM_SHA384`, the same
+bytes as s7commplus, and refuses a wrong certificate fingerprint. Not done yet: writes,
+browse and legitimation over TLS (the exporter secret is there).
 
 ## What remains
 
@@ -484,7 +506,8 @@ done for families 00 and 01.
 legitimation answer, an S7-1200 (family 01) and PLCSIM have not met hardware; for those
 the known-answer agreement with s7commplus is the evidence.
 
-**Out of scope:** TLS for V2 (phase 6).
+**TLS (phase 6):** reads work over the optional `tls/` package; writes, browse and
+legitimation over TLS are next.
 
 **Waiting for captures:**
 
@@ -1314,7 +1337,9 @@ A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.
    keeps the proofs current but slows the first live milestone.
 3. **Crypto and TLS.** *Decided 2026-10-29: plain V1 first; then option (a) for
    SHA-256 and HMAC-SHA256 (phase 5d). TLS stays out of scope; the SessionKey handshake,
-   with AES, is planned as phase 7.* Lean core has no SHA, HMAC, AES or TLS. Options for later:
+   with AES, is planned as phase 7.* *Revised 2026-11-29: TLS by option (b), OpenSSL
+   behind a C shim in the optional `tls/` package (phase 6 result).* Lean core has no SHA,
+   HMAC, AES or TLS. Options for later:
    (a) pure-Lean implementations, checked only against known-answer vectors from
    the Python code; (b) FFI to a C library (OpenSSL or mbedTLS), which gives TLS
    too but adds a native dependency; (c) stop at plain V1 and keep crypto out of

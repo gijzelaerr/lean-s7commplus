@@ -1074,6 +1074,28 @@ def testResponseIntegrity : IO Unit := do
   check (writeOk .afterBody "000005") "a CPU 1214C write reply"
   check (!writeOk .leading "000005") "stripping a leading id misreads it"
 
+/-- A V2 session over TLS: the request frames s7commplus sent a CPU 1511-1 PN FW V2.9.9
+    (its debug log of 2026-11-29), session 0x70000C88. -/
+def testV2Session : IO Unit := do
+  let session : Session := { phase := .ready, sessionId := 0x70000c88, sequence := 3 }
+  let some (protection, header, session, counters) :=
+      session.sendV2 {} (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
+    | throw <| IO.userError "protection-level read"
+  check (toHex protection == "7202003531000005860000000370000c883470000c8820040" ++
+    "18e32000004e88969001200000000896a001300896b00040000000100000000007202" ++ "0000")
+    "the V2 protection-level read is s7commplus's frame"
+  check (header.sequence == 3 && counters.read == 1 && counters.write == 0)
+    "it used read id 0"
+  let read : ReadRequest := { addresses := [ItemAddress.db 1 0 8], form := .vlq, keyQualifier := 0 }
+  let some (frame, _, _, counters) := session.sendV2 counters (.read read)
+    | throw <| IO.userError "DB read"
+  check (toHex frame == "7202003c310000054c0000000470000c88340000000001070088d0b88001049376030008" ++
+    "000004e88969001200000000896a001300896b0004000001000000007202" ++ "0000")
+    "the V2 DB read is s7commplus's frame"
+  check (counters.read == 2) "the next read id is 2"
+  let early : Session := { phase := .created, sessionId := 1, sequence := 1 }
+  check (early.sendV2 {} (.read read)).isNone "no data request before the session is ready"
+
 /-- Facts from the first run against a real controller, a CPU 1512SP F-1 PN FW V2.6.1
     (key family 00, V1 SessionKey, no TLS), on 2026-11-29. -/
 def testS71500Controller : IO Unit := do
@@ -1243,4 +1265,5 @@ def main : IO Unit := do
   testResponseIntegrity
   testRenewal
   testS71500Controller
+  testV2Session
   IO.println "All lean-s7commplus tests passed."

@@ -31,6 +31,12 @@ python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
 ```
 
+For changes to `tls/` (Linux, needs `libssl-dev` and a C compiler):
+
+```console
+cd tls && lake build
+```
+
 ## Conventions
 
 - Decoders are total `Except` functions over a bounded cursor; no panicking
