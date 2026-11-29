@@ -1,3 +1,4 @@
 /.lake/
+/tls/.lake/
 __pycache__/
 .venv*/

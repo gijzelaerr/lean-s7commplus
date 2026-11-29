@@ -253,6 +253,42 @@ theorem Session.sendKeyed_spec (session : Session) (keyed : Keyed) (request : Re
     exact ⟨hphase, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · contradiction
 
+/-! ## Sessions with IntegrityIds and no SessionKey (TLS)
+
+A V2 session over TLS (an S7-1200 from FW V4.3, an S7-1500 from FW V2.9) carries the same
+request messages as a keyed session, header then payload with the IntegrityId before
+its fill, in a plain V2 frame: TLS protects the bytes, so there is no HMAC. s7commplus
+sends a CPU 1511-1 PN FW V2.9.9 exactly these frames (its debug log of 2026-11-29). -/
+
+/-- Send `request` in a V2 session with IntegrityIds: the V2 frame, its header, and the
+    session and counters after it; `none` outside the request's phase. -/
+def Session.sendV2 (session : Session) (counters : IntegrityCounters) (request : Request) :
+    Option (ByteArray × RequestHeader × Session × IntegrityCounters) :=
+  if request.phase = session.phase then
+    let (id, next) := counters.next request.function
+    some (encodeFrame .v2 (session.keyedMessage request id), (session.frameFor request).2,
+      { session with sequence := session.sequence + 1 }, next)
+  else none
+
+/-- What a V2 send puts on the wire: the keyed request message with the IntegrityId its
+    own counter holds, in a V2 frame. Only that counter steps; the phase, header and
+    sequence number are those of a plain send. -/
+theorem Session.sendV2_spec (session : Session) (counters : IntegrityCounters) (request : Request)
+    (frame : ByteArray) (header : RequestHeader) (next : Session) (counters' : IntegrityCounters)
+    (h : session.sendV2 counters request = some (frame, header, next, counters')) :
+    request.phase = session.phase ∧ header = (session.frameFor request).2 ∧
+      frame = encodeFrame .v2 (session.keyedMessage request (counters.next request.function).1) ∧
+      counters' = (counters.next request.function).2 ∧
+      next.phase = session.phase ∧ next.sequence = session.sequence + 1 := by
+  unfold Session.sendV2 at h
+  split at h
+  · rename_i hphase
+    simp only [Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨hframe, hheader, hnext, hcounters⟩ := h
+    subst hframe hheader hnext hcounters
+    exact ⟨hphase, rfl, rfl, rfl, rfl, rfl⟩
+  · contradiction
+
 /-- A keyed frame opens under the session key to the request message, provided the
     message fits a frame with its envelope. -/
 theorem Session.sendKeyed_opens (session : Session) (keyed : Keyed) (request : Request)
