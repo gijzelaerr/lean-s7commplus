@@ -75,9 +75,11 @@ def connectTransport (host : String) (port : UInt16) (timeoutMs : Option Nat) :
 /-- The most bytes of one reassembled reply, as in the Python client. -/
 def maxReplyBytes : Nat := 16 * 1024 * 1024
 
-/-- Receive ISO data units until they hold a whole, possibly fragmented, message. -/
-def receiveMessage (connection : Transport.Connection) (timeoutMs : Option Nat) : IO ByteArray := do
-  let mut buffer ← Transport.receiveData connection.socket timeoutMs
+/-- Receive ISO data units until they hold a whole, possibly fragmented, message,
+    starting from the bytes in `start` if there are any. -/
+def receiveMessage (connection : Transport.Connection) (timeoutMs : Option Nat)
+    (start : ByteArray := ByteArray.empty) : IO ByteArray := do
+  let mut buffer ← if start.isEmpty then Transport.receiveData connection.socket timeoutMs else pure start
   let mut units := 1
   while !fragmentsComplete buffer do
     if units ≥ maxFragments || buffer.size > maxReplyBytes then
@@ -85,6 +87,57 @@ def receiveMessage (connection : Transport.Connection) (timeoutMs : Option Nat) 
     buffer := buffer ++ (← Transport.receiveData connection.socket timeoutMs)
     units := units + 1
   pure buffer
+
+/-- A SystemEvent the client may skip while it waits for a reply: one with a 16-byte
+    payload, or one whose payload has no Struct after its 16 fixed bytes (an informational
+    message such as LOGOUT). s7commplus `_system_event_return_value` treats both as
+    non-fatal, and a CPU 1512SP F-1 PN FW V2.6 sends a 16-byte one right before its reply
+    to a SessionKey renewal (lean-s7commplus run of 2026-11-29). Any other SystemEvent
+    may carry an error and is not skipped. -/
+def systemEventSkippable (payload : ByteArray) : Bool :=
+  payload.size == 16 ||
+    (20 ≤ payload.size && (payload.extract 16 20).toList != [0x00, 0x00, 0x00, 0x17])
+
+theorem systemEventSkippable_spec (payload : ByteArray) :
+    systemEventSkippable payload = true ↔
+      payload.size = 16 ∨
+        (20 ≤ payload.size ∧ (payload.extract 16 20).toList ≠ [0x00, 0x00, 0x00, 0x17]) := by
+  simp [systemEventSkippable, bne_iff_ne]
+
+/-- The payload of a SystemEvent frame (version `0xfe`), if `frame` is one. -/
+def systemEventPayload? (frame : ByteArray) : Option ByteArray :=
+  if 4 ≤ frame.size ∧ frame.get! 0 = 0x72 ∧ frame.get! 1 = 0xfe then
+    let length := (frame.get! 2).toNat * 256 + (frame.get! 3).toNat
+    some (frame.extract 4 (4 + length))
+  else none
+
+/-- The bytes after a SystemEvent frame and its trailer, if one follows: they can hold the
+    start of the reply, which the controller may send in the same data unit. -/
+def afterSystemEvent (frame : ByteArray) : ByteArray :=
+  let length := (frame.get! 2).toNat * 256 + (frame.get! 3).toNat
+  let rest := frame.extract (4 + length) frame.size
+  if 4 ≤ rest.size ∧ rest.get! 0 = 0x72 ∧ rest.get! 1 = 0xfe ∧ rest.get! 2 = 0 ∧ rest.get! 3 = 0 then
+    rest.extract 4 rest.size
+  else rest
+
+/-- How many skippable SystemEvents one wait for a reply passes over, as in s7commplus. -/
+def maxSystemEventsPerReply : Nat := 16
+
+/-- Receive the reply to a request, passing over skippable SystemEvents
+    (`systemEventSkippable`); any other SystemEvent ends the exchange with an error. -/
+def receiveReply (connection : Transport.Connection) (timeoutMs : Option Nat) : IO ByteArray := do
+  let mut frame ← receiveMessage connection timeoutMs
+  for _ in [0:maxSystemEventsPerReply] do
+    match systemEventPayload? frame with
+    | none => return frame
+    | some payload =>
+      if systemEventSkippable payload then
+        frame ← receiveMessage connection timeoutMs (afterSystemEvent frame)
+      else
+        throw <| IO.userError s!"the controller sent a SystemEvent instead of a reply ({payload.size} bytes: {payload.toList})"
+  if (systemEventPayload? frame).isSome then
+    throw <| IO.userError s!"more than {maxSystemEventsPerReply} SystemEvents before the reply"
+  pure frame
 
 /-- Send a request and receive its reply: the reply header and the payload after it.
     In a keyed session the request is sealed and the reply checked under the key. -/
@@ -100,7 +153,7 @@ def Client.exchange (client : Client) (request : Request) :
       | some (frame, header, sent, keyed) => pure (frame, header, sent, some keyed)
       | none => throw <| IO.userError s!"request {request.function} is not allowed in phase {repr client.session.phase}"
   Transport.sendData client.connection.socket frame client.timeoutMs
-  let replyFrame ← receiveMessage client.connection client.timeoutMs
+  let replyFrame ← receiveReply client.connection client.timeoutMs
   let message ← match keyed with
     | none => pure (← orFail "reply frame" (reassemble replyFrame)).2
     | some keyed => orFail "keyed reply" (keyed.openReply replyFrame)
@@ -126,7 +179,10 @@ def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat) :
     | .ok reply => some reply.sessionId
     | .error _ => none
   let reply ← orFail "CreateObject reply" (decodeCreateObjectReply payload)
-  if reply.returnValue != 0 then
+  -- Only the sign bit of the low 16 bits marks a refusal, as for SetVariable
+  -- (`setVariableAccepted`). A CPU 1512SP F-1 PN FW V2.6 answers a usable
+  -- CreateObject with 0x4000800000000011; s7commplus logs it and goes on.
+  if reply.returnValue &&& 0x8000 != 0 then
     throw <| IO.userError s!"CreateObject failed with return value {reply.returnValue}"
   pure (client, reply)
 
@@ -214,6 +270,8 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
   Client.checkSetupReply setupReply
   let client := { client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }
   let (client, _) ← client.step .activate
+  let client := { client with
+    keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }
   let client ← match password with
     | some password => client.legitimate family publicKey sessionKey password
     | none => pure client
@@ -240,10 +298,12 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
   let some (frame, header, sent, keyed) := client.session.sendKeyed keyed request
     | throw <| IO.userError "renewal is not allowed in this phase"
   Transport.sendData client.connection.socket frame client.timeoutMs
-  let replyFrame ← receiveMessage client.connection client.timeoutMs
+  let replyFrame ← receiveReply client.connection client.timeoutMs
   let message ← orFail "renewal reply" (keyed.openReply replyFrame)
   let (reply, _) ← orFail "renewal reply header" (splitResponse message)
-  match sent.receive request header reply none, keyed.finishRenewal newKey replyFrame with
+  match sent.receive request header reply none,
+      keyed.finishRenewal newKey replyFrame
+        (responseIntegrity client.peer family FunctionCode.setVariable) with
   | some session, some renewed => pure { client with session, keyed := some renewed }
   | _, _ =>
     Transport.disconnect client.connection client.timeoutMs
@@ -304,6 +364,18 @@ def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × Stri
   let (returnValue, cursor) ← orFail "EXPLORE reply" (Vlq.decodeUInt64 { data := payload })
   if returnValue != 0 then
     throw <| IO.userError s!"EXPLORE failed with return value {returnValue}"
+  -- A controller follows the return value with the ExploreId (a fixed UInt32) and, in a
+  -- keyed session, the IntegrityId, before the objects: a CPU 1512SP F-1 PN FW V2.6
+  -- answers `00 00000001 06 a1 …` (lean-s7commplus run of 2026-11-29; s7commplus
+  -- `_parse_alarm_explore_response`). The emulator starts the objects right away.
+  let cursor ← match client.peer with
+    | .emulator => pure cursor
+    | .controller =>
+      let (_, cursor) ← orFail "EXPLORE id" cursor.readUInt32BE
+      if client.keyed.isSome then
+        let (_, cursor) ← orFail "EXPLORE IntegrityId" (Vlq.decodeUInt32 cursor)
+        pure cursor
+      else pure cursor
   -- s7commplus 0.3.0 sends the data blocks as consecutive top-level objects; later
   -- versions wrap them in thePLCProgram. Read every tree that follows.
   let items ← orFail "EXPLORE tree" (decodeTrees cursor.remaining cursor)
@@ -315,6 +387,9 @@ def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × Stri
       collect rest (some (id, decodeName name, number))
     | .attribute 2521 (.scalar (.udint number)) :: rest, some (id, name, _) =>
       collect rest (some (id, name, number))
+    -- a CPU 1512SP F-1 PN FW V2.6 sends the block number as a UINT
+    | .attribute 2521 (.scalar (.uint number)) :: rest, some (id, name, _) =>
+      collect rest (some (id, name, number.toUInt32))
     | .objectEnd :: rest, some block => block :: collect rest none
     | _ :: rest, current => collect rest current
   pure (client, collect items none)

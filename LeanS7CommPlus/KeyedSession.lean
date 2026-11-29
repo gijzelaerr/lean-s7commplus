@@ -21,11 +21,16 @@ namespace LeanS7CommPlus
 open LeanS7
 
 /-- The fill bytes after a keyed request's IntegrityId: three for the activation and the
-    S7-1200 legitimation requests, four for the other requests. -/
+    S7-1200 legitimation requests, five for EXPLORE, four for the other requests.
+
+    EXPLORE has five, as s7commplus sends it (`integrity_tail=5`): a CPU 1512SP F-1 PN
+    FW V2.6 answers an EXPLORE with the id before four bytes with a fatal SystemEvent,
+    and accepts s7commplus's (lean-s7commplus run of 2026-11-29). -/
 def Request.integrityTail : Request → Nat
   | .activate => 3
   | .getVarSubstreamedV1 _ => 3
   | .legitimate _ => 3
+  | .explore _ _ => 5
   | _ => 4
 
 /-- The session key and the IntegrityId counters of a keyed session. -/
@@ -53,6 +58,19 @@ def Session.sendKeyed (session : Session) (keyed : Keyed) (request : Request) :
     some (sealV3 keyed.mac (session.keyedMessage request id), (session.frameFor request).2,
       { session with sequence := session.sequence + 1 }, { keyed with counters })
   else none
+
+/-- An S7-1500 (key family 00) expects the write counter to continue from the session
+    activation: the activation's ObjectQualifier carries its sequence number as
+    KEY_QUALIFIER, and the next write-class IntegrityId is that number plus one, which is
+    the session's sequence number right after the activation (`nextSequence`). TIA Portal
+    and a WinCC panel activate with 4 and write with 5; a CPU 1512SP F-1 PN FW V2.6
+    answers a lower id with a fatal SystemEvent (s7commplus#248, and the lean-s7commplus
+    run of 2026-11-29: activation 3, s7commplus writes with 4, the counter from 0 is
+    refused). Other families keep their counters. -/
+def Keyed.continueAfterActivation (keyed : Keyed) (family : KeyFamily) (nextSequence : UInt16) : Keyed :=
+  if family = .s71500 then
+    { keyed with counters := { keyed.counters with write := nextSequence.toUInt32 } }
+  else keyed
 
 /-- An S7-1215C on FW V4.2 expects both counters one id further after the legitimation
     step, whether or not a legitimation was sent (s7commplus
@@ -85,8 +103,11 @@ inductive PeerProfile where
       validated (s7commplus#136: `_strip_response_integrity_id`,
       `_integrity_id_follows_body`). GetMultiVariables and EXPLORE replies carry the id
       after the body: on a CPU 1214C FW V4.2 before four fill bytes (`fixtures/`),
-      elsewhere in an unchecked layout. So do every PLCSIM reply and an S7-1200's
-      CreateObject and SetMultiVariables replies. Every other reply leads with it.
+      elsewhere in an unchecked layout. So do every PLCSIM reply, an S7-1200's
+      CreateObject and SetMultiVariables replies, and an S7-1500's write-class replies
+      (SetMultiVariables, SetVariable, CreateObject, DeleteObject): a CPU 1512SP F-1 PN
+      FW V2.6 answers a write with the return value first (s7commplus#248). Every other
+      reply leads with it.
     - **The emulator**, probed with the Python client on 2026-11-11: a GetMultiVariables
       reply carries the id after the body with no fill (`… 00 00 02`), a
       SetMultiVariables reply leads with it (`02 00 00 00`), and an EXPLORE reply
@@ -105,6 +126,10 @@ def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt
     else if family = .plcsim then .afterBody
     else if family = .s71200 ∧
         (function = FunctionCode.createObject ∨ function = FunctionCode.setMultiVariables) then
+      .afterBody
+    else if family = .s71500 ∧
+        (function = FunctionCode.setMultiVariables ∨ function = FunctionCode.setVariable ∨
+          function = FunctionCode.createObject ∨ function = FunctionCode.deleteObject) then
       .afterBody
     else .leading
 
@@ -156,12 +181,55 @@ theorem setVariableAccepted_spec (message : ByteArray) (h : setVariableAccepted 
         rw [hmessage, hpayload]
       · contradiction
 
+/-- A SetVariable reply message accepts the write, for a peer whose reply carries its
+    IntegrityId after the body (an S7-1500, `responseIntegrity`): the SetVariable function,
+    and a return value at the start of the payload whose low 16 bits have no sign bit.
+    Lossy like `setVariableAccepted`: the id after the return value is not read. -/
+def setVariableAcceptedAfterBody (message : ByteArray) : Bool :=
+  match splitResponse message with
+  | .error _ => false
+  | .ok (header, payload) =>
+    header.function == FunctionCode.setVariable &&
+      match decodeReturnValue payload with
+      | .ok returnValue => returnValue &&& 0x8000 == 0
+      | .error _ => false
+
+/-- An accepted after-body SetVariable reply is a response header with the SetVariable
+    function, then a payload whose return value has no sign bit in its low 16 bits. -/
+theorem setVariableAcceptedAfterBody_spec (message : ByteArray)
+    (h : setVariableAcceptedAfterBody message = true) :
+    ∃ header reserved1 reserved2 payload returnValue,
+      message = encodeResponseHeaderWith reserved1 reserved2 header ++ payload ∧
+      header.function = FunctionCode.setVariable ∧
+      decodeReturnValue payload = .ok returnValue ∧ returnValue &&& 0x8000 = 0 := by
+  unfold setVariableAcceptedAfterBody at h
+  split at h
+  · contradiction
+  · rename_i header payload hsplit
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    obtain ⟨hfunction, h⟩ := h
+    split at h
+    · rename_i returnValue hreturn
+      obtain ⟨-, reserved1, reserved2, hmessage⟩ := splitResponse_canonical _ _ _ hsplit
+      exact ⟨header, reserved1, reserved2, payload, returnValue, hmessage, hfunction, hreturn,
+        by simpa using h⟩
+    · contradiction
+
+/-- Whether a SetVariable reply accepts the write, where the peer puts its IntegrityId. -/
+def setVariableAcceptedFor (integrity : ResponseIntegrity) (message : ByteArray) : Bool :=
+  match integrity with
+  | .afterBody => setVariableAcceptedAfterBody message
+  | _ => setVariableAccepted message
+
 /-- Finish a renewal with the reply to the SecurityKey write: the session with the new
-    key, or `none` when the session must be closed. -/
-def Keyed.finishRenewal (keyed : Keyed) (newKey reply : ByteArray) : Option Keyed :=
+    key, or `none` when the session must be closed. `integrity` is where the peer puts
+    the reply's IntegrityId (`responseIntegrity` for SetVariable). -/
+def Keyed.finishRenewal (keyed : Keyed) (newKey reply : ByteArray)
+    (integrity : ResponseIntegrity := .leading) : Option Keyed :=
   match keyed.openReply reply with
   | .error _ => none
-  | .ok message => if setVariableAccepted message then some { keyed with sessionKey := newKey } else none
+  | .ok message =>
+    if setVariableAcceptedFor integrity message then some { keyed with sessionKey := newKey } else none
 
 /-! ## Properties -/
 

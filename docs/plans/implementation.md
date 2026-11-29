@@ -9,6 +9,36 @@ decoder in its classification table has a canonical-form, proved-leniency or los
 characterisation theorem, or an explicit out-of-scope line. Phase 9, the controller
 bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 1 is
 decided (lean-s7 pinned to its 0.3.0 release). The other decisions are open.
+Phase 10, the first run against a real controller, is done (2026-11-29).
+
+## Phase 10 results (a real S7-1500)
+
+The CLI ran against a CPU 1512SP F-1 PN (6ES7 512-1SK01-0AB0), FW V2.6.1, key family 00,
+V1 SessionKey, no TLS, in a remote lab, with s7commplus as the reference on the same
+CPU. The controller accepted the Lean-built SessionKey blob and HMAC-SHA256 frames as
+they were: a keyed read of a DB returned the same 37 bytes as s7commplus. Everything
+else failed first, and each failure matched a fact s7commplus#248 had found for this
+CPU or a byte-for-byte difference with s7commplus's requests:
+
+- **CreateObject** answers `0x4000800000000011`. Only the sign bit of the low 16 bits
+  marks a refusal, as for SetVariable; the client no longer rejects any non-zero value.
+- **The write IntegrityId** must continue from the session activation: activation 3,
+  first write 4 (`Keyed.continueAfterActivation`, family 00 only). With the counter
+  from 0 the CPU answered the write with a fatal SystemEvent.
+- **Write-class replies** (SetMultiVariables, SetVariable, CreateObject, DeleteObject)
+  carry the IntegrityId after the body (`responseIntegrity`), so the renewal reply is
+  checked with `setVariableAcceptedAfterBody`.
+- **EXPLORE** carries its IntegrityId before five fill bytes, not four, and the reply
+  has the ExploreId and the IntegrityId between the return value and the objects. The
+  block number is a UINT.
+- **A 16-byte SystemEvent** arrives before the renewal reply, in the same data unit. The
+  client skips the SystemEvents s7commplus treats as non-fatal (`systemEventSkippable`)
+  and keeps the bytes after them (`afterSystemEvent`).
+
+With these, the CLI browses the CPU's eight data blocks, reads, writes a scratch DB and
+reads the value back, restores it, and renews the session key. A session without the
+SessionKey is reset, as the CPU requires one. Not run: password legitimation (the CPU
+has none), an S7-1200 (family 01) or PLCSIM on hardware, and TLS.
 
 ## Phase 9b results (response IntegrityId profiles)
 
@@ -449,9 +479,10 @@ which contains `69dbcb8`, the commit pinned before.
 legitimation answer, and its own request layouts), only if wanted. Phase 7 (7a–7e) is
 done for families 00 and 01.
 
-**Not checked against hardware:** no real controller has yet decrypted a Lean-built
-blob or checked a Lean-built legitimation answer; the known-answer agreement with
-s7commplus is the evidence.
+**Checked against hardware:** one controller, a CPU 1512SP F-1 PN FW V2.6.1 (family
+00), has accepted a Lean-built blob, key and renewal (phase 10). A Lean-built
+legitimation answer, an S7-1200 (family 01) and PLCSIM have not met hardware; for those
+the known-answer agreement with s7commplus is the evidence.
 
 **Out of scope:** TLS for V2 (phase 6).
 
