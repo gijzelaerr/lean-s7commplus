@@ -436,8 +436,10 @@ def testSessionRequests : IO Unit := do
     "72010012310000 05b300000000000000003000000000720100 00".replace " " "") "InitSSL frame"
   let some (_, _, createHex) := sessionFrames.find? (fun (l, _, _) => l == "CreateObject (client-to-plc)")
     | throw <| IO.userError "missing CreateObject fixture"
-  let probed : Session := { Session.initial with phase := .sslProbed, sequence := 1 }
-  check (toHex (← frameOf probed .createObject) == createHex) "CreateObject frame"
+  -- The capture's client sent InitSSL first, so its CreateObject is sequence 1.
+  let afterInitSsl : Session := { Session.initial with sequence := 1 }
+  check (toHex (← frameOf afterInitSsl .createObject) == createHex) "CreateObject frame"
+  check (Session.initial.send .createObject).isSome "CreateObject without InitSSL"
   let created : Session := { phase := .created, sessionId := 1, sequence := 2 }
   check (toHex (← frameOf created (.setupSession (hexBytes "000401"))) ==
     "72020038310000054200000002000000013400000001010182320100040100000004e88969001200000000896a0013" ++
@@ -457,7 +459,8 @@ def testSessionRequests : IO Unit := do
     "72010021310000 04bb000000070000000134000000030001010000028169935900000000007201 0000".replace " " "")
     "explore frame"
   -- Requests out of phase are refused.
-  check (Session.initial.send .createObject).isNone "CreateObject before InitSSL"
+  check (created.send .initSsl).isNone "InitSSL after CreateObject"
+  check (created.send .createObject).isNone "a second CreateObject"
   check (created.send (.read { addresses := [], form := .fixed, keyQualifier := 0 })).isNone
     "read before SetupSession"
   -- The emulator's CreateObject reply: session id 1 and the last attribute 306.

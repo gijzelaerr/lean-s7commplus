@@ -13,10 +13,14 @@ The requests of a plain V1 session (no TLS, no SessionKey) and the state machine
 that orders them, as the Python client sends them (`s7commplus/connection.py`) and
 as captured against the Python emulator:
 
-1. **InitSSL** (`0x05b3`, sequence 0, session 0, transport flags `0x30`), a V1
-   frame. Without TLS the reply's function is not checked: real PLCs answer with
-   ERROR2 (`0x05a9`), the emulator with `0x05b3`.
-2. **CreateObject** (`0x04ca`, sequence 1, session 288, flags `0x36`), a V1 frame
+1. **InitSSL** (`0x05b3`, session 0, transport flags `0x30`), a V1 frame, only
+   right before TLS. Its reply's function is not checked: real PLCs answer a session
+   without TLS with ERROR2 (`0x05a9`), the emulator with `0x05b3`. A plain session
+   leaves it out: a CPU 1511-1 PN FW V2.9.9 ends a session that sent InitSSL without
+   starting TLS (diagnostics buffer `16#02:4427`, s7commplus#34) and serves it without
+   InitSSL, and WinCC Advanced Runtime V15.1 never sends it (its capture on
+   s7commplus#34). s7commplus sends it only before TLS since s7commplus#254.
+2. **CreateObject** (`0x04ca`, session 288, flags `0x36`), a V1 frame
    with the ServerSession object tree. The reply carries the session id as its
    first object id and the ServerSessionVersion as attribute 306.
 3. **SetupSession**: SetMultiVariables (`0x0542`, sequence 2, the session id,
@@ -234,7 +238,6 @@ def decodeCreateObjectReply (payload : ByteArray) : Except DecodeError CreateObj
 
 inductive Phase where
   | connected
-  | sslProbed
   | created
   | ready
   deriving BEq, DecidableEq, Repr
@@ -285,7 +288,7 @@ def Request.function : Request → UInt16
 /-- The phase a request may be sent in. -/
 def Request.phase : Request → Phase
   | .initSsl => .connected
-  | .createObject => .sslProbed
+  | .createObject => .connected
   | .setupSession _ => .created
   | .setupSessionKey .. => .created
   | _ => .ready
@@ -334,7 +337,7 @@ def answers (request : RequestHeader) (reply : ResponseHeader) : Bool :=
 /-- The phase after a successful reply to a request of the given kind. -/
 def Phase.after (phase : Phase) (request : Request) : Phase :=
   match request with
-  | .initSsl => .sslProbed
+  | .initSsl => .connected
   | .createObject => .created
   | .setupSession _ => .ready
   | .setupSessionKey .. => .ready
@@ -401,16 +404,29 @@ theorem Session.receive_spec (session : Session) (request : Request) (pending : 
   · exact Or.inl hsame
   · exact Or.inr herror
 
-/-- The phase after a request sent in its own phase: one step along InitSSL,
-    CreateObject, SetupSession, and then ready for data requests. -/
+/-- The phase after a request sent in its own phase: InitSSL, sent before TLS, leaves
+    the session where it was; otherwise one step along CreateObject and SetupSession,
+    and then ready for data requests. -/
 theorem Phase.after_spec (request : Request) :
     request.phase.after request =
-      match request.phase with
-      | .connected => .sslProbed
-      | .sslProbed => .created
-      | .created => .ready
-      | .ready => .ready := by
+      match request with
+      | .initSsl => Phase.connected
+      | _ =>
+        match request.phase with
+        | .connected => Phase.created
+        | .created => .ready
+        | .ready => .ready := by
   cases request <;> rfl
+
+/-- InitSSL can only be sent before CreateObject. -/
+theorem Session.initSsl_only_before_createObject (session : Session) :
+    (session.send .initSsl).isSome → session.phase = .connected := by
+  unfold Session.send
+  split
+  · rename_i hphase
+    intro
+    exact hphase.symm
+  · simp
 
 /-- Data requests (reads, writes, EXPLORE) can only be sent once the session is ready,
     and the only requests that make a session ready are the two SetupSessions. -/
