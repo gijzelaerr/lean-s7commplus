@@ -1377,7 +1377,9 @@ A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.
 3. **Crypto and TLS.** *Decided 2026-10-29: plain V1 first; then option (a) for
    SHA-256 and HMAC-SHA256 (phase 5d). TLS stays out of scope; the SessionKey handshake,
    with AES, is planned as phase 7.* *Revised 2026-11-29: TLS by option (b), OpenSSL
-   behind a C shim in the optional `tls/` package (phase 6 result).* Lean core has no SHA,
+   behind a C shim in the optional `tls/` package (phase 6 result).* *Revised 2026-11-30: TLS by
+   [tls13-lean](https://github.com/gijzelaerr/tls13-lean), a pure-Lean TLS 1.3 client over
+   HACL*, which replaces the OpenSSL shim (#39) and ran on two real S7-1500s.* Lean core has no SHA,
    HMAC, AES or TLS. Options for later:
    (a) pure-Lean implementations, checked only against known-answer vectors from
    the Python code; (b) FFI to a C library (OpenSSL or mbedTLS), which gives TLS
@@ -1387,5 +1389,7 @@ A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.
    accepted, proved as such), or decode strictly and record the difference as a
    divergence? Strict decoding could reject something a PLC sends; there is no
    capture showing either way.
-5. **Scope of the first release.** Codecs only (phases 1–3), or codecs plus the
-   plain V1 client (phase 4)?
+5. **Scope of the first release.** *Decided 2026-11-30: everything on `main`, released as
+   0.1.0: the codecs, the plain V1 and SessionKey clients, and the optional TLS package.*
+   The alternatives were codecs only (phases 1–3), or codecs plus the plain V1 client
+   (phase 4). See [the 0.1.0 notes](../releases/0.1.0.md).

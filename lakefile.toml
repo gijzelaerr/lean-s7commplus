@@ -1,5 +1,5 @@
 name = "lean-s7commplus"
-version = "0.0.0"
+version = "0.1.0"
 defaultTargets = ["LeanS7CommPlus"]
 
 # lean-s7 provides the byte cursor, big-endian codecs, TPKT/COTP and the
