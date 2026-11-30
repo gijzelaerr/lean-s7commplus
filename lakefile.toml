@@ -8,7 +8,7 @@ defaultTargets = ["LeanS7CommPlus"]
 [[require]]
 name = "lean-s7"
 git = "https://github.com/gijzelaerr/lean-s7"
-rev = "main"
+rev = "v0.4.0"
 
 [[lean_lib]]
 name = "LeanS7CommPlus"
