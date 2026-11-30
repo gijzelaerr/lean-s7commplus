@@ -21,7 +21,8 @@ namespace LeanS7CommPlus
 open LeanS7
 
 /-- The fill bytes after a keyed request's IntegrityId: three for the activation and the
-    S7-1200 legitimation requests, five for EXPLORE, four for the other requests.
+    S7-1200 challenge read, five for EXPLORE, four for the other requests, the
+    legitimation answer included (see `legitimatePayload`).
 
     EXPLORE has five, as s7commplus sends it (`integrity_tail=5`): a CPU 1512SP F-1 PN
     FW V2.6 answers an EXPLORE with the id before four bytes with a fatal SystemEvent,
@@ -29,7 +30,6 @@ open LeanS7
 def Request.integrityTail : Request → Nat
   | .activate => 3
   | .getVarSubstreamedV1 _ => 3
-  | .legitimate _ => 3
   | .explore _ _ => 5
   | _ => 4
 
@@ -80,12 +80,18 @@ def Keyed.continueAfterActivation (keyed : Keyed) (family : KeyFamily) (nextSequ
     { keyed with counters := { keyed.counters with write := nextSequence.toUInt32 } }
   else keyed
 
-/-- An S7-1215C on FW V4.2 expects both counters one id further after the legitimation
-    step, whether or not a legitimation was sent (s7commplus
-    `_skip_integrity_ids_after_legitimation`; the #136 capture shows the same ids). -/
-def Keyed.skipAfterLegitimation (keyed : Keyed) (family : KeyFamily) : Keyed :=
+/-- An S7-1200 (key family 01) expects its counters further on after the legitimation
+    step (s7commplus `_skip_integrity_ids_after_legitimation`). Without a password both
+    skip one id: an S7-1215C on FW V4.2 resets on the next id of either (the #136
+    capture shows the same ids). After a password legitimation (`legitimated`) only the
+    read counter skips one: a CPU 1211C FW V4.5.2 configured as V4.2 then takes reads and
+    writes, and refuses the first write with a fatal SystemEvent when the write counter
+    skips too (s7commplus run of 2026-11-30). -/
+def Keyed.skipAfterLegitimation (keyed : Keyed) (family : KeyFamily) (legitimated : Bool := false) :
+    Keyed :=
   if family = .s71200 then
-    { keyed with counters := { read := keyed.counters.read + 1, write := keyed.counters.write + 1 } }
+    let write := if legitimated then keyed.counters.write else keyed.counters.write + 1
+    { keyed with counters := { read := keyed.counters.read + 1, write := write } }
   else keyed
 
 /-- Check a keyed reply, possibly fragmented, and return its message. A multi-fragment

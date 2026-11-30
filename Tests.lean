@@ -789,6 +789,10 @@ def testSessionKeyWire : IO Unit := do
     let some (activationFrame, _, ready, keyed) := ready.sendKeyed keyed .activate
       | throw <| IO.userError "activation"
     check (activationFrame == emulatorFrame 6) "emulator activation frame"
+    let afterPassword := keyed.skipAfterLegitimation .s71200 true
+    check (afterPassword.counters.read == keyed.counters.read + 1 &&
+        afterPassword.counters.write == keyed.counters.write)
+      "after a password legitimation the S7-1200 skips only the read IntegrityId"
     let keyed := keyed.skipAfterLegitimation .s71200
     let some (protectionFrame, _, ready, keyed) := ready.sendKeyed keyed (.getVarSubstreamed 1842)
       | throw <| IO.userError "protection level"
@@ -1198,9 +1202,21 @@ def testLegitimation : IO Unit := do
         (draw 4) (draw 5) (draw 6)
       | throw <| IO.userError "answer"
     check (answer.size == 248) "answer size"
-    let some (answerFrame, _, _, keyed) := ready.sendKeyed keyed (.legitimate answer)
+    -- The recorded answer frame is the layout s7commplus sent before #34; the answer in
+    -- it, after the BLOB header `00 14 00 81 78`, is the Lean-built one.
+    let recorded := frame 10
+    let some start := (List.range recorded.size).find? fun i =>
+        recorded.extract i (i + 5) == hexBytes "0014008178"
+      | throw <| IO.userError "recorded answer"
+    check (recorded.extract (start + 5) (start + 5 + 248) == answer) "the recorded legitimation answer"
+    let some (_, answerHeader, _, keyed) := ready.sendKeyed keyed (.legitimate answer)
       | throw <| IO.userError "answer frame"
-    check (answerFrame == frame 10) "legitimation answer frame"
+    check (answerHeader.function == 0x057c) "legitimation answer function"
+    check (Request.integrityTail (.legitimate answer) == 4) "legitimation IntegrityId before four bytes"
+    -- The layout s7commplus sends since #34 (`test_v1_legitimation_payload_layout`).
+    check (toHex (legitimatePayload 0x70000F8F (ByteArray.mk (Array.replicate 8 0xaa))) ==
+      "70000f8f" ++ "200401" ++ "8e36" ++ "000004e88969001200000000896a001300896b000400000001" ++
+        "001400" ++ "08" ++ "aaaaaaaaaaaaaaaa" ++ "00000000") "legitimation answer layout"
     match keyed.openReply (frame 11) with
     | .ok message => check (!legitimationRefused (message.extract 10 message.size)) "legitimation accepted"
     | .error _ => throw <| IO.userError "legitimation reply"
