@@ -155,11 +155,19 @@ def getVarSubstreamedV1Payload (objectId address : UInt32) (sequence : UInt16) :
   uint32BE objectId ++ bytes #[0x20, 0x04] ++ Vlq.encodeUInt32 1 ++ Vlq.encodeUInt32 address ++
     encodeObjectQualifier .fixed sequence.toUInt32 ++ Vlq.encodeUInt32 1 ++ bytes #[0, 0, 0]
 
-/-- SetVarSubstreamed of the legitimation answer to address 1846, real-controller layout. -/
-def legitimatePayload (objectId : UInt32) (sequence : UInt16) (answer : ByteArray) : ByteArray :=
-  uint32BE objectId ++ bytes #[0x20, 0x04] ++ Vlq.encodeUInt32 1 ++ Vlq.encodeUInt32 AttributeId.legitimate ++
-    encodeObjectQualifier .fixed sequence.toUInt32 ++ Vlq.encodeUInt32 1 ++ bytes #[0x00, 0x14, 0x00] ++
-    Vlq.encodeUInt32 (UInt32.ofNat answer.size) ++ answer ++ Vlq.encodeUInt32 sequence.toUInt32 ++ bytes #[0, 0, 0]
+/-- SetVarSubstreamed of the legitimation answer to address 1846: the item intro
+    without an item-number byte, the object qualifier with key qualifier 1, the answer as
+    a BLOB and four fill bytes, which the IntegrityId goes before. Every key family takes
+    this layout (s7commplus `_build_v1_legitimation_payload`, gijzelaerr/s7commplus#34): a
+    CPU 1512C-1 PN FW V2.9 and a CPU 1511-1 PN FW V2.9.9 (key family 00) and a CPU 1211C
+    FW V4.5.2 configured as V4.2 (key family 01) accept a password with it. All three
+    refused the layout sent before, with the sequence number as key qualifier, an
+    item-number byte before the value and the sequence number after it, with ReturnValue
+    `0x8318890001E1FFFE`. -/
+def legitimatePayload (objectId : UInt32) (answer : ByteArray) : ByteArray :=
+  uint32BE objectId ++ bytes #[0x20, 0x04, 0x01] ++ Vlq.encodeUInt32 AttributeId.legitimate ++
+    encodeObjectQualifier .fixed 1 ++ bytes #[0x00, 0x14, 0x00] ++
+    Vlq.encodeUInt32 (UInt32.ofNat answer.size) ++ answer ++ uint32BE 0
 
 /-- SetVariable of an encoded value to an address of an object, with the VLQ object
     qualifier, a zero byte and four fill bytes (s7commplus `_build_set_variable_payload`). -/
@@ -316,7 +324,7 @@ def Request.payload (session : Session) : Request → ByteArray
   | .activate => activationPayload session.sessionId session.sequence
   | .getVarSubstreamed address => getVarSubstreamedPayload session.sessionId address
   | .getVarSubstreamedV1 address => getVarSubstreamedV1Payload session.sessionId address session.sequence
-  | .legitimate answer => legitimatePayload session.sessionId session.sequence answer
+  | .legitimate answer => legitimatePayload session.sessionId answer
   | .renewSessionKey securityKey =>
     setVariablePayload session.sessionId AttributeId.sessionSetupLegitimation securityKey
 

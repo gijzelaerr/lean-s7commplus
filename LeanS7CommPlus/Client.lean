@@ -276,7 +276,8 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
   let client ← match password with
     | some password => client.legitimate family publicKey sessionKey password
     | none => pure client
-  let client := { client with keyed := client.keyed.map (Keyed.skipAfterLegitimation · family) }
+  let client := { client with
+    keyed := client.keyed.map (Keyed.skipAfterLegitimation · family password.isSome) }
   let (client, _) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
   pure client
 
