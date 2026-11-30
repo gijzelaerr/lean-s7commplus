@@ -10,6 +10,10 @@ in the Python reference's representation:
   (VLQ integers re-packed to their fixed width, BLOB and WSTRING as their bytes).
 - `challenge`: a GetVarSubstreamed reply payload, as the hex of the challenge
   `_parse_get_var_substreamed_response` returns; CONSUMED is always 0.
+- `level`: a GetVarSubstreamed reply payload, as the protection level
+  `_parse_protection_level_response` returns; CONSUMED is always 0.
+- `mode`: a ServerSessionVersion, as the legitimation exchange `extract_session_version_string`
+  and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -55,6 +59,9 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "i64" => (Vlq.decodeInt64 cursor).map fun (v, c) => (toString v.toInt, c.offset)
     | "pvalue" => (decodePValue cursor).map fun (v, c) => (toHex (pythonRaw v), c.offset)
     | "challenge" => (decodeLegitimationChallenge data).map fun challenge => (toHex challenge, 0)
+    | "level" => (decodeProtectionLevel data).map fun level => (toString level.toNat, 0)
+    | "mode" =>
+      .ok (((sessionVersionString data).bind decideLegitimationMode).elim "none" LegitimationMode.name, 0)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"

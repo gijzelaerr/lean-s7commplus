@@ -51,19 +51,23 @@ def legitimationAnswer (family : KeyFamily) (publicKey sessionKey : ByteArray) (
 def challengeHeader (flags datatype : UInt8) : Bool :=
   datatype == 0x14 || (datatype == 0x02 && flags &&& 0x10 != 0)
 
-/-- Where the challenge value starts, as in s7commplus `_response_pvalue_offset`: right
-    at the cursor when a challenge header is there, else after a zero marker. A BLOB's
-    flags byte is itself `00`, so the header is checked before any marker is skipped. -/
-def challengeStart (cursor : Cursor) : Cursor :=
+/-- Where a value starts after a GetVarSubstreamed return value, as in s7commplus
+    `_response_pvalue_offset`: right at the cursor when a flags and datatype byte that
+    `header` accepts are there, else after a zero marker. A value's flags byte may itself
+    be `00`, so the header is checked before any marker is skipped. -/
+def valueStart (header : UInt8 → UInt8 → Bool) (cursor : Cursor) : Cursor :=
   match cursor.readUInt8 with
   | .ok (flags, afterFlags) =>
     match afterFlags.readUInt8 with
     | .ok (datatype, _) =>
-      if challengeHeader flags datatype then cursor
+      if header flags datatype then cursor
       else if flags = 0 then afterFlags
       else cursor
     | .error _ => cursor
   | .error _ => cursor
+
+/-- Where the challenge value starts: `valueStart` for a BLOB or a USINT array. -/
+def challengeStart (cursor : Cursor) : Cursor := valueStart challengeHeader cursor
 
 /-- The challenge in a GetVarSubstreamed reply: the return value, an optional zero
     marker, then a BLOB or a USINT array. -/
@@ -106,13 +110,13 @@ theorem legitimationRefused_iff (payload : ByteArray) :
 BLOB's flags byte, and ignores the bytes after the challenge. Its theorem characterises
 the payload. -/
 
-/-- `challengeStart` moves past a single zero marker or not at all. -/
-theorem challengeStart_spec (cursor : Cursor) :
-    (challengeStart cursor).data = cursor.data ∧
-      ((challengeStart cursor).offset = cursor.offset ∨
-        ((challengeStart cursor).offset = cursor.offset + 1 ∧
+/-- `valueStart` moves past a single zero marker or not at all. -/
+theorem valueStart_spec (header : UInt8 → UInt8 → Bool) (cursor : Cursor) :
+    (valueStart header cursor).data = cursor.data ∧
+      ((valueStart header cursor).offset = cursor.offset ∨
+        ((valueStart header cursor).offset = cursor.offset + 1 ∧
           cursor.data.extract cursor.offset (cursor.offset + 1) = bytes #[0x00])) := by
-  unfold challengeStart
+  unfold valueStart
   split
   · rename_i flags afterFlags hflags
     obtain ⟨-, hx, hn⟩ := readUInt8_extract _ _ _ hflags
@@ -126,6 +130,14 @@ theorem challengeStart_spec (cursor : Cursor) :
         · exact ⟨rfl, Or.inl rfl⟩
     · exact ⟨rfl, Or.inl rfl⟩
   · exact ⟨rfl, Or.inl rfl⟩
+
+/-- `challengeStart` moves past a single zero marker or not at all. -/
+theorem challengeStart_spec (cursor : Cursor) :
+    (challengeStart cursor).data = cursor.data ∧
+      ((challengeStart cursor).offset = cursor.offset ∨
+        ((challengeStart cursor).offset = cursor.offset + 1 ∧
+          cursor.data.extract cursor.offset (cursor.offset + 1) = bytes #[0x00])) :=
+  valueStart_spec challengeHeader cursor
 
 /-- The length and the challenge bytes after the value header. -/
 theorem challengeTail_spec (cursor afterLength rest : Cursor) (length : UInt32)

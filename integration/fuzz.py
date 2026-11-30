@@ -1,7 +1,8 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
-Mutates valid VLQ and PValue encodings (byte changes, truncation, extension), decodes
-each input with both, and counts the outcomes. "accept-different" (both accept, but
+Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies and ServerSessionVersions
+(byte changes, truncation, extension), decodes each input with both, and counts the
+outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
 the Lean decoders are stricter on purpose: out-of-range VLQs, a continuation flag on
 the last VLQ byte, truncated values, arrays and structs.
@@ -9,6 +10,7 @@ the last VLQ byte, truncated values, arrays and structs.
 usage: fuzz.py [SEED]
 """
 
+import logging
 import os
 import random
 import struct
@@ -19,7 +21,8 @@ from pathlib import Path
 
 from s7commplus import vlq
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
-from s7commplus.connection import _parse_get_var_substreamed_response
+from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
+from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
 from s7commplus.protocol import DataType
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -32,7 +35,20 @@ PYTHON = {
     "i64": vlq.decode_int64_vlq,
     "pvalue": lambda data, offset: (lambda r: (r[0].hex(), r[1]))(decode_pvalue_to_bytes(data, offset)),
     "challenge": lambda data, offset: (_parse_get_var_substreamed_response(data).hex(), 0),
+    "level": lambda data, offset: (_parse_protection_level_response(data), 0),
+    "mode": lambda data, offset: (legitimation_mode(data), 0),
 }
+
+
+# decide_legitimation_mode warns about every device string it cannot read.
+logging.getLogger("s7commplus.legitimation").setLevel(logging.ERROR)
+
+
+def legitimation_mode(raw: bytes) -> str:
+    """The exchange s7commplus picks for a ServerSessionVersion, or "none"."""
+    text = extract_session_version_string(raw)
+    mode = decide_legitimation_mode(text) if text is not None else None
+    return "none" if mode is None else mode.name.lower()
 
 
 def seeds() -> list[tuple[str, bytes]]:
@@ -78,6 +94,14 @@ def seeds() -> list[tuple[str, bytes]]:
                   "00001402" + "14" + challenge, "00001002" + "14" + challenge,
                   "001002" + "14" + challenge]:
         out.append(("challenge", bytes.fromhex(hexed)))
+    # Protection-level replies: a scalar UDInt after an optional zero marker.
+    for hexed in ["00000004" + "03" + "00", "000004" + "01", "00000004" + "8100", "0000100214" + challenge]:
+        out.append(("level", bytes.fromhex(hexed)))
+    # ServerSessionVersions with a device string (element 319, a WString).
+    for device in ["1;6ES7 512-1DK01-0AB0 ;V2.9", "1;6ES7 512-1DK01-0AB0 ;V3.1", "1;6ES7 215-1AG40-0XB0 ;V4.7",
+                   "1;6ES7 212-1AE50-0XB0 ;V1.0", "1;6ES7 672-7FC01-0YA0;V21.9", "1;6ES7 SIM-01500-APLC;S4.1"]:
+        paom = device.encode()
+        out.append(("mode", bytes.fromhex("00170000013a823f0015") + bytes([len(paom)]) + paom + b"\x00"))
     return out
 
 

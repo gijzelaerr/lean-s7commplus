@@ -521,6 +521,41 @@ build needs a C compiler for HACL*, no OpenSSL. `tls/integration.py` runs the CL
 the Python emulator with TLS (session setup, browse, a write, a wrong pin) in CI. The
 CLI's read, write and browse over this engine on hardware are still to be run.
 
+## Legitimation over TLS
+
+Added on 2026-11-30, ported from s7commplus `authenticate()` at commit 8c530f8. The pure
+part is in the library (`LeanS7CommPlus.TlsLegitimation`), the IO in `tls/`:
+
+- **The two exchanges.** The firmware in the ServerSessionVersion's device string picks
+  one (`decideLegitimationMode`: S7-1500 legacy from FW V2.9, new from V3.1; S7-1200
+  legacy from V4.3, new from V4.7; the S7-1200 G2 and PLCSIM Advanced new; the S7-1507S
+  legacy from V21.9). Legacy writes `SHA-1(password)` XOR the 20-byte challenge to
+  address 304. New writes a struct (type, user name, password, ids 40400–40403) under
+  AES-256-CBC to address 1846; the key is SHA-256 of the 32-byte TLS exporter secret for
+  `EXPERIMENTAL_OMS`, the IV the first 16 challenge bytes, and the secret rolls to its
+  SHA-256 after each attempt. Only the new exchange carries a user name, so on an
+  S7-1500 FW V3.0 a user name is not sent (the CLI warns), as in s7commplus.
+- **The flow** (`legitimate`, over any monad and a send function): plan
+  (`planLegitimation`: no level is an error, level ≤ 1 or an empty password needs
+  nothing), challenge from address 303, response (`legitimationRequest`, a new
+  `Request.setVariable`), the verdict on its reply (`legitimationVerdict`, with
+  `legitimationVerdict_accepted`), then the protection level again, which must have
+  dropped (`legitimationOutcome_ok_iff`).
+- **Decoders.** `decodeProtectionLevel_canonical` and `readPaomValue_canonical` (lossy,
+  characterised); `sessionVersionString_spec` and `paomStringAt_spec` for the device-string
+  search. `valueStart` generalises `challengeStart` to the level read.
+- **AES-256** (`Aes.encryptBlock256`, `Aes.cbcEncrypt256`, `Aes.pkcs7Pad` with
+  `pkcs7Pad_size`), checked against FIPS-197 C.3 and SP 800-38A F.2.5.
+- **Evidence.** `Tests.lean` runs `legitimate` over s7commplus's recorded
+  `legitimation_golden.json` cases (requests byte for byte, results, level and OMS secret
+  after) and checks the user-name responses and a table of device strings against
+  s7commplus. `integration/fuzz.py` compares the level decoder and the mode decision with
+  s7commplus. `tls/integration.py` extends the 0.3.0 emulator, which cannot legitimate,
+  with a device string, the level read and SetVariable, and checks each response against
+  s7commplus's own `build_legacy_response` and `build_new_response`, the latter with the
+  exporter secret from the emulator's side of the TLS session: a byte-exact new response
+  also confirms tls13-lean's exporter.
+
 ## What remains
 
 The phases are done as far as the decisions allow. What is left, and what it waits for:
@@ -545,8 +580,8 @@ done for families 00 and 01.
 legitimation answer, an S7-1200 (family 01) and PLCSIM have not met hardware; for those
 the known-answer agreement with s7commplus is the evidence.
 
-**TLS (phase 6):** reads, writes and browse work over the optional `tls/` package;
-legitimation over TLS is next.
+**TLS (phase 6):** reads, writes and browse work over the optional `tls/` package, and
+so does legitimation (see "Legitimation over TLS" below), which has not met a PLC yet.
 
 **Waiting for captures:**
 

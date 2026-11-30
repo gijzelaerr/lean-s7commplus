@@ -25,7 +25,9 @@ key family is not supported. One real controller, a CPU
 client browses, reads, writes and renews the key there (2026-11-29, see the plan's
 phase 10), and so have a CPU 1211C on FW V4.5.2 configured as V4.2 (key family 01, phase
 11) and, since the plain session leaves out InitSSL (#37), a CPU 1511-1 PN on FW V2.9.9
-without TLS (key family 00). A Lean-built legitimation answer has not met a controller yet. The
+without TLS (key family 00). A Lean-built legitimation answer has not met a controller yet,
+nor has the legitimation over TLS (`--password`, `--user`), which matches s7commplus's
+recorded requests and its own responses on the emulator. The
 [implementation plan](docs/plans/implementation.md) describes the layers, the phases,
 the results, what remains, and the open decisions.
 
@@ -135,6 +137,12 @@ Implemented and proved so far:
   session with the password `secret`, the Lean setup (with a Lean-built blob),
   challenge read and answer frames equal Python's byte for byte. `--password PW`
   legitimates a session.
+- **Legitimation over TLS** (`LeanS7CommPlus.TlsLegitimation`, AES-256-CBC in
+  `LeanS7CommPlus.Aes`): the legacy (SHA-1 XOR) and new (AES-256-CBC under the TLS
+  exporter secret, with an optional user name) exchanges, picked from the firmware, and the
+  check that the protection level dropped. `legitimate` reproduces s7commplus's recorded
+  `authenticate()` requests byte for byte. `decodeProtectionLevel_canonical`,
+  `legitimationVerdict_accepted`, `legitimationOutcome_ok_iff` and `Aes.pkcs7Pad_size`.
 - **The client's reply parsing** (phase 9a). The client's IO code now reads controller
   bytes only through named pure functions: `splitResponse_canonical` (a response is its
   header and exactly the payload returned), `decodeReturnValue_canonical`,
