@@ -2,7 +2,8 @@
 
 Status: phases 0–5 done on 2026-10-29. Decision 3 takes option (a) for SHA-256 and
 HMAC-SHA256 (pure Lean, checked against `hashlib`). TLS (phase 6) is done since
-2026-11-29 as option (b), OpenSSL behind a C shim, in the optional `tls/` package.
+2026-11-29 as option (b), OpenSSL behind a C shim, in the optional `tls/` package;
+since 2026-11-30 the engine is tls13-lean's pure-Lean TLS 1.3 client instead.
 Phase 7, the V1 SessionKey handshake for families 00 and 01, is done (7a–7e); 7f,
 PLCSIM's family 03, is optional and waits for the owner. Phase 8, canonical decoding
 for the decoders that predate that rule, is done (8a–8f, 2026-11-11): every
@@ -504,6 +505,21 @@ CPU 1512SP F-1 PN FW V3.0.3: a write reply carries its IntegrityId after the bod
 zero bytes, and the EXPLORE reply has the ExploreId and IntegrityId before the objects
 (`dataBlockList`, shared with the keyed client). Not done yet: legitimation over TLS (the
 exporter secret is there).
+
+**2026-11-30: the engine is tls13-lean.** `gijzelaerr/tls13-lean` (Apache-2.0), a sans-I/O
+TLS 1.3 client in Lean over HACL* primitives, now has what the paragraph above asked for:
+`TLS_AES_128_GCM_SHA256` (pure-Lean AES-GCM) besides ChaCha20-Poly1305, X25519 and P-256
+key shares, HelloRetryRequest, the leaf certificate and the RFC 8446 exporter. Its
+`tls13-s7probe` completed the handshake in COTP data units on two S7-1500s
+(`TLS_AES_128_GCM_SHA256`, X25519, ECDSA P-256 certificates, with and without a
+HelloRetryRequest). `c/s7tls.c` and the OpenSSL link are gone; `LeanS7CommPlusTls.Engine`
+keeps its interface over tls13-lean's `Client.start`, `feedWithFailure`,
+`sealApplication` and `exportKeyingMaterial`, with the client's pure state in an
+`IO.Ref`. tls13-lean checks the CertificateVerify signature against the leaf certificate
+and is given no chain policy: the leaf's SHA-256 pin stays the certificate check. The
+build needs a C compiler for HACL*, no OpenSSL. `tls/integration.py` runs the CLI against
+the Python emulator with TLS (session setup, browse, a write, a wrong pin) in CI. The
+CLI's read, write and browse over this engine on hardware are still to be run.
 
 ## What remains
 

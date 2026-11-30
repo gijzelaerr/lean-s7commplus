@@ -14,8 +14,9 @@ pure-Lean HMAC-SHA256 that matches Python's `hashlib`. The V1 SessionKey handsha
 implemented: the client builds the encrypted blob, derives the session key and
 legitimates with a password, renews the key, and the session runs live against the
 emulator. TLS is optional: the `tls/` package runs an S7CommPlus session over TLS 1.3
-with OpenSSL behind a small C shim (Linux, see [tls/README.md](tls/README.md)), and has
-read data blocks from an S7-1200 FW V4.7 and S7-1500s at FW V2.9, V3.0 and V4.1, and written
+with the pure-Lean TLS 1.3 client of [tls13-lean](https://github.com/gijzelaerr/tls13-lean)
+(HACL* primitives in C; Linux, see [tls/README.md](tls/README.md)). With its earlier
+OpenSSL engine it has read data blocks from an S7-1200 FW V4.7 and S7-1500s at FW V2.9, V3.0 and V4.1, and written
 and browsed them on V2.9 and V3.0. PLCSIM's
 key family is not supported. One real controller, a CPU
 1512SP F-1 PN on FW V2.6.1 (key family 00), has accepted a Lean-built SessionKey: the
