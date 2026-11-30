@@ -250,15 +250,8 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
     With `testKey2`, key2 is the given value instead of drawn. That is for the emulator,
     which holds a configured session key: the session key must be the one derived from
     a key2 the emulator knows. Every other draw is random either way. -/
-def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)
-    (password : Option String := none) (timeoutMs : Option Nat := some 5000) : IO Client := do
-  let (client, reply) ← Client.create host port timeoutMs
-  let some challenge := reply.challenge
-    | throw <| IO.userError "the controller sends no session challenge"
-  if challenge.size < 18 then
-    throw <| IO.userError s!"session challenge of {challenge.size} bytes is too short"
-  let some fingerprint := reply.fingerprint
-    | throw <| IO.userError "the controller advertises no public-key fingerprint"
+def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challenge : ByteArray)
+    (fingerprint : String) (testKey2 : Option ByteArray) (password : Option String) : IO Client := do
   let some (family, _) := parseFingerprint fingerprint
     | throw <| IO.userError s!"unsupported fingerprint {fingerprint}"
   let some publicKey := publicKey? fingerprint
@@ -280,6 +273,45 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
     keyed := client.keyed.map (Keyed.skipAfterLegitimation · family password.isSome) }
   let (client, _) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
   pure client
+
+/-- Open a session with each candidate key in turn, a fresh connection for every one
+    after the first, until a controller accepts one. -/
+def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Option Nat)
+    (testKey2 : Option ByteArray) (password : Option String) :
+    Client → CreateObjectReply → List String → IO Client
+  | _, _, [] => throw <| IO.userError "the controller refused every bundled S7-1500 key"
+  | client, reply, fingerprint :: rest => do
+    let some challenge := reply.challenge
+      | throw <| IO.userError "the controller sends no session challenge"
+    try
+      client.openSessionKey reply challenge fingerprint testKey2 password
+    catch _ =>
+      try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
+      match rest with
+      | [] => throw <| IO.userError "the controller refused every bundled S7-1500 key"
+      | _ =>
+        let (client, reply) ← Client.create host port timeoutMs
+        Client.openWithCandidates host port timeoutMs testKey2 password client reply rest
+
+def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)
+    (password : Option String := none) (timeoutMs : Option Nat := some 5000) : IO Client := do
+  let (client, reply) ← Client.create host port timeoutMs
+  let some challenge := reply.challenge
+    | throw <| IO.userError "the controller sends no session challenge"
+  if challenge.size < 18 then
+    throw <| IO.userError s!"session challenge of {challenge.size} bytes is too short"
+  match reply.fingerprint with
+  | some fingerprint => client.openSessionKey reply challenge fingerprint testKey2 password
+  | none =>
+    -- A CPU 1512SP F-1 PN on FW V1.8.4 advertises no key. TIA Portal then uses the
+    -- S7-1500 key 00:181B7B0847D11694, which the controller accepts (s7commplus
+    -- `_unadvertised_key_family`, gijzelaerr/s7commplus#258). Try the bundled S7-1500
+    -- keys on fresh sessions, as s7commplus does.
+    if namesS71500 reply.serverSessionVersion then
+      Client.openWithCandidates host port timeoutMs testKey2 password client reply
+        (familyFingerprints .s71500)
+    else
+      throw <| IO.userError "the controller advertises no public-key fingerprint"
 
 /-- Renew the session key under the old one: read a fresh challenge, build a new blob
     and session key, write the SecurityKey with SetVariable to address 1830, and install

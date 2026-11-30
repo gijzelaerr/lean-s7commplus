@@ -639,8 +639,8 @@ output comes only from the VLQ fields (ids, keys, class fields and array counts,
 
 /-- The bytes the decoder accepts for a value. -/
 def Value.Form : Value → ByteArray → Prop
-  | .scalar value, input => ∃ body, input = bytes #[0x00, value.datatype] ++ body ∧
-      value.BodyForm body
+  | .scalar value, input => ∃ flags body, (flags = 0x00 ∨ flags = 0x80) ∧
+      input = bytes #[flags, value.datatype] ++ body ∧ value.BodyForm body
   | .array datatype elements, input => ∃ countBytes,
       input = bytes #[0x10, datatype] ++ countBytes ++ elements ∧
       0 < arrayElementSize datatype ∧ elements.size % arrayElementSize datatype = 0 ∧
@@ -983,7 +983,7 @@ theorem decodeTree_canonical (cursor next : Cursor) (items : List Item)
 theorem Value.form_encode (value : Value) (hfit : value.Fits) : value.Form value.encode := by
   cases value with
   | scalar value =>
-    exact ⟨value.encodeBody, by simp [Value.encode, PValue.encode, bytes_pair],
+    exact ⟨0x00, value.encodeBody, .inl rfl, by simp [Value.encode, PValue.encode, bytes_pair],
       PValue.bodyForm_encodeBody value hfit⟩
   | array datatype elements =>
     obtain ⟨hsize, hmod, hcount⟩ := hfit

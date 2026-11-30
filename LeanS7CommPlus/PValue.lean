@@ -172,11 +172,13 @@ def decodePValueBody (datatype : UInt8) (cursor : Cursor) :
   else if datatype = DataType.wstring then (decodeBytes cursor).map fun (v, c) => (.wstring v, c)
   else .error (.invalidField cursor.offset s!"unsupported PValue datatype {datatype}")
 
-/-- Decode a scalar PValue. Flags other than `0x00` (arrays and the rest) are
-    rejected until their encodings are pinned down. -/
+/-- Decode a scalar PValue. The flags byte is `0x00`, or `0x80`, which a CPU 1512SP F-1 PN
+    FW V1.8.4 sets on every value of a read reply (`00 01 80 14 00 08 …` where FW V2.9 sends
+    `00 01 00 14 00 08 …`; s7commplus `ArrayKind.from_flags` ignores the bit). Other flags
+    (arrays and the rest) are rejected until their encodings are pinned down. -/
 def decodePValue (cursor : Cursor) : Except DecodeError (PValue × Cursor) := do
   let (flags, cursor) ← cursor.readUInt8
-  if flags != 0x00 then
+  if flags != 0x00 && flags != 0x80 then
     throw (.invalidField (cursor.offset - 1) s!"unsupported PValue flags {flags}")
   let (datatype, cursor) ← cursor.readUInt8
   decodePValueBody datatype cursor
@@ -268,7 +270,7 @@ theorem decodePValue_encode (value : PValue) (hfit : value.LengthsFit) (pre suff
   rw [hshape]
   unfold decodePValue
   rw [r0]
-  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, ite_false]
+  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_and, Bool.false_eq_true, ite_false]
   rw [r1]
   simp only
   rw [show pre.size + (0 + 1) + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
@@ -281,7 +283,7 @@ theorem decodePValue_encode (value : PValue) (hfit : value.LengthsFit) (pre suff
 
 /-! ## Canonical form
 
-The decoder is strict about the flags byte (zero) and keeps every fixed-width field,
+The decoder accepts the flags byte `0x00` or `0x80` (FW V1.8, see `decodePValue`) and keeps every fixed-width field,
 REAL and LREAL included, as raw bits. Its only freedom is the VLQ fields: the integers
 `udint`, `aid`, `ulint`, `dint`, `lint` and `timespan`, the BLOB root, and the BLOB and
 WSTRING lengths. Each of those may be any form its VLQ canonical theorem allows. -/
@@ -385,8 +387,9 @@ theorem decodePValueBody_canonical (datatype : UInt8) (cursor next : Cursor) (va
 theorem decodePValue_canonical (cursor next : Cursor) (value : PValue)
     (h : decodePValue cursor = .ok (value, next)) :
     next.data = cursor.data ∧ cursor.offset ≤ next.offset ∧
-      ∃ body, cursor.data.extract cursor.offset next.offset =
-          bytes #[0x00, value.datatype] ++ body ∧ value.BodyForm body := by
+      ∃ flags body, (flags = 0x00 ∨ flags = 0x80) ∧
+        cursor.data.extract cursor.offset next.offset =
+          bytes #[flags, value.datatype] ++ body ∧ value.BodyForm body := by
   simp only [decodePValue, bind, Except.bind] at h
   split at h
   · contradiction
@@ -403,9 +406,13 @@ theorem decodePValue_canonical (cursor next : Cursor) (value : PValue)
         obtain ⟨hd, hle, hdt, hbody⟩ := decodePValueBody_canonical _ _ _ _ h
         rw [hn2] at hd hle hbody
         simp only at hd hle hbody hx2
-        have hzero : r1.fst = 0x00 := by simpa using hflags
-        refine ⟨hd, by omega, cursor.data.extract (cursor.offset + 1 + 1) next.offset, ?_, hbody⟩
-        rw [bytes_pair, hdt, ← hzero, hx1, hx2,
+        have hflag : r1.fst = 0x00 ∨ r1.fst = 0x80 := by
+          simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, not_and, Decidable.not_not] at hflags
+          by_cases h0 : r1.fst = 0x00
+          · exact .inl h0
+          · exact .inr (hflags h0)
+        refine ⟨hd, by omega, r1.fst, cursor.data.extract (cursor.offset + 1 + 1) next.offset, hflag, ?_, hbody⟩
+        rw [bytes_pair, hdt, hx1, hx2,
           ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
           ByteArray.extract_append_extract_of_le _ (by omega) hle]
 
