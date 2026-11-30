@@ -81,6 +81,23 @@ def KeyFamily.toByte : KeyFamily → UInt8
   | .s71200 => 0x01
   | .plcsim => 0x03
 
+/-- The bundled fingerprints of a key family, in table order. -/
+def familyFingerprints (family : KeyFamily) : List String :=
+  let familyPrefix := s!"0{family.toByte.toNat}:"
+  (publicKeyTable.map (·.1)).filter (·.startsWith familyPrefix)
+
+/-- Whether a ServerSessionVersion names an S7-1500 CPU: its device string has an order
+    number `6ES7 51x-` or the SIPLUS `6AG1 51x-` (s7commplus `_S7_1500_ORDER_NUMBER`). -/
+def namesS71500 (serverSessionVersion : ByteArray) : Bool :=
+  let text := serverSessionVersion.toList
+  let isDigit (b : UInt8) : Bool := 0x30 ≤ b && b ≤ 0x39
+  ["6ES7 51".toUTF8.toList, "6AG1 51".toUTF8.toList].any fun pattern =>
+    (List.range text.length).any fun i =>
+      (text.drop i).take pattern.length == pattern &&
+        (match (text.drop (i + pattern.length)).take 2 with
+         | [digit, dash] => isDigit digit && dash == 0x2d
+         | _ => false)
+
 /-- The bundled public key for a fingerprint. -/
 def publicKey? (fingerprint : String) : Option ByteArray := do
   let (family, keyId) ← parseFingerprint fingerprint

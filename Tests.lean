@@ -751,6 +751,15 @@ def testSessionKeyWire : IO Unit := do
   let some publicKey := publicKey? "01:BD426B091F08731A" | throw <| IO.userError "public key"
   check (publicKey.size == 40) "public key size"
   check (parseFingerprint "01:bd426b091f08731a" == some (.s71200, "BD426B091F08731A")) "fingerprint"
+  -- A controller that advertises no key: the S7-1500 candidates, and the device test.
+  check ((familyFingerprints .s71500).length == 13) "thirteen bundled S7-1500 keys"
+  check ((familyFingerprints .s71500).contains "00:181B7B0847D11694") "the key TIA uses for FW V1.8"
+  check ((familyFingerprints .s71500).all (·.startsWith "00:")) "only S7-1500 keys"
+  -- The device strings of a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1215C FW V4.1.
+  check (namesS71500 ("1;6ES7 512-1SK01-0AB0;V1.8".toUTF8)) "an S7-1500 device string"
+  check (namesS71500 ("2;6AG1 511-1AK02-2AB0;V2.9".toUTF8)) "a SIPLUS S7-1500 device string"
+  check (!namesS71500 ("1;6ES7 215-1AG40-0XB0 ;V4.1".toUTF8)) "an S7-1200 device string"
+  check (!namesS71500 ("6ES7 51".toUTF8)) "a truncated order number"
   -- The real CPU 1214C setup: its SecurityKey decodes, and its public key id is ours.
   let realSetup ← fixtureMessage "SetupSession (client-to-plc)"
   let realPayload := realSetup.extract 14 realSetup.size
