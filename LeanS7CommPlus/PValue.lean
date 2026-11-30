@@ -222,7 +222,7 @@ theorem decodePValueBody_encodeBody (value : PValue) (hfit : value.LengthsFit)
       DataType.sint, DataType.int, DataType.dint, DataType.lint, DataType.byte, DataType.word,
       DataType.dword, DataType.lword, DataType.real, DataType.lreal, DataType.timestamp,
       DataType.timespan, DataType.rid, DataType.aid, DataType.blob, DataType.wstring]
-  all_goals simp (config := { decide := true }) only [if_true, if_false]
+  all_goals simp (config := { decide := true }) only [ite_true, ite_false]
   case blob root data =>
     simp only [PValue.LengthsFit] at hfit
     rw [ByteArray.append_assoc, Vlq.decodeUInt32_encodeUInt32]
@@ -268,7 +268,7 @@ theorem decodePValue_encode (value : PValue) (hfit : value.LengthsFit) (pre suff
   rw [hshape]
   unfold decodePValue
   rw [r0]
-  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r1]
   simp only
   rw [show pre.size + (0 + 1) + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]

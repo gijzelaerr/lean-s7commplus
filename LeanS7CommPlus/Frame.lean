@@ -203,7 +203,7 @@ theorem decodeFrame_encodeFrame (version : FrameVersion) (data : ByteArray)
       { data := bytes #[protocolId] ++ (bytes #[version.toByte] ++
       (uint16BE (UInt16.ofNat data.size) ++ (data ++ (bytes #[protocolId] ++
         (bytes #[version.toByte] ++ uint16BE 0))))), offset := 0 } from rfl, r0]
-  simp only [bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r1]
   simp only [decodeFrameVersion_toByte]
   rw [r2]
@@ -211,11 +211,11 @@ theorem decodeFrame_encodeFrame (version : FrameVersion) (data : ByteArray)
   rw [r3]
   simp only
   rw [r4]
-  simp only [bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r5]
-  simp only [bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r6]
   simp [Cursor.finish, ByteArray.size_append, bytes_size, uint16BE_size]
-  rw [if_pos (by omega)]
+  rw [ite_eq_left (by omega)]
 
 end LeanS7CommPlus

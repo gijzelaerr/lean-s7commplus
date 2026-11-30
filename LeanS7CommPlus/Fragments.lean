@@ -424,9 +424,9 @@ theorem readFragment_append (version : FrameVersion) (pre data suffix : ByteArra
     List.size_toArray, List.length_cons, List.length_nil, Nat.reduceAdd, Nat.zero_add] at r0 r1 r2 r3
   unfold readFragment
   rw [r0]
-  simp only [bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r1]
-  simp only [bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [cursor_offset_eq (show pre.size + 1 + 1 = pre.size + 2 by omega), r2]
   simp only [hlength]
   rw [cursor_offset_eq (show pre.size + 2 + 2 = pre.size + 4 by omega)]
@@ -449,7 +449,7 @@ theorem decodeFragmentsFrom_encode (version : FrameVersion) (pre : ByteArray) (p
       simp [ByteArray.append_assoc]
     have hoff : pre.size + 4 + data.size = (pre ++ encodeFragment version data).size := by
       simp [ByteArray.size_append, encodeFragment, encodeFrameHeader_size]; omega
-    rw [if_pos, if_pos]
+    rw [ite_eq_left, ite_eq_left]
     · rw [hsplit, ByteArray.size_append, hoff, ByteArray.size_append, frameTrailer_size]
     · rw [hsplit, hoff]
       exact ByteArray.extract_append_eq_right rfl (by rw [frameTrailer_size])
@@ -468,7 +468,7 @@ theorem decodeFragmentsFrom_encode (version : FrameVersion) (pre : ByteArray) (p
     have hoff : pre.size + 4 + data.size = (pre ++ encodeFragment version data).size := by
       simp [ByteArray.size_append, encodeFragment, encodeFrameHeader_size]; omega
     have hnext_size := tail.size_lt next (by simp)
-    rw [if_neg, if_neg (by omega), hsplit, hoff,
+    rw [ite_eq_right, ite_eq_right (by omega), hsplit, hoff,
       ih (pre ++ encodeFragment version data) fuel (by simp at hfuel; omega)]
     -- The four bytes after the fragment are the next fragment's header, not the trailer.
     rw [hsplit, hoff]
@@ -505,7 +505,7 @@ theorem decodeFragments_encode (version : FrameVersion) (pieces : List ByteArray
     simp only [ByteArray.size_extract, encodeFrameHeader_size] at this
     omega
   unfold decodeFragments
-  rw [dif_pos hsize, encodeFragments_byte_one _ _ hsize hne, decodeFrameVersion_toByte]
+  rw [dite_eq_left hsize, encodeFragments_byte_one _ _ hsize hne, decodeFrameVersion_toByte]
   simp only
   have r := decodeFragmentsFrom_encode version ByteArray.empty pieces hpieces maxFragments hcount
   simp only [ByteArray.empty_append, ByteArray.size_empty] at r

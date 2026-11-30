@@ -168,7 +168,7 @@ theorem readGroups_encodeGroups (gs : List Nat) (hne : gs ≠ []) (hlt : ∀ gro
         rw [hlist, List.toByteArray_append]
         rfl
       rw [hrest, ByteArray.append_assoc, readGroups, Cursor.readUInt8_append_byte]
-      simp only [bind, Except.bind, hbyte, show ¬ group + 128 < 128 by omega, if_false,
+      simp only [bind, Except.bind, hbyte, show ¬ group + 128 < 128 by omega, ite_false,
         show (group + 128) % 128 = group by omega]
       have h := ih (by simp) (fun g hg => hlt g (by simp [hg])) limit (accumulator * 128 + group)
         (by simp only [List.length_cons] at hlimit ⊢; omega) (pre ++ bytes #[UInt8.ofNat (group + 128)])
@@ -198,7 +198,7 @@ theorem decodeUInt32_encodeUInt32 (value : UInt32) (pre suffix : ByteArray) :
   unfold decodeUInt32
   rw [show encodeUInt32 value = (encodeGroups (groups value.toNat).reverse).toByteArray from rfl]
   rw [hread]
-  simp only [bind, Except.bind, show value.toNat < 2 ^ 32 from hlt, if_true, pure, Except.pure,
+  simp only [bind, Except.bind, show value.toNat < 2 ^ 32 from hlt, ite_true, pure, Except.pure,
     UInt32.ofNat_toNat, List.length_reverse]
   rw [show (encodeGroups (groups value.toNat).reverse).toByteArray.size = (groups value.toNat).length by
     simp [encodeGroups_length]]
@@ -292,7 +292,7 @@ theorem groups_normal_form (gs : List Nat) (hne : gs ≠ []) (hlt : ∀ group �
     generalize hw : init.foldl (fun accumulator group => accumulator * 128 + group) 0 = w
     by_cases hzero : w = 0
     · refine ⟨init.length, ?_⟩
-      rw [hzero, Nat.zero_mul, Nat.zero_add, groups, if_pos hlast]
+      rw [hzero, Nat.zero_mul, Nat.zero_add, groups, ite_eq_left hlast]
       rw [← foldl_eq_zero init hinit (by rw [hw, hzero])]
       simp
     · have hne' : init ≠ [] := by
@@ -301,7 +301,7 @@ theorem groups_normal_form (gs : List Nat) (hne : gs ≠ []) (hlt : ∀ group �
         omega
       obtain ⟨zeros, hz⟩ := ih hne' hinit
       refine ⟨zeros, ?_⟩
-      rw [groups, if_neg (by omega), show (w * 128 + last) % 128 = last by omega,
+      rw [groups, ite_eq_right (by omega), show (w * 128 + last) % 128 = last by omega,
         show (w * 128 + last) / 128 = w by omega]
       rw [hw] at hz
       rw [hz]
@@ -416,7 +416,7 @@ theorem readGroupsThenByte_encodeGroups (gs : List Nat) (hne : gs ≠ [])
         rw [hlist, List.toByteArray_append]
         rfl
       rw [hrest, ByteArray.append_assoc, readGroupsThenByte, Cursor.readUInt8_append_byte]
-      simp only [bind, Except.bind, hbyte, show ¬ group + 128 < 128 by omega, if_false,
+      simp only [bind, Except.bind, hbyte, show ¬ group + 128 < 128 by omega, ite_false,
         show (group + 128) % 128 = group by omega]
       have h := ih (by simp) (fun g hg => hlt g (by simp [hg])) limit (accumulator * 128 + group)
         (by simp only [List.length_cons] at hlimit ⊢; omega) (pre ++ bytes #[UInt8.ofNat (group + 128)])
@@ -458,7 +458,7 @@ theorem readGroupsThenByte_continued (gs : List Nat) (hlt : ∀ group ∈ gs, gr
       rfl
     rw [hsplit, ByteArray.append_assoc, List.length_cons, readGroupsThenByte,
       Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, hbyte, show ¬ group + 128 < 128 by omega, if_false,
+    simp only [bind, Except.bind, hbyte, show ¬ group + 128 < 128 by omega, ite_false,
       show (group + 128) % 128 = group by omega]
     have h := ih (fun g hg => hlt g (by simp [hg])) (accumulator * 128 + group)
       (pre ++ bytes #[UInt8.ofNat (group + 128)])
@@ -519,7 +519,7 @@ theorem decodeUInt64_encodeUInt64 (value : UInt64) (pre suffix : ByteArray) :
     have henc : encodeUInt64 value = (encodeGroups (groups value.toNat).reverse).toByteArray := by
       simp [encodeUInt64, hsmall, encodeNat]
     rw [henc, hread]
-    simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, if_true, pure, Except.pure,
+    simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, ite_true, pure, Except.pure,
       UInt64.ofNat_toNat, List.length_reverse]
     simp [encodeGroups_length]
   · have hhigh := groups_length_le (value.toNat / 256) 7 (by
@@ -539,7 +539,7 @@ theorem decodeUInt64_encodeUInt64 (value : UInt64) (pre suffix : ByteArray) :
     have henc : encodeUInt64 value =
         (padded.map (fun group => UInt8.ofNat (group + 128)) ++
           [UInt8.ofNat (value.toNat % 256)]).toByteArray := by
-      simp only [encodeUInt64, hsmall, if_false, padded, high, List.map_append, List.map_replicate]
+      simp only [encodeUInt64, hsmall, ite_false, padded, high, List.map_append, List.map_replicate]
       rfl
     have hread := readGroupsThenByte_continued padded hpadlt 0 (UInt8.ofNat (value.toNat % 256))
       pre suffix
@@ -548,7 +548,7 @@ theorem decodeUInt64_encodeUInt64 (value : UInt64) (pre suffix : ByteArray) :
       rw [UInt8.toNat_ofNat']
       omega
     rw [henc, hread, hvalue]
-    simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, if_true, pure, Except.pure,
+    simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, ite_true, pure, Except.pure,
       UInt64.ofNat_toNat]
     simp [hpadded]
 
@@ -771,7 +771,7 @@ theorem decodeUInt64_encodeNatPadded (zeros : Nat) (value : UInt64)
   rw [foldl_replicate_zero, foldl_groups] at hread
   unfold decodeUInt64
   rw [hpadded, hread]
-  simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, if_true, pure, Except.pure,
+  simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, ite_true, pure, Except.pure,
     UInt64.ofNat_toNat]
   simp [encodeGroups_length]
 
@@ -809,7 +809,7 @@ theorem decodeUInt64_encodeUInt64Long (value : UInt64) (pre suffix : ByteArray) 
     rw [UInt8.toNat_ofNat']
     omega
   rw [henc, hread, hvalue]
-  simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, if_true, pure, Except.pure,
+  simp only [bind, Except.bind, show value.toNat < 2 ^ 64 from hlt, ite_true, pure, Except.pure,
     UInt64.ofNat_toNat]
   simp [hpadded]
 
@@ -839,7 +839,7 @@ theorem decodeUInt32_encodeNatPadded (zeros : Nat) (value : UInt32)
   rw [foldl_replicate_zero, foldl_groups] at hread
   unfold decodeUInt32
   rw [hpadded, hread]
-  simp only [bind, Except.bind, show value.toNat < 2 ^ 32 from hlt, if_true, pure, Except.pure,
+  simp only [bind, Except.bind, show value.toNat < 2 ^ 32 from hlt, ite_true, pure, Except.pure,
     UInt32.ofNat_toNat]
   simp [encodeGroups_length]
 

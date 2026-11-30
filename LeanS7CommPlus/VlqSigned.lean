@@ -209,7 +209,7 @@ theorem decodeInt32_encodeInt32 (value : Int32) (pre suffix : ByteArray) :
   rw [readGroups_encodeSignedGroups count 5 value.toInt hpos (by omega)]
   simp only [bind, Except.bind, show pre.size + count - pre.size = count by omega,
     signedOf_pattern count value.toInt hbound hpos]
-  rw [if_pos ⟨hlow, hhigh⟩]
+  rw [ite_eq_left ⟨hlow, hhigh⟩]
   simp [pure, Except.pure, Int32.ofInt_toInt]
 
 theorem signedOf_pattern64 (value : Int) (hlow : -2 ^ 63 ≤ value) (hhigh : value < 2 ^ 63) :
@@ -250,14 +250,14 @@ theorem decodeInt64_encodeInt64 (value : Int64) (pre suffix : ByteArray) :
       (encodeGroups (groupsN count (value.toInt % (128 ^ count : Nat)).toNat).reverse).toByteArray
       from rfl, hread]
     simp only [bind, Except.bind, show pre.size + count - pre.size = count by omega,
-      show count ≠ 9 by omega, if_false, signedOf_pattern count value.toInt hbound hpos]
-    rw [if_pos ⟨hlow, hhigh⟩]
+      show count ≠ 9 by omega, ite_false, signedOf_pattern count value.toInt hbound hpos]
+    rw [ite_eq_left ⟨hlow, hhigh⟩]
     simp [pure, Except.pure, Int64.ofInt_toInt]
   · have henc : encodeInt64 value =
         ((groupsN 8 ((value.toInt % (2 ^ 64 : Nat)).toNat / 256)).reverse.map
           (fun group => UInt8.ofNat (group + 128)) ++
           [UInt8.ofNat ((value.toInt % (2 ^ 64 : Nat)).toNat % 256)]).toByteArray := by
-      simp only [encodeInt64, hsmall, if_false]
+      simp only [encodeInt64, hsmall, ite_false]
     have hp64 : (value.toInt % (2 ^ 64 : Nat)).toNat < 2 ^ 64 := by
       have := Int.emod_lt_of_pos value.toInt (show (0 : Int) < (2 ^ 64 : Nat) by decide)
       have := Int.emod_nonneg value.toInt (show ((2 ^ 64 : Nat) : Int) ≠ 0 by decide)
@@ -279,9 +279,9 @@ theorem decodeInt64_encodeInt64 (value : Int64) (pre suffix : ByteArray) :
       rw [henc]
       simp [groupsN_length]
     rw [hsize, henc, hread]
-    simp only [bind, Except.bind, show pre.size + 8 + 1 - pre.size = 9 by omega, if_true,
+    simp only [bind, Except.bind, show pre.size + 8 + 1 - pre.size = 9 by omega, ite_true,
       signedOf_pattern64 value.toInt hlow hhigh]
-    rw [if_pos ⟨hlow, hhigh⟩]
+    rw [ite_eq_left ⟨hlow, hhigh⟩]
     simp only [pure, Except.pure, Int64.ofInt_toInt]
 
 /-! ## Canonical form: the only freedom is the number of groups -/
@@ -358,7 +358,7 @@ theorem decodeInt32_encodeSignedGroups (count : Nat) (value : Int32) (hcount : 1
   rw [readGroups_encodeSignedGroups count 5 value.toInt hcount hle]
   simp only [bind, Except.bind, show pre.size + count - pre.size = count by omega,
     signedOf_pattern count value.toInt hfit hcount]
-  rw [if_pos ⟨hlow, hhigh⟩]
+  rw [ite_eq_left ⟨hlow, hhigh⟩]
   simp [pure, Except.pure, Int32.ofInt_toInt]
 
 /-! ## Canonical form of the signed 64-bit VLQ
@@ -397,7 +397,7 @@ theorem decodeInt64_canonical (cursor next : Cursor) (value : Int64)
     obtain ⟨hdata, hcases⟩ := readGroupsThenByte_bytes _ _ _ _ _ hread
     rcases hcases with ⟨gs, hne, hgs, hlen, hoff, hext, hval⟩ |
         ⟨gs, last, hgs, hlen, hoff, hext, hval⟩
-    · simp only [hoff, Nat.add_sub_cancel_left, show gs.length ≠ 9 by omega, if_false] at h
+    · simp only [hoff, Nat.add_sub_cancel_left, show gs.length ≠ 9 by omega, ite_false] at h
       split at h
       · rename_i hrange
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -411,7 +411,7 @@ theorem decodeInt64_canonical (cursor next : Cursor) (value : Int64)
         unfold encodeSignedGroups
         rw [hval, signedOf_emod _ _ (foldl_lt gs hgs), groupsN_foldl gs hgs]
       · simp [throw, throwThe, MonadExceptOf.throw] at h
-    · simp only [hoff, show cursor.offset + 8 + 1 - cursor.offset = 9 by omega, if_true] at h
+    · simp only [hoff, show cursor.offset + 8 + 1 - cursor.offset = 9 by omega, ite_true] at h
       split at h
       · rename_i hrange
         simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -457,8 +457,8 @@ theorem decodeInt64_encodeSignedGroups (count : Nat) (value : Int64) (hcount : 1
     (encodeGroups (groupsN count (value.toInt % (128 ^ count : Nat)).toNat).reverse).toByteArray
     from rfl, hread]
   simp only [bind, Except.bind, show pre.size + count - pre.size = count by omega,
-    show count ≠ 9 by omega, if_false, signedOf_pattern count value.toInt hfit hcount]
-  rw [if_pos ⟨hlow, hhigh⟩]
+    show count ≠ 9 by omega, ite_false, signedOf_pattern count value.toInt hfit hcount]
+  rw [ite_eq_left ⟨hlow, hhigh⟩]
   simp [pure, Except.pure, Int64.ofInt_toInt]
 
 /-- The decoder accepts the long form of every value, not only for magnitudes of 2^55
@@ -494,9 +494,9 @@ theorem decodeInt64_encodeInt64Long (value : Int64) (pre suffix : ByteArray) :
     ((groupsN 8 ((value.toInt % (2 ^ 64 : Nat)).toNat / 256)).reverse.map
       (fun group => UInt8.ofNat (group + 128)) ++
       [UInt8.ofNat ((value.toInt % (2 ^ 64 : Nat)).toNat % 256)]).toByteArray from rfl, hread]
-  simp only [bind, Except.bind, show pre.size + 8 + 1 - pre.size = 9 by omega, if_true,
+  simp only [bind, Except.bind, show pre.size + 8 + 1 - pre.size = 9 by omega, ite_true,
     signedOf_pattern64 value.toInt hlow hhigh]
-  rw [if_pos ⟨hlow, hhigh⟩]
+  rw [ite_eq_left ⟨hlow, hhigh⟩]
   simp only [pure, Except.pure, Int64.ofInt_toInt]
 
 /-! ## Accepted forms

@@ -9,7 +9,7 @@ for the decoders that predate that rule, is done (8a–8f, 2026-11-11): every
 decoder in its classification table has a canonical-form, proved-leniency or lossy
 characterisation theorem, or an explicit out-of-scope line. Phase 9, the controller
 bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 1 is
-decided (lean-s7 pinned to its 0.3.0 release). The other decisions are open.
+decided (lean-s7 pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
 ## Phase 11 results (a real S7-1200)
@@ -515,8 +515,10 @@ The phases are done as far as the decisions allow. What is left, and what it wai
 S7-1500, PLCSIM and the S7-1200 functions not listed come from s7commplus's rules, not
 from Lean-side captures; a capture of each would confirm them.
 
-**lean-s7 pin:** done. `lakefile.toml` pins lean-s7 `v0.3.0` (released 2026-11-11),
-which contains `69dbcb8`, the commit pinned before.
+**lean-s7 pin:** done. `lakefile.toml` pins lean-s7 `v0.4.0` (released 2026-11-30).
+It moved from `v0.3.0` (2026-11-11) with the toolchain: lean-s7 0.4.0 is on Lean
+v4.37.0-rc1, the first Lean release whose Windows build has the libuv fix for
+lean-s7#58, and tls13-lean, which the TLS client is to use, is on the same toolchain.
 
 **Optional (phase 7f):** PLCSIM's key family 03 (a 216-byte blob, an AES-GCM
 legitimation answer, and its own request layouts), only if wanted. Phase 7 (7a–7e) is
@@ -1347,7 +1349,7 @@ A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.
 
 ## Open decisions for the owner
 
-1. **Depend on lean-s7?** *Decided: yes, pinned to lean-s7 `v0.3.0` (2026-11-11).* A Lake
+1. **Depend on lean-s7?** *Decided: yes, pinned to lean-s7 `v0.4.0` (2026-11-30; `v0.3.0` from 2026-11-11).* A Lake
    dependency reuses `Binary`/`Cursor`, TPKT, COTP and the reverse-read and
    `ByteArray.extract` lemmas from the canonical-decoding work, and ties this repo
    to lean-s7's toolchain. Those lemmas landed after lean-s7 0.2.0, so phase 0

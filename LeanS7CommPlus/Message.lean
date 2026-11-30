@@ -266,7 +266,7 @@ theorem decodeRequestHeader_encode (header : RequestHeader) (pre suffix : ByteAr
     List.length_cons, List.length_nil, uint16BE_size, uint32BE_size] at r1 r2 r3 r4 r5 r6
   unfold decodeRequestHeader
   rw [Cursor.readUInt8_append_byte]
-  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
   simp only
   rw [cursor_offset_eq (show pre.size + (0 + 1) + 2 = pre.size + (0 + 1 + 2) by omega), r2]
@@ -311,7 +311,7 @@ theorem decodeResponseHeader_encode (header : ResponseHeader) (hopcode : isRespo
     List.length_cons, List.length_nil, uint16BE_size] at r1 r2 r3 r4 r5
   unfold decodeResponseHeader
   rw [Cursor.readUInt8_append_byte]
-  simp only [bind, Except.bind, hopcode, Bool.not_true, Bool.false_eq_true, if_false]
+  simp only [bind, Except.bind, hopcode, Bool.not_true, Bool.false_eq_true, ite_false]
   rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
   simp only
   rw [cursor_offset_eq (show pre.size + (0 + 1) + 2 = pre.size + (0 + 1 + 2) by omega), r2]
@@ -336,13 +336,13 @@ theorem decodeIntegrityEnvelope_encode (digest message : ByteArray) (hdigest : d
   simp only [decodeIntegrityEnvelope, bind, Except.bind]
   rw [show ({ data := bytes #[0x20] ++ (digest ++ message) } : Cursor) =
     { data := bytes #[0x20] ++ (digest ++ message), offset := 0 } from rfl, r0]
-  simp only [bne_self_eq_false, Bool.false_eq_true, if_false, Nat.zero_add]
+  simp only [bne_self_eq_false, Bool.false_eq_true, ite_false, Nat.zero_add]
   rw [r1]
   simp only [Cursor.remaining, ByteArray.size_append, bytes_size, List.size_toArray,
     List.length_cons, List.length_nil, hdigest]
   rw [show 1 + (32 + message.size) - (1 + 32) = message.size by omega, r2]
   simp [Cursor.finish, pure, Except.pure, ByteArray.size_append, hdigest]
-  rw [if_pos (by omega)]
+  rw [ite_eq_left (by omega)]
 
 /-! ## A response message's header and payload -/
 

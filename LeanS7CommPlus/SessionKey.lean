@@ -179,7 +179,7 @@ theorem decodeSlot_structHeader (structId : UInt32) (pre suffix : ByteArray) :
   rw [r0]
   simp only
   rw [show pre.size + 1 = pre.size + 1 from rfl, r1]
-  simp only [and_self, if_true]
+  simp only [and_self, ite_true]
   rw [show pre.size + 1 + 1 = pre.size + (1 + 1) by omega, r2]
 
 theorem SecurityKey.closes (key : SecurityKey) : Closes [.struct] key.items := by
@@ -206,7 +206,7 @@ theorem decodeSecurityKey_encode (key : SecurityKey) (hblob : key.blob.size < 2 
   rw [hdata]
   unfold decodeSecurityKey
   rw [decodeSlot_structHeader]
-  simp only [ne_eq, not_true_eq_false, if_false, StructId.securityKey]
+  simp only [ne_eq, not_true_eq_false, ite_false, StructId.securityKey]
   have hitems := decodeItems_encode key.items [.struct] key.closes (key.fits hblob)
     ((pre ++ (structHeader 1800 ++ (encodeItems key.items ++ suffix))).size - (pre.size + 6))
     (by

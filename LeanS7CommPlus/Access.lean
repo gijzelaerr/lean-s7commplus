@@ -280,7 +280,7 @@ theorem decodeItemAddress_encode (address : ItemAddress) (hfit : address.Fits)
   rw [r1]
   simp only
   rw [r2]
-  simp only [hne, if_false]
+  simp only [hne, ite_false]
   rw [r3]
   simp only [hids, Nat.add_sub_cancel]
   rw [r4]
@@ -330,7 +330,7 @@ theorem decodeObjectQualifier_encode (form : QualifierForm) (keyQualifier : UInt
   have r0 := Cursor.readBytes_append pre objectQualifierPrefix (qualifierTail form keyQualifier ++ suffix)
   unfold decodeObjectQualifier
   rw [r0]
-  simp only [bind, Except.bind, byteArray_bne_self, Bool.false_eq_true, if_false]
+  simp only [bind, Except.bind, byteArray_bne_self, Bool.false_eq_true, ite_false]
   cases form with
   | fixed =>
     have r1 := Cursor.readUInt32BE_append_uint32BE (pre ++ objectQualifierPrefix) suffix keyQualifier
@@ -350,7 +350,7 @@ theorem decodeObjectQualifier_encode (form : QualifierForm) (keyQualifier : UInt
     rw [r1]
     simp only
     rw [r2]
-    simp only [bne_self_eq_false, Bool.false_eq_true, if_false, pure, Except.pure,
+    simp only [bne_self_eq_false, Bool.false_eq_true, ite_false, pure, Except.pure,
       ByteArray.size_append, bytes_size, List.size_toArray, List.length_cons, List.length_nil,
       Nat.zero_add, Nat.add_assoc]
 
@@ -389,14 +389,14 @@ theorem decodeReadRequestBody_encode (request : ReadRequest) (hfit : request.Fit
   simp only [ReadRequest.encodeBody, ByteArray.append_assoc, ReadRequest.fieldCount]
   unfold decodeReadRequestBody
   rw [Cursor.readUInt32BE_append_uint32BE]
-  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r1]
   simp only
   rw [r2]
   simp only [hcountNat]
   rw [r3]
   simp only [ReadRequest.fieldCount] at hfieldsNat
-  simp only [hfieldsNat, ReadRequest.fieldCount, bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [hfieldsNat, ReadRequest.fieldCount, bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r4]
   simp only [pure, Except.pure, ByteArray.size_append, uint32BE_size, Nat.add_assoc]
 
@@ -418,7 +418,7 @@ theorem decodeReadRequest_encode (request : ReadRequest) (hfit : request.Fits)
     unfold decodeReadRequest
     rw [show ({ data := request.encodeBody ++ uint32BE 0 } : Cursor) =
       { data := request.encodeBody ++ uint32BE 0, offset := 0 } from rfl, hbody]
-    simp only [bind, Except.bind, Option.isSome_none, Bool.false_eq_true, if_false, pure,
+    simp only [bind, Except.bind, Option.isSome_none, Bool.false_eq_true, ite_false, pure,
       Except.pure]
     rw [hfill]
     simp [Cursor.finish, ByteArray.size_append]
@@ -437,16 +437,16 @@ theorem decodeReadRequest_encode (request : ReadRequest) (hfit : request.Fits)
     unfold decodeReadRequest
     rw [show ({ data := request.encodeBody ++ (Vlq.encodeUInt32 id ++ uint32BE 0) } : Cursor) =
       { data := request.encodeBody ++ (Vlq.encodeUInt32 id ++ uint32BE 0), offset := 0 } from rfl, hbody]
-    simp only [bind, Except.bind, Option.isSome_some, if_true]
+    simp only [bind, Except.bind, Option.isSome_some, ite_true]
     rw [hid]
     simp only [pure, Except.pure]
     rw [hfill]
     simp only [Cursor.finish, ByteArray.size_append, uint32BE_size, bne_self_eq_false,
-      Bool.false_eq_true, if_false, Nat.add_assoc, if_true]
+      Bool.false_eq_true, ite_false, Nat.add_assoc, ite_true]
 
 theorem encodeUInt32_zero : Vlq.encodeUInt32 0 = bytes #[0x00] := by
   simp only [Vlq.encodeUInt32, Vlq.encodeNat, UInt32.toNat_zero]
-  rw [Vlq.groups, if_pos (by decide)]
+  rw [Vlq.groups, ite_eq_left (by decide)]
   rfl
 
 def ReadReply.Fits (reply : ReadReply) : Prop :=
@@ -497,7 +497,7 @@ theorem decodeValueList_encode (values : List (UInt32 × Value))
     simp only [ByteArray.append_assoc] at r1 r2
     simp only [encodeValueList, ByteArray.append_assoc]
     rw [decodeValueList, Vlq.decodeUInt32_encodeUInt32]
-    simp only [bind, Except.bind, show ¬ item = 0 from hitem, if_false]
+    simp only [bind, Except.bind, show ¬ item = 0 from hitem, ite_false]
     rw [r1]
     simp only
     rw [r2]
@@ -530,7 +530,7 @@ theorem decodeErrorList_encode (errors : List (UInt32 × UInt64))
     simp only [ByteArray.append_assoc] at r1 r2
     simp only [encodeErrorList, ByteArray.append_assoc]
     rw [decodeErrorList, Vlq.decodeUInt32_encodeUInt32]
-    simp only [bind, Except.bind, show ¬ item = 0 from hitem, if_false]
+    simp only [bind, Except.bind, show ¬ item = 0 from hitem, ite_false]
     rw [r1]
     simp only
     rw [r2]
@@ -841,7 +841,7 @@ theorem decodeReadRequest_canonical (form : QualifierForm) (withIntegrity : Bool
     rw [← hend, ← hx, hfill]
   cases withIntegrity with
   | false =>
-    simp only [decodeReadRequest, bind, Except.bind, Bool.false_eq_true, if_false, pure,
+    simp only [decodeReadRequest, bind, Except.bind, Bool.false_eq_true, ite_false, pure,
       Except.pure] at h
     split at h
     · contradiction
@@ -867,7 +867,7 @@ theorem decodeReadRequest_canonical (form : QualifierForm) (withIntegrity : Bool
               ByteArray.extract_append_extract_of_le _ (Nat.zero_le _) (by omega)]
             exact ByteArray.extract_zero_size.symm
   | true =>
-    simp only [decodeReadRequest, bind, Except.bind, if_true, pure, Except.pure] at h
+    simp only [decodeReadRequest, bind, Except.bind, ite_true, pure, Except.pure] at h
     split at h
     · contradiction
     · rename_i _ r1 h1
