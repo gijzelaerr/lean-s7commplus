@@ -278,6 +278,9 @@ inductive Request where
   | legitimate (answer : ByteArray)
   /-- SetVariable of a new encoded SecurityKey to address 1830: the key renewal. -/
   | renewSessionKey (securityKey : ByteArray)
+  /-- SetVariable of an encoded value to an address of the session object: the
+      legitimation response over TLS (`LeanS7CommPlus.TlsLegitimation`). -/
+  | setVariable (address : UInt32) (value : ByteArray)
 
 def Request.function : Request → UInt16
   | .initSsl => FunctionCode.initSsl
@@ -292,6 +295,7 @@ def Request.function : Request → UInt16
   | .getVarSubstreamedV1 _ => FunctionCode.getVarSubstreamed
   | .legitimate _ => FunctionCode.setVarSubstreamed
   | .renewSessionKey _ => FunctionCode.setVariable
+  | .setVariable .. => FunctionCode.setVariable
 
 /-- The phase a request may be sent in. -/
 def Request.phase : Request → Phase
@@ -327,6 +331,7 @@ def Request.payload (session : Session) : Request → ByteArray
   | .legitimate answer => legitimatePayload session.sessionId answer
   | .renewSessionKey securityKey =>
     setVariablePayload session.sessionId AttributeId.sessionSetupLegitimation securityKey
+  | .setVariable address value => setVariablePayload session.sessionId address value
 
 /-- Send `request`: the frame to put on the wire and the session after it, or `none`
     when the request is not allowed in the session's phase. -/

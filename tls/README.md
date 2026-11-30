@@ -15,7 +15,9 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
   TLS records in COTP data units after InitSSL, so the engine does not own the socket:
   it is fed the records the PLC sent and drained of the records to send.
 - `LeanS7CommPlusTls/Client.lean`: InitSSL, the handshake, CreateObject, SetupSession and
-  V2 requests with IntegrityIds (`Session.sendV2` in the library, which is proved).
+  V2 requests with IntegrityIds (`Session.sendV2` in the library, which is proved), and
+  the password legitimation (`TlsClient.authenticate`, over the library's
+  `LeanS7CommPlus.legitimate`).
 - `TlsCliMain.lean`: `lean-s7commplus-tls-cli`.
 - `integration.py`: the CLI against the Python s7commplus emulator with TLS.
 
@@ -39,11 +41,23 @@ tls13-lean's current `main`.
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read DB START SIZE
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write DB START HEX
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 browse
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW HOST 102 browse
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW --user NAME HOST 102 browse
 ```
 
 `--pin` checks the SHA-256 fingerprint of the PLC certificate (the DER bytes); TIA Portal
 shows it, and `openssl x509 -fingerprint -sha256` prints it. `--insecure` accepts any
 certificate and warns.
+
+`--password` legitimates the session after it opens, as s7commplus `authenticate()` does,
+and the CLI reports the exchange and the protection level before and after. The firmware
+picks the exchange: legacy (S7-1500 FW V2.9 to V3.0, S7-1200 FW V4.3 to V4.6) or new
+(S7-1500 from FW V3.1, S7-1200 from FW V4.7). `--user` adds a user name for a PLC with
+user management; only the new exchange carries one, so with the legacy exchange the CLI
+sends the password alone and warns. A PLC that already grants full access is not
+legitimated. A refused password, a level that does not drop, or firmware without
+legitimation end the session with an error. The password is on the command line, so it
+shows in the process list and the shell history.
 
 ## Test
 
@@ -58,5 +72,9 @@ write reaches the emulator; a wrong pin must fail before the session opens. The 
 lays out its read and write replies differently from a real PLC over TLS, so decoding
 those replies is checked on hardware only.
 
-Not supported yet: legitimation (a password or a user) over TLS. A PLC is read, written
-and browsed as far as its protection level allows without one.
+The 0.3.0 emulator cannot legitimate over TLS (no device string, no protection-level
+read, no SetVariable), so `--password` against it must fail cleanly. A subclass of it in
+`integration.py` adds those three and checks the legacy and new responses, with and without
+a user name, a wrong password, full access and unsupported firmware; it compares each
+response with s7commplus's own, using the exporter secret from its side of the session.
+Legitimation over TLS has not met a PLC yet.

@@ -1281,6 +1281,200 @@ def testRenewal : IO Unit := do
   check (keyed.finishRenewal newKey (flipByte (reply (hexBytes "0300" ++ natLe 4 0)) 40)).isNone
     "altered renewal reply keeps the old key"
 
+/-! ## Legitimation over TLS
+
+Requests and outcomes from s7commplus `tests/fixtures/legitimation_golden.json` (commit
+8c530f8, recorded from `authenticate()` with scripted replies); the user-name responses
+and the firmware table from s7commplus `legitimation.py` at the same commit, with
+`cryptography` for AES. -/
+
+/-- s7commplus `tests/test_legitimation_pinning.py`: a ServerSessionVersion with a
+    device string. -/
+def goldenVersion (device : String) : ByteArray :=
+  hexBytes "170000013a823f0015" ++ bytes #[UInt8.ofNat device.utf8ByteSize] ++ device.toUTF8 ++ bytes #[0]
+
+def goldenChallenge : ByteArray := seqBytes 20 1 0x30
+def goldenChallengeReply : ByteArray := hexBytes "0000100214" ++ goldenChallenge ++ bytes #[0]
+def goldenShortChallengeReply : ByteArray := hexBytes "0000100205" ++ goldenChallenge.extract 0 5 ++ bytes #[0]
+def goldenSetOk : ByteArray := hexBytes "0000"
+def goldenSetRefused : ByteArray := hexBytes "c082b19080c5edfffe00"
+def goldenLevelReply (level : UInt8) : ByteArray := bytes #[0, 0, 0, 4, level, 0]
+def goldenOmsSecret : ByteArray := seqBytes 32 1 0x50
+
+def goldenChallengeRead : String :=
+  "70000123200401822f000004e88969001200000000896a001300896b00040000000100000000"
+def goldenLegacySet : String :=
+  "700001230182301002142aa0e41c489345ae5a6379539a9663757beb2230000004e88969001200000000896a001300896b000400000000000000"
+def goldenNewSet : String :=
+  "70000123018e36001400309684b6c8432d6fa5d5a57c46e4936167049ef5e04514e35111d7f7f467ef3ce49caf1089bb5a2c8864d033e266c2bbf4000004e88969001200000000896a001300896b000400000000000000"
+def goldenLevelRead : String :=
+  "700001232004018e32000004e88969001200000000896a001300896b00040000000100000000"
+
+structure Script where
+  sent : List (UInt16 × String × Nat) := []
+  replies : List ByteArray
+
+/-- Answer each request with the next scripted reply, recording its function, payload
+    and IntegrityId tail as s7commplus's recording does. -/
+def scriptedSend (request : Request) : StateM Script (UInt16 × ByteArray) := do
+  let script ← get
+  let session : Session := { phase := .ready, sessionId := 0x70000123, sequence := 9 }
+  set { script with
+    sent := script.sent ++ [(request.function, toHex (request.payload session), request.integrityTail)],
+    replies := script.replies.drop 1 }
+  pure (request.function, script.replies.headD ByteArray.empty)
+
+def resultText : Except LegitimationError (Option LegitimationMode) → String
+  | .ok none => "nothing to do"
+  | .ok (some mode) => mode.name
+  | .error (.wrongPassword message) => s!"wrong password: {message}"
+  | .error (.failed message) => s!"failed: {message}"
+
+/-- One recorded `authenticate()` call: its inputs and what s7commplus sent and ended
+    with. An unreadable level reply stands for s7commplus's failed read. -/
+structure GoldenAuth where
+  name : String
+  level : Option UInt32
+  password : String := "pw"
+  version : ByteArray
+  omsSecret : Option ByteArray := none
+  replies : List ByteArray := []
+  sent : List String := []
+  result : String
+  levelAfter : Option UInt32
+  omsAfter : Option String := none
+
+def goldenAuthCases : List GoldenAuth :=
+  let legacy := goldenVersion "1;6ES7 512-1DK01-0AB0 ;V2.9"
+  let new := goldenVersion "1;6ES7 512-1DK01-0AB0 ;V3.1"
+  let gvs := goldenChallengeRead
+  [{ name := "no_level", level := none, version := legacy, levelAfter := none,
+      result := "failed: PLC does not report a protection level, so legitimation cannot be verified" },
+    { name := "full_access", level := some 1, version := legacy, result := "nothing to do", levelAfter := some 1 },
+    { name := "no_password", level := some 3, password := "", version := legacy, result := "nothing to do",
+      levelAfter := some 3 },
+    { name := "no_version", level := some 3, version := ByteArray.empty, levelAfter := some 3,
+      result := "failed: PLC firmware version does not support legitimation" },
+    { name := "legacy-accepted", level := some 3, version := legacy,
+      replies := [goldenChallengeReply, goldenSetOk, goldenLevelReply 1],
+      sent := [gvs, goldenLegacySet, goldenLevelRead], result := "legacy", levelAfter := some 1 },
+    { name := "legacy-refused", level := some 3, version := legacy,
+      replies := [goldenChallengeReply, goldenSetOk, goldenLevelReply 3],
+      sent := [gvs, goldenLegacySet, goldenLevelRead], levelAfter := some 3,
+      result := "wrong password: Legitimation failed, protection level unchanged at 3: the password was refused" },
+    { name := "legacy-short_challenge", level := some 3, version := legacy, replies := [goldenShortChallengeReply],
+      sent := [gvs], result := "failed: Unexpected legacy challenge length: 5", levelAfter := some 3 },
+    { name := "legacy-set_refused", level := some 3, version := legacy,
+      replies := [goldenChallengeReply, goldenSetRefused], sent := [gvs, goldenLegacySet], levelAfter := some 3,
+      result := "failed: Legitimation rejected by PLC: return_value=0x800989001176FFFE" },
+    { name := "legacy-level_unreadable", level := some 3, version := legacy,
+      replies := [goldenChallengeReply, goldenSetOk, ByteArray.empty],
+      sent := [gvs, goldenLegacySet, goldenLevelRead], levelAfter := none,
+      result := "failed: Legitimation outcome is unverifiable: the PLC stopped reporting its protection level" },
+    { name := "new-no_oms_secret", level := some 3, version := new, replies := [goldenChallengeReply],
+      sent := [gvs], levelAfter := some 3,
+      result := "failed: New legitimation requires the TLS OMS exporter secret, which could not be derived from this TLS session." },
+    { name := "new-accepted", level := some 3, version := new, omsSecret := some goldenOmsSecret,
+      replies := [goldenChallengeReply, goldenSetOk, goldenLevelReply 1],
+      sent := [gvs, goldenNewSet, goldenLevelRead], result := "new", levelAfter := some 1,
+      omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" }]
+
+/-- s7commplus `decide_legitimation_mode` on device strings. -/
+def legitimationModeVectors : List (String × Option LegitimationMode) := [
+  ("1;6ES7 512-1DK01-0AB0 ;V2.9", some .legacy), ("1;6ES7 512-1DK01-0AB0 ;V3.0", some .legacy),
+  ("1;6ES7 512-1DK01-0AB0 ;V3.1", some .new), ("1;6ES7 512-1CK01-0AB0;V2.8", none),
+  ("1;6ES7 SIM-01500-APLC;S4.1", some .new), ("1;6ES7 215-1AG40-0XB0 ;V4.2", none),
+  ("1;6ES7 215-1AG40-0XB0 ;V4.3", some .legacy), ("1;6ES7 215-1AG40-0XB0 ;V4.6", some .legacy),
+  ("1;6ES7 215-1AG40-0XB0 ;V4.7", some .new), ("1;6ES7 212-1AE50-0XB0 ;V1.0", some .new),
+  ("1;6ES7 672-7FC01-0YA0;V21.9", some .legacy), ("1;6ES7 672-7FC01-0YA0;V21.8", none),
+  ("1;6ES7 512-1DK01-0AB0 ;v3.1", some .new), ("1;6ES7 512-1DK01-0AB0\n;V3.1", none),
+  ("1;6ES7  512-1DK01-0AB0 ;V3.1", some .new), ("1;6ES7 1712;V3.1", none), ("garbage", none),
+  ("1;6ES7 512;V3.12345", none), ("1;6ES7 512;V3.1x", none), ("1;6ES7 315-2EH14-0AB0;V3.2", none),
+  ("1;6es7 212-1ae50-0xb0;v1.0", some .new), ("1;6ES7 512-1DK01-0AB0;X;V3.1", some .new),
+  ("1;6ES7 512-1DK01-0AB0;V03.1", some .new), ("1;6ES7 512-1DK01-0AB0;V123.1", none),
+  ("1;6ES7 512\t-1DK01;V3.1", some .new), ("1;6ES7 1\t512;V3.1", some .new), ("1;6ES7 512;V3.", none),
+  ("1;;V3.1", none), ("1;6ES7 515-2FM02-0AB0;S4.1", some .new)]
+
+def longPassword : String := "pässwört-long-enough-to-span-blocks"
+def longUser : String := "Ünïcode user"
+
+def testTlsLegitimation : IO Unit := do
+  -- AES-256: FIPS-197 C.3, and SP 800-38A F.2.5 (CBC-AES256.Encrypt)
+  check (toHex (Aes.encryptBlock256 (seqBytes 32 1 0) (hexBytes "00112233445566778899aabbccddeeff")) ==
+    "8ea2b7ca516745bfeafc49904b496089") "AES-256 FIPS-197 C.3"
+  let cbcKey := hexBytes "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"
+  let cbcPlain := hexBytes ("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51" ++
+    "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+  check (toHex (Aes.cbcEncrypt256 cbcKey (seqBytes 16 1 0) cbcPlain) ==
+    "f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d" ++
+    "39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b") "AES-256-CBC SP 800-38A F.2.5"
+  check (toHex (Aes.pkcs7Pad (hexBytes "0102")) == "0102" ++ String.join (List.replicate 14 "0e")) "PKCS#7 of 2 bytes"
+  check ((Aes.pkcs7Pad (seqBytes 16 1 0)).size == 32) "PKCS#7 of a whole block adds one"
+  -- the payloads and responses
+  check (toHex (legitimationPayload "pw" "") ==
+    "001700009dd082bb5100040182bb520014000082bb53001400141a91d62f7ca67399625a4368a6ab5d4a3baa607300")
+    "payload without a user"
+  check (toHex (legitimationPayload "pw" "admin") ==
+    "001700009dd082bb5100040282bb520014000561646d696e82bb5300140002707700") "payload with a user"
+  check (toHex (legitimationPayload longPassword longUser) ==
+    "001700009dd082bb5100040282bb520014000ec39c6ec3af636f6465207573657282bb530014002570c3a4737377c3b672742d6c6f6e672d656e6f7567682d746f2d7370616e2d626c6f636b7300")
+    "payload with a UTF-8 user and password"
+  check (toHex (legacyLegitimationResponse "pw" goldenChallenge) == "2aa0e41c489345ae5a6379539a9663757beb2230")
+    "legacy response"
+  check (toHex (legitimationKey goldenOmsSecret) == "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc")
+    "legitimation key"
+  check (toHex (newLegitimationResponse "pw" "" goldenChallenge goldenOmsSecret) ==
+    "9684b6c8432d6fa5d5a57c46e4936167049ef5e04514e35111d7f7f467ef3ce49caf1089bb5a2c8864d033e266c2bbf4")
+    "new response without a user"
+  check (toHex (newLegitimationResponse "pw" "admin" goldenChallenge goldenOmsSecret) ==
+    "8a3144ae056f85108b9df1a67d7bf59ba04ac20ab20228677e19a09d1c414ef4ddd1e75751a1911650a16c7d9b6b7a87")
+    "new response with a user"
+  check (toHex (newLegitimationResponse longPassword longUser goldenChallenge goldenOmsSecret) ==
+    "8a3144ae056f85108b9df1a67d7bf59b8cba80107c214a3b3eec1fa75956f9a491dc51ea288d6f9324acb756081a09997b2271cdbfbfe4251186accb6577287b88e640b4c89ef4b2581d3f8269c9b0fe")
+    "new response with a UTF-8 user and password"
+  check (match legitimationResponse .new (goldenChallenge.extract 0 15) "pw" "" (some goldenOmsSecret) with
+    | .error _ => true | .ok _ => false) "a new-mode challenge shorter than the IV is refused"
+  -- the device string and the mode
+  for (device, expected) in legitimationModeVectors do
+    check (decideLegitimationMode device == expected) s!"legitimation mode of {repr device}"
+  check (sessionVersionString (goldenVersion "1;6ES7 512-1DK01-0AB0 ;V2.9") == some "1;6ES7 512-1DK01-0AB0 ;V2.9")
+    "device string of a ServerSessionVersion"
+  check (sessionVersionString (hexBytes "823f0015") == none) "a truncated device string"
+  check (sessionVersionString (hexBytes "823f00150282ff") == none) "a device string that is not UTF-8"
+  check (sessionVersionString (hexBytes "823f0004" ++ hexBytes "823f001501" ++ "V".toUTF8) == some "V")
+    "the search goes on past an element that is not a WString"
+  -- the protection level
+  check ((decodeProtectionLevel (goldenLevelReply 3)).toOption == some 3) "protection level after a zero marker"
+  check ((decodeProtectionLevel (hexBytes "00000401")).toOption == some 1) "protection level without a marker"
+  check ((decodeProtectionLevel (hexBytes "0000100214" ++ goldenChallenge)).toBool == false)
+    "a USINT array is not a protection level"
+  check ((decodeProtectionLevel (hexBytes "0100000401")).toBool == false) "a failed read has no protection level"
+  check ((decodeProtectionLevel (hexBytes "00001004")).toBool == false) "an array flag is not a scalar UDInt"
+  -- the verdict on the response's reply
+  check (legitimationVerdict FunctionCode.setVariable goldenSetOk == .accepted) "accepted response"
+  check (legitimationVerdict errorFunction goldenSetOk ==
+    .refused "SetVariable answered with the generic error function") "generic error reply"
+  check (legitimationVerdict FunctionCode.setVariable ByteArray.empty == .refused "SetVariable response is empty")
+    "empty reply"
+  check (legitimationVerdict FunctionCode.setVariable (Vlq.encodeUInt64 0x80008318FFFFFF9C) ==
+    .wrongPassword 0x80008318FFFFFF9C) "access denied by the security subsystem"
+  check (legitimationVerdict FunctionCode.setVariable (Vlq.encodeUInt64 0x800000000000FF8A) ==
+    .wrongPassword 0x800000000000FF8A) "session delegitimated, legacy code"
+  check (legitimationVerdict FunctionCode.setVariable (Vlq.encodeUInt64 0x8000000000000016) ==
+    .wrongPassword 0x8000000000000016) "session delegitimated"
+  -- the whole exchange against s7commplus's recording
+  for case in goldenAuthCases do
+    let ((state, outcome), script) :=
+      (legitimate scriptedSend case.version case.password "" { level := case.level, omsSecret := case.omsSecret }).run
+        { replies := case.replies }
+    check (script.sent.map (·.2.1) == case.sent) s!"{case.name}: requests sent"
+    check (script.sent.all fun (function, payload, tail) =>
+      tail == 4 && function == (if payload == goldenLegacySet || payload == goldenNewSet then 1266 else 1414))
+      s!"{case.name}: functions and IntegrityId tails"
+    check (resultText outcome == case.result) s!"{case.name}: result {resultText outcome}"
+    check (state.level == case.levelAfter) s!"{case.name}: level after"
+    check (state.omsSecret.map toHex == (case.omsAfter <|> case.omsSecret.map toHex)) s!"{case.name}: OMS secret after"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -1317,4 +1511,5 @@ def main : IO Unit := do
   testV2Session
   testS71200Controller
   testDataBlockList
+  testTlsLegitimation
   IO.println "All lean-s7commplus tests passed."

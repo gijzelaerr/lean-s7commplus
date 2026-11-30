@@ -8,8 +8,12 @@ InitSSL in the clear, then the TLS handshake in COTP data units, then, inside TL
 CreateObject (V1 frame), SetupSession (V2 frame) and V2 requests with IntegrityIds and
 no HMAC (`Session.sendV2`). The frames are those s7commplus sends a CPU 1511-1 PN FW
 V2.9.9 (its debug log of 2026-11-29). The PLC's certificate is pinned by its SHA-256
-fingerprint. No legitimation yet: a PLC with a password or users is read, written and
-browsed only as far as its protection level allows without one.
+fingerprint.
+
+With a password, `TlsClient.connect` legitimates after the protection-level read, as
+s7commplus `authenticate()` does (`LeanS7CommPlus.legitimate`): the legacy exchange or
+the new one, which the firmware picks, the latter with an optional user name and a key
+from the TLS exporter secret for `EXPERIMENTAL_OMS`.
 -/
 
 namespace LeanS7CommPlus.Tls
@@ -22,6 +26,14 @@ structure TlsClient where
   session : Session
   counters : IntegrityCounters := {}
   timeoutMs : Option Nat
+  /-- The ServerSessionVersion from CreateObject, whose device string picks the
+      legitimation exchange. -/
+  serverSessionVersion : ByteArray := .empty
+  /-- The effective protection level last read, `none` when the PLC did not report one. -/
+  protectionLevel : Option UInt32 := none
+  /-- The TLS exporter secret for `EXPERIMENTAL_OMS`, rolled after each new-mode
+      legitimation; `none` when the engine could not export it. -/
+  omsSecret : Option ByteArray := none
 
 private def orFail [Repr ε] (label : String) (result : Except ε α) : IO α :=
   match result with
@@ -89,15 +101,49 @@ def TlsClient.plainStep (client : TlsClient) (request : Request)
     | throw <| IO.userError s!"reply {reply.function} does not answer request {header.function}"
   pure ({ client with session }, payload)
 
-/-- One request with an IntegrityId in a V2 frame (`Session.sendV2`). -/
-def TlsClient.step (client : TlsClient) (request : Request) : IO (TlsClient × ByteArray) := do
+/-- One request with an IntegrityId in a V2 frame (`Session.sendV2`): the reply's
+    function (the request's, or the generic error) and payload. -/
+def TlsClient.stepReply (client : TlsClient) (request : Request) : IO (TlsClient × UInt16 × ByteArray) := do
   let some (frame, header, sent, counters) := client.session.sendV2 client.counters request
     | throw <| IO.userError s!"request {request.function} is not allowed in this phase"
   let (_, message) ← orFail "reply frame" (reassemble (← client.roundTrip frame))
   let (reply, payload) ← orFail "reply header" (splitResponse message)
   let some session := sent.receive request header reply none
     | throw <| IO.userError s!"reply {reply.function} does not answer request {header.function}"
-  pure ({ client with session, counters }, payload)
+  pure ({ client with session, counters }, reply.function, payload)
+
+/-- One request with an IntegrityId in a V2 frame: the reply payload. -/
+def TlsClient.step (client : TlsClient) (request : Request) : IO (TlsClient × ByteArray) := do
+  let (client, _, payload) ← client.stepReply request
+  pure (client, payload)
+
+/-- What a legitimation did: the exchange, and the protection level before and after. -/
+structure LegitimationReport where
+  mode : LegitimationMode
+  before : UInt32
+  after : UInt32
+
+/-- Legitimate with `password`, and `user` in the new exchange (s7commplus
+    `authenticate(password, username)`). Returns `none` when there was nothing to do:
+    the PLC grants full access, or the password is empty. Fails when the PLC refuses
+    the credentials, when its protection level did not drop, or when it cannot be
+    legitimated (no protection level, firmware without legitimation, no exporter
+    secret for the new exchange). -/
+def TlsClient.authenticate (client : TlsClient) (password : String) (user : String := "") :
+    IO (TlsClient × Option LegitimationReport) := do
+  let send (request : Request) : StateT TlsClient IO (UInt16 × ByteArray) := do
+    let (next, function, payload) ← (← get).stepReply request
+    set next
+    pure (function, payload)
+  let before := client.protectionLevel
+  let ((state, result), client) ←
+    (legitimate send client.serverSessionVersion password user
+      { level := client.protectionLevel, omsSecret := client.omsSecret }).run client
+  let client := { client with protectionLevel := state.level, omsSecret := state.omsSecret }
+  match result, before, state.level with
+  | .error error, _, _ => throw <| IO.userError error.message
+  | .ok (some mode), some before, some after => pure (client, some { mode, before, after })
+  | _, _, _ => pure (client, none)
 
 /-- How the PLC's certificate is accepted. -/
 inductive CertificateCheck where
@@ -107,9 +153,12 @@ inductive CertificateCheck where
   | insecure
 
 /-- Connect, run InitSSL and the TLS handshake, check the certificate, and open the
-    session: CreateObject, SetupSession, and the protection-level read s7commplus sends. -/
+    session: CreateObject, SetupSession, and the protection-level read s7commplus sends.
+    With a password, legitimate (`TlsClient.authenticate`) and close the connection if
+    that fails. -/
 def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
-    (timeoutMs : Option Nat := some 5000) : IO (TlsClient × String) := do
+    (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "") :
+    IO (TlsClient × String × Option LegitimationReport) := do
   let connection ← connectTransport host port timeoutMs
   let plain : Client := { connection, session := Session.initial, timeoutMs }
   let (plain, _) ← plain.step .initSsl
@@ -122,7 +171,11 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
       Transport.disconnect connection timeoutMs
       throw <| IO.userError "the PLC's certificate does not match the pinned fingerprint"
   | .insecure => pure ()
-  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs }
+  -- s7commplus derives the secret right after the handshake and goes on without it.
+  let omsSecret ← try
+      pure (some (← engine.exportKeyingMaterial omsExporterLabel (UInt32.ofNat omsExporterLength)))
+    catch _ => pure none
+  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret }
   let (client, payload) ← client.plainStep .createObject fun payload =>
     match decodeCreateObjectReply payload with
     | .ok reply => some reply.sessionId
@@ -132,8 +185,22 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
     throw <| IO.userError s!"CreateObject failed with return value {reply.returnValue}"
   let (client, setupReply) ← client.plainStep (.setupSession reply.serverSessionVersion)
   Client.checkSetupReply setupReply
-  let (client, _) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
-  pure (client, ← engine.description)
+  let (client, levelReply) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
+  -- A level the PLC does not report is `none`, as in s7commplus; only a legitimation
+  -- needs it.
+  let client := { client with
+    serverSessionVersion := reply.serverSessionVersion,
+    protectionLevel := (decodeProtectionLevel levelReply).toOption }
+  let description ← engine.description
+  match password with
+  | none => pure (client, description, none)
+  | some password =>
+    try
+      let (client, report) ← client.authenticate password user
+      pure (client, description, report)
+    catch error =>
+      try Transport.disconnect connection timeoutMs catch _ => pure ()
+      throw error
 
 /-- Read `size` bytes at `start` of data block `db`. The reply carries its IntegrityId
     after the body and before four zero bytes (`… 00 00 05 00000000` from a CPU 1511-1

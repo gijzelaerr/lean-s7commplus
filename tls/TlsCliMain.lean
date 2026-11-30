@@ -1,12 +1,15 @@
 import LeanS7CommPlusTls
 
 /-!
-    lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) HOST PORT
-        (read DB START SIZE | write DB START HEX | browse)
+    lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
+        HOST PORT (read DB START SIZE | write DB START HEX | browse)
 
 Opens an S7CommPlus session over TLS. `read` prints the bytes as hex, `write` writes hex
 bytes, `browse` prints "number name" per data block. `--pin` checks the PLC
 certificate's SHA-256 fingerprint; `--insecure` accepts any certificate and says so.
+`--password` legitimates the session after it opens, in the exchange the firmware
+expects; `--user` adds a user name (user management) to the new exchange, which the
+legacy one has no field for.
 -/
 
 open LeanS7CommPlus LeanS7CommPlus.Tls
@@ -29,8 +32,8 @@ def toHex (data : ByteArray) : String :=
   String.join (data.toList.map fun b => String.ofList [digits[(b / 16).toNat]!, digits[(b % 16).toNat]!])
 
 def usage : String :=
-  "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) HOST PORT " ++
-    "(read DB START SIZE | write DB START HEX | browse)"
+  "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]] " ++
+    "HOST PORT (read DB START SIZE | write DB START HEX | browse)"
 
 inductive Command where
   | read (db start size : Nat)
@@ -43,10 +46,31 @@ def parseCommand : List String → Option Command
   | ["browse"] => some .browse
   | _ => none
 
-def run (check : CertificateCheck) (host : String) (port : Nat) (command : Command) : IO UInt32 := do
+/-- The credentials after the certificate check: `--password PW` and `--user NAME`, in
+    either order, each at most once. -/
+def parseCredentials : List String → Option String → Option String →
+    Option (Option String × Option String × List String)
+  | "--password" :: value :: rest, none, user => parseCredentials rest (some value) user
+  | "--user" :: value :: rest, password, none => parseCredentials rest password (some value)
+  | "--password" :: _, _, _ => none
+  | "--user" :: _, _, _ => none
+  | rest, password, user => some (password, user, rest)
+
+def run (check : CertificateCheck) (password : Option String) (user : String) (host : String) (port : Nat)
+    (command : Command) : IO UInt32 := do
   try
-    let (client, description) ← TlsClient.connect host (UInt16.ofNat port) check
+    let (client, description, report) ← TlsClient.connect host (UInt16.ofNat port) check (password := password)
+      (user := user)
     IO.eprintln s!"connected over {description}"
+    if password.isSome then
+      match report with
+      | some report =>
+        IO.eprintln s!"legitimated ({report.mode.name}), protection level {report.before} -> {report.after}"
+        if report.mode == .legacy && !user.isEmpty then
+          IO.eprintln "warning: the legacy legitimation has no user name; --user was not sent"
+      | none =>
+        if password == some "" then IO.eprintln "warning: the password is empty; not legitimated"
+        else IO.eprintln s!"not legitimated: the PLC grants full access (protection level {client.protectionLevel.getD 0})"
     let client ← match command with
       | .read db start size => do
         let (client, data) ← client.readDb (UInt16.ofNat db) (UInt32.ofNat start) (UInt32.ofNat size)
@@ -71,10 +95,14 @@ def main (args : List String) : IO UInt32 := do
     | "--insecure" :: rest => some (.insecure, rest)
     | _ => none
   let some (check, rest) := parsed | do IO.eprintln usage; return 2
+  let some (password, user, rest) := parseCredentials rest none none | do IO.eprintln usage; return 2
+  if user.isSome && password.isNone then
+    IO.eprintln "--user needs --password"
+    return 2
   if let .insecure := check then IO.eprintln "warning: --insecure accepts any certificate"
   match rest with
   | host :: portText :: commandArgs =>
     match portText.toNat?, parseCommand commandArgs with
-    | some port, some command => run check host port command
+    | some port, some command => run check password (user.getD "") host port command
     | _, _ => do IO.eprintln usage; return 2
   | _ => do IO.eprintln usage; return 2
