@@ -268,6 +268,13 @@ def testPValueVectors : IO Unit := do
 def testPValueRejections : IO Unit := do
   -- Arrays (flags 0x10) are not accepted yet.
   check (decodePValue { data := hexBytes "100201ab" } matches .error _) "array flags"
+  -- A CPU 1512SP F-1 PN FW V1.8.4 sets flag 0x80 on the BLOB of a read reply.
+  match decodePValue { data := hexBytes "8014000800" ++ hexBytes "0a00ff42f6e666" } with
+  | .ok (.blob 0 data, next) =>
+    check (toHex data == "000a00ff42f6e666" && next.offset == 12) "flags 0x80 on a scalar (FW V1.8)"
+  | _ => throw <| IO.userError "flags 0x80 on a scalar (FW V1.8)"
+  check (decodePValue { data := hexBytes "400201ab" } matches .error _) "sparse flags"
+  check (decodePValue { data := hexBytes "900201ab" } matches .error _) "0x80 with array flags"
   -- VARIANT, STRUCT and S7STRING are not scalar values here.
   check (decodePValue { data := hexBytes "0016" } matches .error _) "VARIANT"
   check (decodePValue { data := hexBytes "0017" } matches .error _) "STRUCT"
