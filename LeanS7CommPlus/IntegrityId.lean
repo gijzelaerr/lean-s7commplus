@@ -116,11 +116,11 @@ theorem IntegrityCounters.run_counters (counters : IntegrityCounters) (functions
   | cons function rest ih =>
     cases h : isReadFunction function
     · simp only [IntegrityCounters.run, counters.next_write function h, ih, List.filter_cons, h]
-      simp only [Bool.not_false, if_true, Bool.false_eq_true, if_false, List.length_cons]
+      simp only [Bool.not_false, ite_true, Bool.false_eq_true, ite_false, List.length_cons]
       congr 1
       rw [UInt32.ofNat_add, UInt32.ofNat_one, UInt32.add_assoc, UInt32.add_comm 1]
     · simp only [IntegrityCounters.run, counters.next_read function h, ih, List.filter_cons, h]
-      simp only [Bool.not_true, if_true, Bool.false_eq_true, if_false, List.length_cons]
+      simp only [Bool.not_true, ite_true, Bool.false_eq_true, ite_false, List.length_cons]
       congr 1
       rw [UInt32.ofNat_add, UInt32.ofNat_one, UInt32.add_assoc, UInt32.add_comm 1]
 
@@ -138,14 +138,14 @@ theorem IntegrityCounters.ids_consecutive (counters : IntegrityCounters) (functi
   | cons function rest ih =>
     cases h : isReadFunction function
     · simp only [IntegrityCounters.run, counters.next_write function h, List.filter_cons, h,
-        Bool.not_false, if_true, Bool.false_eq_true, if_false, List.map_cons, List.length_cons]
+        Bool.not_false, ite_true, Bool.false_eq_true, ite_false, List.map_cons, List.length_cons]
       refine ⟨(ih _).1, ?_⟩
       rw [(ih _).2, List.range_succ_eq_map, List.map_cons, List.map_map]
       simp only [Function.comp_def, Nat.succ_eq_add_one,
         UInt32.ofNat_add, UInt32.ofNat_one, UInt32.add_assoc, UInt32.add_comm 1]
       rw [show UInt32.ofNat 0 = 0 from rfl, UInt32.add_zero]
     · simp only [IntegrityCounters.run, counters.next_read function h, List.filter_cons, h,
-        Bool.not_true, if_true, Bool.false_eq_true, if_false, List.map_cons, List.length_cons]
+        Bool.not_true, ite_true, Bool.false_eq_true, ite_false, List.map_cons, List.length_cons]
       refine ⟨?_, (ih _).2⟩
       rw [(ih _).1, List.range_succ_eq_map, List.map_cons, List.map_map]
       simp only [Function.comp_def, Nat.succ_eq_add_one,
@@ -179,7 +179,7 @@ theorem IntegrityCounters.ids_nodup (counters : IntegrityCounters) (functions : 
 
 theorem insertIntegrityId_append (body fill : ByteArray) (id : UInt32) :
     insertIntegrityId (body ++ fill) fill.size id = body ++ Vlq.encodeUInt32 id ++ fill := by
-  simp only [insertIntegrityId, ByteArray.size_append, Nat.le_add_left, if_true, Nat.add_sub_cancel]
+  simp only [insertIntegrityId, ByteArray.size_append, Nat.le_add_left, ite_true, Nat.add_sub_cancel]
   rw [ByteArray.extract_append_eq_left rfl, ByteArray.extract_append_eq_right rfl rfl]
 
 /-- The read request encoder places the IntegrityId before the four fill bytes. -/
@@ -217,7 +217,7 @@ theorem decodeTrailingIntegrityId_encode (id : UInt32) (body : ByteArray) (tail 
   simp only [decodeTrailingIntegrityId]
   rw [Vlq.decodeUInt32_encodeUInt32]
   simp only
-  rw [if_pos]
+  rw [ite_eq_left]
   rw [show body ++ (Vlq.encodeUInt32 id ++ ByteArray.mk (Array.replicate tail 0)) =
     (body ++ Vlq.encodeUInt32 id) ++ ByteArray.mk (Array.replicate tail 0) by simp [ByteArray.append_assoc]]
   exact ByteArray.extract_append_eq_right (by simp [ByteArray.size_append])

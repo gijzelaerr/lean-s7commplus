@@ -133,8 +133,8 @@ theorem bytes_pair (first second : UInt8) :
 theorem ite_eq_cases {α : Sort _} {c : Prop} {inst : Decidable c} {a b x : α}
     (h : @ite α c inst a b = x) : (c ∧ a = x) ∨ (¬ c ∧ b = x) := by
   by_cases hc : c
-  · exact Or.inl ⟨hc, by rwa [if_pos hc] at h⟩
-  · exact Or.inr ⟨hc, by rwa [if_neg hc] at h⟩
+  · exact Or.inl ⟨hc, by rwa [ite_eq_left hc] at h⟩
+  · exact Or.inr ⟨hc, by rwa [ite_eq_right hc] at h⟩
 
 theorem Except.map_eq_ok {ε α β : Type} {f : α → β} {e : Except ε α} {b : β}
     (h : e.map f = .ok b) : ∃ a, e = .ok a ∧ f a = b := by

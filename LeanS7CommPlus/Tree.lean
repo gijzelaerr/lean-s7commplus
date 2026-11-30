@@ -220,7 +220,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     unfold decodeValue
     simp only [Value.encode]
     rw [PValue.encode_shape, Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, show ¬ (0x00 : UInt8) = 0x10 by decide, if_false]
+    simp only [bind, Except.bind, show ¬ (0x00 : UInt8) = 0x10 by decide, ite_false]
     rw [← PValue.encode_shape, h]
     rfl
   | array datatype elements =>
@@ -253,9 +253,9 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     rw [hshape]
     unfold decodeValue decodeArray
     rw [r0]
-    simp only [bind, Except.bind, if_true]
+    simp only [bind, Except.bind, ite_true]
     rw [r1]
-    simp only [show ¬ arrayElementSize datatype = 0 by omega, if_false]
+    simp only [show ¬ arrayElementSize datatype = 0 by omega, ite_false]
     rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
     simp only [hcountNat, hbytes]
     rw [show pre.size + (0 + 1 + (0 + 1)) +
@@ -287,7 +287,7 @@ theorem decodeSlot_struct (structId : UInt32) (pre suffix : ByteArray) :
   rw [Cursor.readUInt8_append_byte]
   simp only [bind, Except.bind]
   rw [r1]
-  simp only [and_self, if_true]
+  simp only [and_self, ite_true]
   rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
   simp only [pure, Except.pure]
 
@@ -316,7 +316,7 @@ theorem decodeSlot_value (value : Value) (hfit : value.Fits) (pre suffix : ByteA
   rw [hshape, Cursor.readUInt8_append_byte]
   simp only [bind, Except.bind]
   rw [show pre.size + 1 = pre.size + (0 + 1) by omega, r1]
-  simp only [hnot, if_false]
+  simp only [hnot, ite_false]
   rw [← hshape, hdecode]
   rfl
 
@@ -355,7 +355,7 @@ theorem encodeUInt32_head (key : UInt32) (hkey : key ≠ 0) :
           simp only [List.cons.injEq] at hgroups
           exact absurd hgroups.2 hne
       have htopval : top = key.toNat := by
-        rw [Vlq.groups, if_pos hsmall] at hgroups
+        rw [Vlq.groups, ite_eq_left hsmall] at hgroups
         simpa using hgroups.symm
       refine ⟨UInt8.ofNat top, ByteArray.empty, rfl, ?_⟩
       intro h
@@ -409,7 +409,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     rw [hshape]
     unfold decodeItem
     rw [Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, if_true]
+    simp only [bind, Except.bind, ite_true]
     rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
     simp only
     rw [cursor_offset_eq (show pre.size + (0 + 1) + 4 = pre.size + (0 + 1 + 4) by omega), r2]
@@ -430,13 +430,13 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     simp only [Item.top, Item.encode]
     unfold decodeItem
     rw [Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, show ¬ (0xa2 : UInt8) = 0xa1 by decide, if_false, if_true]
+    simp only [bind, Except.bind, show ¬ (0xa2 : UInt8) = 0xa1 by decide, ite_false, ite_true]
     rfl
   case structEnd =>
     simp only [Item.top, Item.encode]
     unfold decodeItem
     rw [Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, if_true]
+    simp only [bind, Except.bind, ite_true]
     rfl
   case «attribute» id value =>
     simp only [Item.Fits] at hfit
@@ -448,7 +448,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     unfold decodeItem
     rw [Cursor.readUInt8_append_byte]
     simp only [bind, Except.bind, show ¬ (0xa3 : UInt8) = 0xa1 by decide,
-      show ¬ (0xa3 : UInt8) = 0xa2 by decide, if_false, if_true]
+      show ¬ (0xa3 : UInt8) = 0xa2 by decide, ite_false, ite_true]
     rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
     simp only
     rw [cursor_offset_eq (show pre.size + (0 + 1) + (Vlq.encodeUInt32 id).size =
@@ -467,7 +467,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     unfold decodeItem
     rw [Cursor.readUInt8_append_byte]
     simp only [bind, Except.bind, show ¬ (0xa3 : UInt8) = 0xa1 by decide,
-      show ¬ (0xa3 : UInt8) = 0xa2 by decide, if_false, if_true]
+      show ¬ (0xa3 : UInt8) = 0xa2 by decide, ite_false, ite_true]
     rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
     simp only
     rw [cursor_offset_eq (show pre.size + (0 + 1) + (Vlq.encodeUInt32 id).size =
@@ -486,7 +486,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     rw [Cursor.readUInt8_append_byte]
     simp only [bind, Except.bind, show ¬ (0xa4 : UInt8) = 0xa1 by decide,
       show ¬ (0xa4 : UInt8) = 0xa2 by decide, show ¬ (0xa4 : UInt8) = 0xa3 by decide,
-      if_false, if_true]
+      ite_false, ite_true]
     rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
     simp only
     rw [cursor_offset_eq (show pre.size + (0 + 1) + (Vlq.encodeUInt32 id).size =
@@ -509,9 +509,9 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     simp only [Item.top, Item.encode, ByteArray.append_assoc]
     unfold decodeItem
     rw [hpeek]
-    simp only [bind, Except.bind, hfirst, if_false]
+    simp only [bind, Except.bind, hfirst, ite_false]
     rw [Vlq.decodeUInt32_encodeUInt32]
-    simp only [show ¬ key = 0 from hkey, if_false]
+    simp only [show ¬ key = 0 from hkey, ite_false]
     rw [r2]
     simp [pure, Except.pure, ByteArray.size_append]
     omega
@@ -530,9 +530,9 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     simp only [Item.top, Item.encode, ByteArray.append_assoc]
     unfold decodeItem
     rw [hpeek]
-    simp only [bind, Except.bind, hfirst, if_false]
+    simp only [bind, Except.bind, hfirst, ite_false]
     rw [Vlq.decodeUInt32_encodeUInt32]
-    simp only [show ¬ key = 0 from hkey, if_false]
+    simp only [show ¬ key = 0 from hkey, ite_false]
     rw [r2]
     simp [pure, Except.pure, ByteArray.size_append, structHeader]
     omega

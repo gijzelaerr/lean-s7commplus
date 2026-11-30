@@ -259,7 +259,7 @@ theorem decodeNumberedValues_encode (values : List Value) (hfit : ∀ value ∈ 
     simp only [ByteArray.append_assoc] at r1 r2
     simp only [List.length_cons, encodeNumberedValues, ByteArray.append_assoc]
     rw [decodeNumberedValues, Vlq.decodeUInt32_encodeUInt32]
-    simp only [bind, Except.bind, hnum, bne_self_eq_false, Bool.false_eq_true, if_false]
+    simp only [bind, Except.bind, hnum, bne_self_eq_false, Bool.false_eq_true, ite_false]
     rw [r1]
     simp only
     rw [r2]
@@ -309,13 +309,13 @@ theorem decodeWriteRequestBody_encode (request : WriteRequest) (hfit : request.F
   simp only [WriteRequest.encodeBody, ByteArray.append_assoc, WriteRequest.fieldCount]
   unfold decodeWriteRequestBody
   rw [Cursor.readUInt32BE_append_uint32BE]
-  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [bind, Except.bind, bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [r1]
   simp only
   rw [r2]
   simp only [hcountNat]
   rw [r3]
-  simp only [hfieldsNat, bne_self_eq_false, Bool.false_eq_true, if_false]
+  simp only [hfieldsNat, bne_self_eq_false, Bool.false_eq_true, ite_false]
   rw [hlen] at r4
   rw [r4]
   simp only
@@ -360,7 +360,7 @@ theorem decodeWriteRequest_encode (request : WriteRequest) (hfit : request.Fits)
     unfold decodeWriteRequest
     rw [show ({ data := request.encodeBody ++ uint32BE 0 } : Cursor) =
       { data := request.encodeBody ++ uint32BE 0, offset := 0 } from rfl, hbody]
-    simp only [bind, Except.bind, Option.isSome_none, Bool.false_eq_true, if_false, pure,
+    simp only [bind, Except.bind, Option.isSome_none, Bool.false_eq_true, ite_false, pure,
       Except.pure]
     rw [hfill]
     simp [Cursor.finish, ByteArray.size_append]
@@ -381,12 +381,12 @@ theorem decodeWriteRequest_encode (request : WriteRequest) (hfit : request.Fits)
     rw [show ({ data := request.encodeBody ++ (Vlq.encodeUInt32 id ++ uint32BE 0) } : Cursor) =
       { data := request.encodeBody ++ (Vlq.encodeUInt32 id ++ uint32BE 0), offset := 0 } from rfl,
       hbody]
-    simp only [bind, Except.bind, Option.isSome_some, if_true]
+    simp only [bind, Except.bind, Option.isSome_some, ite_true]
     rw [hid]
     simp only [pure, Except.pure]
     rw [hfill]
     simp only [Cursor.finish, ByteArray.size_append, uint32BE_size, bne_self_eq_false,
-      Bool.false_eq_true, if_false, Nat.add_assoc, if_true]
+      Bool.false_eq_true, ite_false, Nat.add_assoc, ite_true]
 
 /-! ## Canonical form -/
 
@@ -543,7 +543,7 @@ theorem decodeWriteRequest_canonical (form : QualifierForm) (withIntegrity : Boo
     rw [← hend, ← hx, hfill]
   cases withIntegrity with
   | false =>
-    simp only [decodeWriteRequest, bind, Except.bind, Bool.false_eq_true, if_false, pure,
+    simp only [decodeWriteRequest, bind, Except.bind, Bool.false_eq_true, ite_false, pure,
       Except.pure] at h
     split at h
     · contradiction
@@ -569,7 +569,7 @@ theorem decodeWriteRequest_canonical (form : QualifierForm) (withIntegrity : Boo
               ByteArray.extract_append_extract_of_le _ (Nat.zero_le _) (by omega)]
             exact ByteArray.extract_zero_size.symm
   | true =>
-    simp only [decodeWriteRequest, bind, Except.bind, if_true, pure, Except.pure] at h
+    simp only [decodeWriteRequest, bind, Except.bind, ite_true, pure, Except.pure] at h
     split at h
     · contradiction
     · rename_i _ r1 h1
