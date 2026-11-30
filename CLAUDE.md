@@ -31,10 +31,12 @@ python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
 ```
 
-For changes to `tls/` (Linux, needs `libssl-dev` and a C compiler):
+For changes to `tls/` (Linux; tls13-lean builds HACL* with a C compiler and fetches it
+with `curl`, `tar` and `sha256sum`):
 
 ```console
 cd tls && lake build
+python integration.py   # the TLS CLI against the Python emulator with TLS (needs cryptography)
 ```
 
 ## Conventions

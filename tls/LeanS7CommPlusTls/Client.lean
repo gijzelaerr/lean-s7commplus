@@ -40,14 +40,19 @@ def flush (connection : Transport.Connection) (engine : Engine) (timeoutMs : Opt
     Transport.sendData connection.socket piece timeoutMs
     offset := offset + piece.size
 
-/-- Run the handshake, feeding it the PLC's records, for at most `rounds` round trips. -/
+/-- Run the handshake, feeding it the PLC's records, for at most `rounds` round trips.
+    When the engine rejects a record, the alert it queued is sent before the error. -/
 def runHandshake (connection : Transport.Connection) (engine : Engine) (timeoutMs : Option Nat)
     (rounds : Nat := 16) : IO Unit := do
   for _ in [0:rounds] do
     let done ← engine.handshake
     flush connection engine timeoutMs
     if done then return
-    engine.feed (← Transport.receiveData connection.socket timeoutMs)
+    let records ← Transport.receiveData connection.socket timeoutMs
+    try engine.feed records
+    catch error =>
+      try flush connection engine timeoutMs catch _ => pure ()
+      throw error
   throw <| IO.userError s!"the TLS handshake did not finish within {rounds} round trips"
 
 /-- Send one plaintext frame and return the next whole S7CommPlus message, passing over
@@ -113,7 +118,7 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
   let certificate ← engine.peerCertificate
   match check with
   | .pin fingerprint =>
-    if Sha256.hash certificate != fingerprint then
+    if certificate.isEmpty || Sha256.hash certificate != fingerprint then
       Transport.disconnect connection timeoutMs
       throw <| IO.userError "the PLC's certificate does not match the pinned fingerprint"
   | .insecure => pure ()
