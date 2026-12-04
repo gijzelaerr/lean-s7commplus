@@ -45,7 +45,8 @@ Implemented and proved so far:
   like the Python reference, accepts it for every value: `80 80 80 80 80 80 80 80 05`
   is 5. `Vlq.decodeUInt32_encodeNatPadded`, `Vlq.decodeUInt64_encodeNatPadded` and
   `Vlq.decodeUInt64_encodeUInt64Long`: all of these forms are accepted, so the
-  canonical theorems describe exactly what the decoders accept.
+  canonical theorems describe what the decoders accept (the exact group bounds are
+  below).
 - **Signed VLQ** (`LeanS7CommPlus.VlqSigned`). `Vlq.decodeInt32_encodeInt32` and
   `Vlq.decodeInt64_encodeInt64`: round trips inside arbitrary surrounding bytes.
   `Vlq.decodeInt32_canonical`: the accepted bytes are exactly the two's-complement
@@ -55,6 +56,32 @@ Implemented and proved so far:
   (`Vlq.decodeInt64_encodeInt64Long`). `Vlq.decodeInt32_encodeSignedGroups` and
   `Vlq.decodeInt64_encodeSignedGroups`: any group count that leaves room for the sign
   is accepted, not only the encoder's.
+- **VLQ lengths and exact acceptance** (`LeanS7CommPlus.VlqAssurance`).
+  `Vlq.encodeUInt32_size_eq`, `Vlq.encodeUInt64_size_eq`, `Vlq.encodeInt32_size_eq` and
+  `Vlq.encodeInt64_size_eq`: the exact encoded length as a closed form of the value;
+  `Vlq.encodeInt32_size` and `Vlq.encodeInt64_size`: one to five and one to nine bytes.
+  `Vlq.uint32Length_minimal`, `Vlq.uint64Length_minimal`, `Vlq.decodeUInt32_minimal` and
+  `Vlq.decodeUInt64_minimal`: the unsigned encoders are shortest, and no accepted input
+  is shorter. `Vlq.int32Length_shortest_except`, `Vlq.int64Length_shortest_except`,
+  `Vlq.decodeInt32_shortest_except` and `Vlq.decodeInt64_shortest_except`: the signed
+  encoders are shortest except at -64·128ᵏ, where the Python reference spends one byte
+  more (`Vlq.encodeInt32_neg64`: -64 is `ff 40`, while `Vlq.decodeInt32_neg64_short`
+  reads `40` as -64; `Vlq.encodeInt64_neg2pow55_size` and
+  `Vlq.decodeInt64_neg2pow55_short`: -2⁵⁵ takes nine bytes although eight groups hold
+  it). `Vlq.decodeUInt32_eq_ok_iff`, `Vlq.decodeUInt64_eq_ok_iff`,
+  `Vlq.decodeInt32_eq_ok_iff` and `Vlq.decodeInt64_eq_ok_iff`: the exact accepted sets,
+  every group form whose groups hold the value (up to five or eight groups, including
+  over-long forms such as `80 00` for 0, `Vlq.decodeUInt32_overlong_zero`) and, for 64
+  bits, the nine-byte form. The signed sets include -64·128ⁿ⁻¹ in n groups, which
+  `Vlq.decodeInt32_encodeSignedGroups_fits` and `Vlq.decodeInt64_encodeSignedGroups_fits`
+  accept. `Vlq.decodeUInt32_canonical_of_size`, `Vlq.decodeUInt64_canonical_of_size`,
+  `Vlq.decodeInt32_canonical_of_size` and `Vlq.decodeInt64_canonical_of_size`: an
+  accepted input as long as the encoder's output is that output.
+  `Vlq.decodeUInt64_of_readGroupsThenByte` and `Vlq.decodeInt64_of_readGroupsThenByte`:
+  the 64-bit range checks never reject. `Vlq.decodeUInt64_le_size`,
+  `Vlq.decodeInt32_le_size` and `Vlq.decodeInt64_le_size`: a read never ends past the
+  data. The tests run the codecs against 231 encode and
+  39 decode vectors produced by s7commplus's `vlq.py`.
 - **Scalar PValues** (`LeanS7CommPlus.PValue`): all 22 scalar datatypes, BLOB and
   WSTRING. `decodePValue_encode`: decoding the encoding of any value, inside
   arbitrary surrounding bytes, returns it and consumes exactly its encoding.

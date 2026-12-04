@@ -13,6 +13,40 @@ bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 
 decided (lean-s7 pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
+## VLQ lengths, minimality and exact acceptance (2026-12-04)
+
+lean-s7 briefly had its own S7CommPlus VLQ module (lean-s7 PR 93). What it proved beyond
+this repository is now stated here about this repository's own encoders and decoders, in
+`LeanS7CommPlus.VlqAssurance`; no codec changed.
+
+- **Exact lengths**: `encode*_size_eq` against closed forms (`uint32Length`,
+  `uint64Length`, `int32Length`, `int64Length`), and `encodeInt32_size` and
+  `encodeInt64_size` (1..5 and 1..9 bytes).
+- **Minimality**: the unsigned encoders are shortest (`uint32Length_minimal`,
+  `uint64Length_minimal`, `decodeUInt32_minimal`, `decodeUInt64_minimal`). The signed
+  encoders are shortest except at -64·128ᵏ (`int32Length_shortest_except`,
+  `int64Length_shortest_except`, `decodeInt32_shortest_except`,
+  `decodeInt64_shortest_except`), because `vlq.py` compares the absolute value with
+  `0x40 << 7k`: -64 is `ff 40` although `40` decodes to -64, and -2⁵⁵ gets the nine-byte
+  form although eight groups hold it.
+- **Exact accepted sets**: `decode*_eq_ok_iff`. Every group form whose groups hold the
+  value is accepted, over-long ones included (`80 00` is 0), and for 64 bits the
+  nine-byte form of every value. The 8a signed acceptance theorems asked for
+  `|value| < 64·128ⁿ⁻¹` and so missed -64·128ⁿ⁻¹ in n groups;
+  `decodeInt32_encodeSignedGroups_fits` and `decodeInt64_encodeSignedGroups_fits` take
+  the exact range. `decodeUInt64_canonical_bounded` adds the eight-group bound to the
+  short form.
+- **Canonical at the encoder's length**: `decode*_canonical_of_size`.
+- **The 64-bit range checks never reject**: `decodeUInt64_of_readGroupsThenByte`,
+  `decodeInt64_of_readGroupsThenByte`.
+- **Reads stay inside the data**: `decodeUInt64_le_size`, `decodeInt32_le_size` and
+  `decodeInt64_le_size`, next to the existing `decodeUInt32_le_size`.
+- **Vectors**: PR 93's 231 encode and 39 decode vectors from `vlq.py` (s7commplus
+  commit `f332eca`) pass against this codec (`VlqPython` in `Tests.lean`). All 231
+  encodings also match the pinned s7commplus 0.3.0. Seven decode vectors differ from
+  0.3.0: the out-of-range and unterminated 32-bit inputs listed under phase 1, which
+  0.3.0 returns and `f332eca` rejects, as the Lean decoders do.
+
 ## Phase 11 results (a real S7-1200)
 
 A CPU 1211C (6ES7 211-1AE40-0XB0) on FW V4.5.2, configured as V4.2 in TIA Portal, speaks a V1
