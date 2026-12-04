@@ -815,6 +815,42 @@ theorem decodeInt64_of_readGroupsThenByte (cursor next : Cursor) (unsigned : Nat
       simp only [Nat.reducePow] at hb
       omega
 
+/-! ## Reads stay inside the data
+
+`decodeUInt32_le_size` (in `IntegrityId`) covers the unsigned 32-bit decoder. -/
+
+theorem decodeUInt64_le_size (cursor next : Cursor) (value : UInt64)
+    (h : decodeUInt64 cursor = .ok (value, next)) : next.offset ≤ cursor.data.size := by
+  obtain ⟨-, hcases⟩ := decodeUInt64_canonical_bounded _ _ _ h
+  have hpos := groups_length_pos value.toNat
+  rcases hcases with ⟨zeros, -, hoff, hext⟩ | ⟨hoff, hext⟩
+  · have hs := congrArg ByteArray.size hext
+    simp only [ByteArray.size_extract, encodeNatPadded, ByteArray.size_append,
+      List.size_toByteArray, List.length_replicate, encodeNat_size] at hs
+    omega
+  · have hs := congrArg ByteArray.size hext
+    simp only [ByteArray.size_extract, encodeUInt64Long_size] at hs
+    omega
+
+theorem decodeInt32_le_size (cursor next : Cursor) (value : Int32)
+    (h : decodeInt32 cursor = .ok (value, next)) : next.offset ≤ cursor.data.size := by
+  obtain ⟨-, count, hpos, -, hoff, hext⟩ := decodeInt32_canonical _ _ _ h
+  have hs := congrArg ByteArray.size hext
+  simp only [ByteArray.size_extract, encodeSignedGroups_size] at hs
+  omega
+
+theorem decodeInt64_le_size (cursor next : Cursor) (value : Int64)
+    (h : decodeInt64 cursor = .ok (value, next)) : next.offset ≤ cursor.data.size := by
+  obtain ⟨-, hcases⟩ := decodeInt64_canonical _ _ _ h
+  rcases hcases with ⟨count, hpos, -, hoff, hext⟩ | ⟨hoff, hext⟩
+  · have hs := congrArg ByteArray.size hext
+    simp only [ByteArray.size_extract, encodeSignedGroups_size] at hs
+    omega
+  · have hs := congrArg ByteArray.size hext
+    simp only [ByteArray.size_extract, encodeInt64Long, List.size_toByteArray, List.length_append,
+      List.length_map, List.length_reverse, groupsN_length, List.length_cons, List.length_nil] at hs
+    omega
+
 /-! ## Witnesses: what the Python reference does at the edges -/
 
 /-- The signed encoder spends a second byte on -64, ... -/

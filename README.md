@@ -78,7 +78,9 @@ Implemented and proved so far:
   `Vlq.decodeInt32_canonical_of_size` and `Vlq.decodeInt64_canonical_of_size`: an
   accepted input as long as the encoder's output is that output.
   `Vlq.decodeUInt64_of_readGroupsThenByte` and `Vlq.decodeInt64_of_readGroupsThenByte`:
-  the 64-bit range checks never reject. The tests run the codecs against 231 encode and
+  the 64-bit range checks never reject. `Vlq.decodeUInt64_le_size`,
+  `Vlq.decodeInt32_le_size` and `Vlq.decodeInt64_le_size`: a read never ends past the
+  data. The tests run the codecs against 231 encode and
   39 decode vectors produced by s7commplus's `vlq.py`.
 - **Scalar PValues** (`LeanS7CommPlus.PValue`): all 22 scalar datatypes, BLOB and
   WSTRING. `decodePValue_encode`: decoding the encoding of any value, inside

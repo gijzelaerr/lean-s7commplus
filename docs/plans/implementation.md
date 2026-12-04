@@ -39,6 +39,8 @@ this repository is now stated here about this repository's own encoders and deco
 - **Canonical at the encoder's length**: `decode*_canonical_of_size`.
 - **The 64-bit range checks never reject**: `decodeUInt64_of_readGroupsThenByte`,
   `decodeInt64_of_readGroupsThenByte`.
+- **Reads stay inside the data**: `decodeUInt64_le_size`, `decodeInt32_le_size` and
+  `decodeInt64_le_size`, next to the existing `decodeUInt32_le_size`.
 - **Vectors**: PR 93's 231 encode and 39 decode vectors from `vlq.py` (s7commplus
   commit `f332eca`) pass against this codec (`VlqPython` in `Tests.lean`). All 231
   encodings also match the pinned s7commplus 0.3.0. Seven decode vectors differ from
