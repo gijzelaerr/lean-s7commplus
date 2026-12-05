@@ -62,13 +62,12 @@ Implemented and proved so far:
   `Vlq.encodeInt32_size` and `Vlq.encodeInt64_size`: one to five and one to nine bytes.
   `Vlq.uint32Length_minimal`, `Vlq.uint64Length_minimal`, `Vlq.decodeUInt32_minimal` and
   `Vlq.decodeUInt64_minimal`: the unsigned encoders are shortest, and no accepted input
-  is shorter. `Vlq.int32Length_shortest_except`, `Vlq.int64Length_shortest_except`,
-  `Vlq.decodeInt32_shortest_except` and `Vlq.decodeInt64_shortest_except`: the signed
-  encoders are shortest except at -64·128ᵏ, where the Python reference spends one byte
-  more (`Vlq.encodeInt32_neg64`: -64 is `ff 40`, while `Vlq.decodeInt32_neg64_short`
-  reads `40` as -64; `Vlq.encodeInt64_neg2pow55_size` and
-  `Vlq.decodeInt64_neg2pow55_short`: -2⁵⁵ takes nine bytes although eight groups hold
-  it). `Vlq.decodeUInt32_eq_ok_iff`, `Vlq.decodeUInt64_eq_ok_iff`,
+  is shorter. `Vlq.int32Length_minimal`, `Vlq.int64Length_minimal`,
+  `Vlq.decodeInt32_minimal` and `Vlq.decodeInt64_minimal`: the same for the signed
+  encoders, which write the shortest form as a PLC does (`Vlq.encodeInt32_neg64`: -64
+  is `40`; `Vlq.encodeInt64_neg2pow55_size`: -2⁵⁵ takes eight groups). The longer forms
+  s7commplus sent before gijzelaerr/s7commplus#272 still decode
+  (`Vlq.decodeInt32_neg64_long`: `ff 40` is -64; `Vlq.decodeInt64_neg2pow55_long`). `Vlq.decodeUInt32_eq_ok_iff`, `Vlq.decodeUInt64_eq_ok_iff`,
   `Vlq.decodeInt32_eq_ok_iff` and `Vlq.decodeInt64_eq_ok_iff`: the exact accepted sets,
   every group form whose groups hold the value (up to five or eight groups, including
   over-long forms such as `80 00` for 0, `Vlq.decodeUInt32_overlong_zero`) and, for 64

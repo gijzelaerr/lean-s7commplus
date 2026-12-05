@@ -23,12 +23,14 @@ this repository is now stated here about this repository's own encoders and deco
   `uint64Length`, `int32Length`, `int64Length`), and `encodeInt32_size` and
   `encodeInt64_size` (1..5 and 1..9 bytes).
 - **Minimality**: the unsigned encoders are shortest (`uint32Length_minimal`,
-  `uint64Length_minimal`, `decodeUInt32_minimal`, `decodeUInt64_minimal`). The signed
-  encoders are shortest except at -64·128ᵏ (`int32Length_shortest_except`,
-  `int64Length_shortest_except`, `decodeInt32_shortest_except`,
-  `decodeInt64_shortest_except`), because `vlq.py` compares the absolute value with
-  `0x40 << 7k`: -64 is `ff 40` although `40` decodes to -64, and -2⁵⁵ gets the nine-byte
-  form although eight groups hold it.
+  `uint64Length_minimal`, `decodeUInt32_minimal`, `decodeUInt64_minimal`), and so are
+  the signed ones (`int32Length_minimal`, `int64Length_minimal`, `decodeInt32_minimal`,
+  `decodeInt64_minimal`). Until 2026-12-05 the signed encoders were shortest except at
+  -64·128ᵏ, because `vlq.py` compared the absolute value with `0x40 << 7k`: -64 was
+  `ff 40` and -2⁵⁵ took the nine-byte form. A CPU 1512SP F-1 PN, FW V1.8.4, accepted
+  both forms but itself sent `40`, `c0 00` for -8192 and eight groups for -2⁵⁵, so
+  gijzelaerr/s7commplus#272 made the Python encoders shortest and the model follows
+  (`signedMagnitude`, which is `-value - 1` for a negative value, picks the length).
 - **Exact accepted sets**: `decode*_eq_ok_iff`. Every group form whose groups hold the
   value is accepted, over-long ones included (`80 00` is 0), and for 64 bits the
   nine-byte form of every value. The 8a signed acceptance theorems asked for
@@ -847,8 +849,9 @@ Phase 1 is done: all four VLQ widths and complete frames.
 - **Signed 32- and 64-bit VLQ** (`LeanS7CommPlus.VlqSigned`): a signed VLQ of `n`
   groups is the `7n`-bit two's-complement value of its groups (the 64-bit nine-byte
   form is a 64-bit two's-complement value). The encoders reproduce Python byte for
-  byte, including its non-minimal choices: Python sizes the encoding from the
-  absolute value, so -64 becomes `ff 40` although `40` decodes to -64 too. Theorems:
+  byte. (At the time Python sized the encoding from the absolute value, so -64 became
+  `ff 40` although `40` decodes to -64 too; since gijzelaerr/s7commplus#272 both write
+  the shortest form.) Theorems:
   round trips for both widths inside arbitrary surrounding bytes, and the int32
   canonical form: the accepted bytes are exactly the two's-complement pattern of
   the value over the number of groups read. The group count is the only freedom,

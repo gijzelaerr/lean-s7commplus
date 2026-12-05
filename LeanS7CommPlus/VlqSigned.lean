@@ -9,9 +9,10 @@ with a full ninth byte when eight groups still continue; it then holds a 64-bit
 two's-complement value.
 
 The encoders reproduce the Python reference (`s7commplus/vlq.py`) byte for byte.
-Python chooses the number of groups from the absolute value, so it is not always
-minimal: it encodes -64 as `ff 40`, although `40` alone decodes to -64. Both decode
-to the same value here and in Python.
+They write the shortest form, as a PLC does: the number of groups follows from
+`signedMagnitude`, which is `-value - 1` for a negative value, so -64 is `40`. Before
+gijzelaerr/s7commplus#272 the Python encoder used the absolute value and wrote -64 as
+`ff 40`; the decoders accept both.
 
 The decoders reject values outside the type's range, which the Python decoders
 return (`decode_int32_vlq` gives 4294967295 for `8f ff ff ff 7f`).
@@ -33,6 +34,23 @@ def signedCount : Nat → Nat → Nat
   | 0, _ => 1
   | extra + 1, magnitude => if magnitude ≥ 64 then signedCount extra (magnitude / 128) + 1 else 1
 
+/-- The magnitude that decides how many groups a signed value needs: `n` groups hold
+    `-64 * 128 ^ (n - 1) ≤ value < 64 * 128 ^ (n - 1)`, that is a magnitude below
+    `64 * 128 ^ (n - 1)`. -/
+def signedMagnitude (value : Int) : Nat :=
+  if value < 0 then (-value - 1).toNat else value.toNat
+
+theorem signedMagnitude_cases (value : Int) :
+    (value < 0 ∧ (signedMagnitude value : Int) = -value - 1) ∨
+      (0 ≤ value ∧ (signedMagnitude value : Int) = value) := by
+  unfold signedMagnitude
+  split <;> omega
+
+theorem signedMagnitude_lt_iff (value : Int) (bound : Nat) :
+    signedMagnitude value < bound ↔ -(bound : Int) ≤ value ∧ value < bound := by
+  have := signedMagnitude_cases value
+  omega
+
 /-- Two's-complement interpretation of a `width`-bit pattern. -/
 def signedOf (unsigned width : Nat) : Int :=
   if 2 * unsigned ≥ width then (unsigned : Int) - width else unsigned
@@ -42,7 +60,7 @@ def encodeSignedGroups (count : Nat) (value : Int) : ByteArray :=
   (encodeGroups (groupsN count (value % (128 ^ count : Nat)).toNat).reverse).toByteArray
 
 def encodeInt32 (value : Int32) : ByteArray :=
-  encodeSignedGroups (signedCount 4 value.toInt.natAbs) value.toInt
+  encodeSignedGroups (signedCount 4 (signedMagnitude value.toInt)) value.toInt
 
 /-- Decode a signed 32-bit VLQ: at most five bytes, and a value in the int32 range. -/
 def decodeInt32 (cursor : Cursor) : Except DecodeError (Int32 × Cursor) := do
@@ -54,7 +72,7 @@ def decodeInt32 (cursor : Cursor) : Except DecodeError (Int32 × Cursor) := do
     throw (.invalidField cursor.offset "VLQ value is outside the int32 range")
 
 def encodeInt64 (value : Int64) : ByteArray :=
-  let magnitude := value.toInt.natAbs
+  let magnitude := signedMagnitude value.toInt
   if magnitude < 2 ^ 55 then
     encodeSignedGroups (signedCount 7 magnitude) value.toInt
   else
@@ -138,8 +156,10 @@ theorem signedCount_bound (extra magnitude : Nat) (h : magnitude < 64 * 128 ^ ex
 /-- Reading back `count` groups of the two's-complement pattern of a value whose
     magnitude leaves room for the sign recovers the value. -/
 theorem signedOf_pattern (count : Nat) (value : Int)
-    (h : value.natAbs < 64 * 128 ^ (count - 1)) (hcount : 1 ≤ count) :
+    (hfit : signedMagnitude value < 64 * 128 ^ (count - 1)) (hcount : 1 ≤ count) :
     signedOf (value % (128 ^ count : Nat)).toNat (128 ^ count) = value := by
+  have h := (signedMagnitude_lt_iff value _).1 hfit
+  clear hfit
   have hpow : 128 ^ count = 128 * 128 ^ (count - 1) := by
     rw [← Nat.pow_succ']; congr 1; omega
   have hP := Nat.pow_pos (n := count - 1) (show 0 < 128 by decide)
@@ -197,11 +217,12 @@ theorem decodeInt32_encodeInt32 (value : Int32) (pre suffix : ByteArray) :
           offset := pre.size + (encodeInt32 value).size }) := by
   have hlow := value.le_toInt
   have hhigh := value.toInt_lt
-  have hmag : value.toInt.natAbs < 64 * 128 ^ 4 := by omega
-  have hpos := signedCount_pos 4 value.toInt.natAbs
-  have hle := signedCount_le 4 value.toInt.natAbs
-  have hbound := signedCount_bound 4 value.toInt.natAbs hmag
-  generalize hcount : signedCount 4 value.toInt.natAbs = count at hpos hle hbound
+  have hmag : signedMagnitude value.toInt < 64 * 128 ^ 4 :=
+    (signedMagnitude_lt_iff _ _).2 ⟨by omega, by omega⟩
+  have hpos := signedCount_pos 4 (signedMagnitude value.toInt)
+  have hle := signedCount_le 4 (signedMagnitude value.toInt)
+  have hbound := signedCount_bound 4 (signedMagnitude value.toInt) hmag
+  generalize hcount : signedCount 4 (signedMagnitude value.toInt) = count at hpos hle hbound
   have henc : encodeInt32 value = encodeSignedGroups count value.toInt := by
     simp [encodeInt32, hcount]
   rw [henc, encodeSignedGroups_size]
@@ -227,12 +248,12 @@ theorem decodeInt64_encodeInt64 (value : Int64) (pre suffix : ByteArray) :
   have hlow := value.le_toInt
   have hhigh := value.toInt_lt
   unfold decodeInt64
-  by_cases hsmall : value.toInt.natAbs < 2 ^ 55
-  · have hmag : value.toInt.natAbs < 64 * 128 ^ 7 := by omega
-    have hpos := signedCount_pos 7 value.toInt.natAbs
-    have hle := signedCount_le 7 value.toInt.natAbs
-    have hbound := signedCount_bound 7 value.toInt.natAbs hmag
-    generalize hcount : signedCount 7 value.toInt.natAbs = count at hpos hle hbound
+  by_cases hsmall : signedMagnitude value.toInt < 2 ^ 55
+  · have hmag : signedMagnitude value.toInt < 64 * 128 ^ 7 := by omega
+    have hpos := signedCount_pos 7 (signedMagnitude value.toInt)
+    have hle := signedCount_le 7 (signedMagnitude value.toInt)
+    have hbound := signedCount_bound 7 (signedMagnitude value.toInt) hmag
+    generalize hcount : signedCount 7 (signedMagnitude value.toInt) = count at hpos hle hbound
     have henc : encodeInt64 value = encodeSignedGroups count value.toInt := by
       simp [encodeInt64, hsmall, hcount]
     rw [henc, encodeSignedGroups_size]
@@ -317,7 +338,7 @@ theorem signedOf_emod (unsigned width : Nat) (h : unsigned < width) :
 /-- Canonical form of a signed 32-bit VLQ: the bytes the decoder accepts are exactly
     the `count`-group two's-complement pattern of the decoded value, for the number of
     groups it read. The number of groups is the only freedom: sign-extension groups,
-    and Python's non-minimal encodings such as `ff 40` for -64, decode to the same
+    and longer encodings such as `ff 40` for -64, decode to the same
     value as the shortest form. -/
 theorem decodeInt32_canonical (cursor next : Cursor) (value : Int32)
     (h : decodeInt32 cursor = .ok (value, next)) :
@@ -347,7 +368,7 @@ theorem decodeInt32_canonical (cursor next : Cursor) (value : Int32)
 /-- The decoder accepts `count` groups of a value's pattern for any `count` up to five
     that leaves room for the sign, not only the encoder's choice. -/
 theorem decodeInt32_encodeSignedGroups (count : Nat) (value : Int32) (hcount : 1 ≤ count)
-    (hle : count ≤ 5) (hfit : value.toInt.natAbs < 64 * 128 ^ (count - 1)) (pre suffix : ByteArray) :
+    (hle : count ≤ 5) (hfit : signedMagnitude value.toInt < 64 * 128 ^ (count - 1)) (pre suffix : ByteArray) :
     decodeInt32 { data := pre ++ (encodeSignedGroups count value.toInt ++ suffix), offset := pre.size } =
       .ok (value,
         { data := pre ++ (encodeSignedGroups count value.toInt ++ suffix),
@@ -365,8 +386,9 @@ theorem decodeInt32_encodeSignedGroups (count : Nat) (value : Int32) (hcount : 1
 
 As for the unsigned type, there is a short form, `count` groups of the two's-complement
 pattern for one to eight groups, and a long nine-byte form whose ninth byte carries all
-eight bits of a 64-bit pattern. The encoder uses the long form only for magnitudes of
-2^55 and above; the decoder accepts it for every value. -/
+eight bits of a 64-bit pattern. The encoder uses the long form only for values outside
+-2^55 .. 2^55 - 1, which eight groups cannot hold; the decoder accepts it for every
+value. -/
 
 /-- The nine-byte form of a signed 64-bit VLQ: eight continuation groups and a full
     byte, holding the 64-bit two's-complement pattern. -/
@@ -376,9 +398,9 @@ def encodeInt64Long (value : Int64) : ByteArray :=
     [UInt8.ofNat (pattern % 256)]).toByteArray
 
 /-- The encoder's long form is `encodeInt64Long`. -/
-theorem encodeInt64_of_le (value : Int64) (h : 2 ^ 55 ≤ value.toInt.natAbs) :
+theorem encodeInt64_of_le (value : Int64) (h : 2 ^ 55 ≤ signedMagnitude value.toInt) :
     encodeInt64 value = encodeInt64Long value := by
-  simp [encodeInt64, encodeInt64Long, show ¬ value.toInt.natAbs < 2 ^ 55 by omega]
+  simp [encodeInt64, encodeInt64Long, show ¬ signedMagnitude value.toInt < 2 ^ 55 by omega]
 
 /-- Canonical form of a signed 64-bit VLQ. The bytes the decoder accepts are either the
     `count`-group two's-complement pattern of the decoded value, for one to eight groups,
@@ -435,7 +457,7 @@ theorem decodeInt64_canonical (cursor next : Cursor) (value : Int64)
 /-- The decoder accepts the short form with any number of groups up to eight that
     leaves room for the sign. -/
 theorem decodeInt64_encodeSignedGroups (count : Nat) (value : Int64) (hcount : 1 ≤ count)
-    (hle : count ≤ 8) (hfit : value.toInt.natAbs < 64 * 128 ^ (count - 1)) (pre suffix : ByteArray) :
+    (hle : count ≤ 8) (hfit : signedMagnitude value.toInt < 64 * 128 ^ (count - 1)) (pre suffix : ByteArray) :
     decodeInt64 { data := pre ++ (encodeSignedGroups count value.toInt ++ suffix), offset := pre.size } =
       .ok (value,
         { data := pre ++ (encodeSignedGroups count value.toInt ++ suffix),
@@ -597,11 +619,11 @@ theorem uint64Form_encode (value : UInt64) : UInt64Form value (encodeUInt64 valu
   · exact Or.inr (encodeUInt64_of_le value (by omega))
 
 theorem int32Form_encode (value : Int32) : Int32Form value (encodeInt32 value) :=
-  ⟨signedCount 4 value.toInt.natAbs, signedCount_pos _ _, signedCount_le _ _, rfl⟩
+  ⟨signedCount 4 (signedMagnitude value.toInt), signedCount_pos _ _, signedCount_le _ _, rfl⟩
 
 theorem int64Form_encode (value : Int64) : Int64Form value (encodeInt64 value) := by
-  by_cases hsmall : value.toInt.natAbs < 2 ^ 55
-  · exact Or.inl ⟨signedCount 7 value.toInt.natAbs, signedCount_pos _ _, signedCount_le _ _,
+  by_cases hsmall : signedMagnitude value.toInt < 2 ^ 55
+  · exact Or.inl ⟨signedCount 7 (signedMagnitude value.toInt), signedCount_pos _ _, signedCount_le _ _,
       by simp [encodeInt64, hsmall]⟩
   · exact Or.inr (encodeInt64_of_le value (by omega))
 
