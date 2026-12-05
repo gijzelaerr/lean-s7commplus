@@ -8,11 +8,12 @@ Further properties of the encoders and decoders in `LeanS7CommPlus.Vlq` and
 
 - the exact number of bytes each encoder emits, as a closed-form function of the
   value;
-- the unsigned encoders are shortest; the signed encoders are shortest except at
-  `-64 * 128 ^ k`, which the Python reference (`s7commplus/vlq.py`) encodes with
-  one group more than it needs because it compares the absolute value with
-  `0x40 << 7k` (`-64` is `ff 40`, although `40` decodes to -64, and `-2^55` takes the
-  nine-byte form, although eight groups hold it);
+- all four encoders are shortest, and no accepted input is shorter than the
+  encoder's output. For the signed encoders this holds since
+  gijzelaerr/s7commplus#272; before, the Python reference compared the absolute value
+  with `0x40 << 7k` and spent one group more on `-64 * 128 ^ k` (`ff 40` for -64).
+  A PLC sends and accepts the shortest form (CPU 1512SP F-1 PN, FW V1.8.4: -64 as
+  `40`, -8192 as `c0 00`, -2^55 in eight groups);
 - the exact set of byte strings each decoder accepts for a value (every group form
   whose groups hold the value, and for 64 bits also the nine-byte form), so the
   decoders accept over-long forms such as `80 00` for 0;
@@ -38,21 +39,22 @@ def uint64Length (value : Nat) : Nat :=
   else if value < 2 ^ 28 then 4 else if value < 2 ^ 35 then 5 else if value < 2 ^ 42 then 6
   else if value < 2 ^ 49 then 7 else if value < 2 ^ 56 then 8 else 9
 
-/-- Bytes `encodeInt32` emits: the fewest groups with `|value| < 64 * 128 ^ (n - 1)`. -/
+/-- Bytes `encodeInt32` emits: the fewest groups `n` with
+    `-64 * 128 ^ (n - 1) ≤ value < 64 * 128 ^ (n - 1)`. -/
 def int32Length (value : Int) : Nat :=
-  if -2 ^ 6 < value ∧ value < 2 ^ 6 then 1 else if -2 ^ 13 < value ∧ value < 2 ^ 13 then 2
-  else if -2 ^ 20 < value ∧ value < 2 ^ 20 then 3
-  else if -2 ^ 27 < value ∧ value < 2 ^ 27 then 4 else 5
+  if -2 ^ 6 ≤ value ∧ value < 2 ^ 6 then 1 else if -2 ^ 13 ≤ value ∧ value < 2 ^ 13 then 2
+  else if -2 ^ 20 ≤ value ∧ value < 2 ^ 20 then 3
+  else if -2 ^ 27 ≤ value ∧ value < 2 ^ 27 then 4 else 5
 
 /-- Bytes `encodeInt64` emits; 9 is the nine-byte form. -/
 def int64Length (value : Int) : Nat :=
-  if -2 ^ 6 < value ∧ value < 2 ^ 6 then 1 else if -2 ^ 13 < value ∧ value < 2 ^ 13 then 2
-  else if -2 ^ 20 < value ∧ value < 2 ^ 20 then 3
-  else if -2 ^ 27 < value ∧ value < 2 ^ 27 then 4
-  else if -2 ^ 34 < value ∧ value < 2 ^ 34 then 5
-  else if -2 ^ 41 < value ∧ value < 2 ^ 41 then 6
-  else if -2 ^ 48 < value ∧ value < 2 ^ 48 then 7
-  else if -2 ^ 55 < value ∧ value < 2 ^ 55 then 8 else 9
+  if -2 ^ 6 ≤ value ∧ value < 2 ^ 6 then 1 else if -2 ^ 13 ≤ value ∧ value < 2 ^ 13 then 2
+  else if -2 ^ 20 ≤ value ∧ value < 2 ^ 20 then 3
+  else if -2 ^ 27 ≤ value ∧ value < 2 ^ 27 then 4
+  else if -2 ^ 34 ≤ value ∧ value < 2 ^ 34 then 5
+  else if -2 ^ 41 ≤ value ∧ value < 2 ^ 41 then 6
+  else if -2 ^ 48 ≤ value ∧ value < 2 ^ 48 then 7
+  else if -2 ^ 55 ≤ value ∧ value < 2 ^ 55 then 8 else 9
 
 theorem groups_lt_pow (value : Nat) : value < 128 ^ (groups value).length := by
   have h := foldl_lt (groups value).reverse (fun g hg => groups_lt value g (by simpa using hg))
@@ -201,6 +203,7 @@ theorem encodeInt32_size_eq (value : Int32) :
     (encodeInt32 value).size = int32Length value.toInt := by
   have hlow := value.le_toInt
   have hhigh := value.toInt_lt
+  have hm := signedMagnitude_cases value.toInt
   rw [encodeInt32, encodeSignedGroups_size]
   unfold int32Length
   repeat' split
@@ -213,8 +216,9 @@ theorem encodeInt64_size_eq (value : Int64) :
     (encodeInt64 value).size = int64Length value.toInt := by
   have hlow := value.le_toInt
   have hhigh := value.toInt_lt
-  by_cases hsmall : value.toInt.natAbs < 2 ^ 55
-  · rw [show encodeInt64 value = encodeSignedGroups (signedCount 7 value.toInt.natAbs) value.toInt
+  have hm := signedMagnitude_cases value.toInt
+  by_cases hsmall : signedMagnitude value.toInt < 2 ^ 55
+  · rw [show encodeInt64 value = encodeSignedGroups (signedCount 7 (signedMagnitude value.toInt)) value.toInt
       by simp [encodeInt64, hsmall], encodeSignedGroups_size]
     unfold int64Length
     repeat' split
@@ -265,29 +269,29 @@ theorem uint64Length_minimal (value n : Nat) (hn : 1 ≤ n) (hn8 : n ≤ 8) (hfi
     repeat' split
     all_goals omega
 
-/-- The signed encoders are shortest except at `-64 * 128 ^ (n - 1)`: `n` groups hold
-    `-64 * 128 ^ (n - 1) ≤ value < 64 * 128 ^ (n - 1)`, and a value that fits fewer
-    groups than the encoder uses is that bound. -/
-theorem int32Length_shortest_except (value : Int) (n : Nat) (hn : 1 ≤ n)
-    (hlt : n < int32Length value) (hlow : -64 * 128 ^ (n - 1) ≤ value)
-    (hhigh : value < 64 * 128 ^ (n - 1)) : value = -64 * 128 ^ (n - 1) := by
+/-- The signed encoders are shortest: `n` groups hold
+    `-64 * 128 ^ (n - 1) ≤ value < 64 * 128 ^ (n - 1)`, and the encoder never uses more. -/
+theorem int32Length_minimal (value : Int) (n : Nat) (hn : 1 ≤ n)
+    (hlow : -64 * 128 ^ (n - 1) ≤ value) (hhigh : value < 64 * 128 ^ (n - 1)) :
+    int32Length value ≤ n := by
   have := int32Length_le value
-  obtain rfl | rfl | rfl | rfl : n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 := by omega
-  all_goals
-    unfold int32Length at hlt
-    simp only [Nat.reduceSub, Int.reducePow] at hlow hhigh ⊢
-    repeat' split at hlt
-    all_goals omega
+  rcases (show n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ 5 ≤ n by omega) with rfl | rfl | rfl | rfl | h
+  all_goals first
+    | omega
+    | (unfold int32Length
+       simp only [Nat.reduceSub, Int.reducePow] at hlow hhigh
+       repeat' split
+       all_goals omega)
 
-theorem int64Length_shortest_except (value : Int) (n : Nat) (hn : 1 ≤ n) (hn8 : n ≤ 8)
-    (hlt : n < int64Length value) (hlow : -64 * 128 ^ (n - 1) ≤ value)
-    (hhigh : value < 64 * 128 ^ (n - 1)) : value = -64 * 128 ^ (n - 1) := by
+theorem int64Length_minimal (value : Int) (n : Nat) (hn : 1 ≤ n) (hn8 : n ≤ 8)
+    (hlow : -64 * 128 ^ (n - 1) ≤ value) (hhigh : value < 64 * 128 ^ (n - 1)) :
+    int64Length value ≤ n := by
   obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
       n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ n = 5 ∨ n = 6 ∨ n = 7 ∨ n = 8 := by omega
   all_goals
-    unfold int64Length at hlt
-    simp only [Nat.reduceSub, Int.reducePow] at hlow hhigh ⊢
-    repeat' split at hlt
+    unfold int64Length
+    simp only [Nat.reduceSub, Int.reducePow] at hlow hhigh
+    repeat' split
     all_goals omega
 
 
@@ -656,7 +660,7 @@ theorem decodeInt32_canonical_of_size (cursor next : Cursor) (value : Int32)
     cursor.data.extract cursor.offset next.offset = encodeInt32 value := by
   obtain ⟨-, count, -, -, hoff, hext⟩ := decodeInt32_canonical _ _ _ h
   rw [encodeInt32, encodeSignedGroups_size] at hsize
-  have hc : count = signedCount 4 value.toInt.natAbs := by omega
+  have hc : count = signedCount 4 (signedMagnitude value.toInt) := by omega
   rw [hext, hc]
   rfl
 
@@ -665,14 +669,15 @@ theorem decodeInt64_canonical_of_size (cursor next : Cursor) (value : Int64)
     (hsize : next.offset = cursor.offset + (encodeInt64 value).size) :
     cursor.data.extract cursor.offset next.offset = encodeInt64 value := by
   obtain ⟨-, hcases⟩ := decodeInt64_canonical _ _ _ h
-  by_cases hsmall : value.toInt.natAbs < 2 ^ 55
+  have hm := signedMagnitude_cases value.toInt
+  by_cases hsmall : signedMagnitude value.toInt < 2 ^ 55
   · have henc : encodeInt64 value =
-        encodeSignedGroups (signedCount 7 value.toInt.natAbs) value.toInt := by
+        encodeSignedGroups (signedCount 7 (signedMagnitude value.toInt)) value.toInt := by
       simp [encodeInt64, hsmall]
-    have hle := signedCount_le 7 value.toInt.natAbs
+    have hle := signedCount_le 7 (signedMagnitude value.toInt)
     rw [henc, encodeSignedGroups_size] at hsize
     rcases hcases with ⟨count, -, -, hoff, hext⟩ | ⟨hoff, -⟩
-    · have hc : count = signedCount 7 value.toInt.natAbs := by omega
+    · have hc : count = signedCount 7 (signedMagnitude value.toInt) := by omega
       rw [hext, hc, henc]
     · omega
   · have h9 : (encodeInt64 value).size = 9 := by
@@ -686,8 +691,7 @@ theorem decodeInt64_canonical_of_size (cursor next : Cursor) (value : Int64)
 
 /-! ## Minimality of the decoders' input
 
-No accepted unsigned input is shorter than the encoder's output. A signed input can be
-one byte shorter, exactly for `-64 * 128 ^ k`. -/
+No accepted input is shorter than the encoder's output. -/
 
 theorem decodeUInt32_minimal (cursor next : Cursor) (value : UInt32)
     (h : decodeUInt32 cursor = .ok (value, next)) :
@@ -716,42 +720,22 @@ theorem decodeUInt64_minimal (cursor next : Cursor) (value : UInt64)
     omega
   · omega
 
-/-- An accepted signed 32-bit input shorter than the encoder's output holds
-    `-64 * 128 ^ k`, and is exactly one byte shorter (`40` against `ff 40` for -64). -/
-theorem decodeInt32_shortest_except (cursor next : Cursor) (value : Int32)
-    (h : decodeInt32 cursor = .ok (value, next))
-    (hshort : next.offset < cursor.offset + (encodeInt32 value).size) :
-    value.toInt = -64 * 128 ^ (next.offset - cursor.offset - 1) ∧
-      (encodeInt32 value).size = next.offset - cursor.offset + 1 := by
+theorem decodeInt32_minimal (cursor next : Cursor) (value : Int32)
+    (h : decodeInt32 cursor = .ok (value, next)) :
+    cursor.offset + (encodeInt32 value).size ≤ next.offset := by
   obtain ⟨count, hpos, hle, hoff, hlow, hhigh⟩ := decodeInt32_fits _ _ _ h
-  rw [encodeInt32_size_eq] at hshort ⊢
-  rw [hoff, show cursor.offset + count - cursor.offset = count by omega]
-  have hv := int32Length_shortest_except value.toInt count hpos (by omega) hlow hhigh
-  refine ⟨hv, ?_⟩
-  rw [hv]
-  have := int32Length_le value.toInt
-  obtain rfl | rfl | rfl | rfl : count = 1 ∨ count = 2 ∨ count = 3 ∨ count = 4 := by omega
-  all_goals decide
+  rw [encodeInt32_size_eq]
+  have := int32Length_minimal value.toInt count hpos hlow hhigh
+  omega
 
-/-- An accepted signed 64-bit input shorter than the encoder's output holds
-    `-64 * 128 ^ k` and is exactly one byte shorter; for `-2^55` that is eight groups
-    against the encoder's nine-byte form. -/
-theorem decodeInt64_shortest_except (cursor next : Cursor) (value : Int64)
-    (h : decodeInt64 cursor = .ok (value, next))
-    (hshort : next.offset < cursor.offset + (encodeInt64 value).size) :
-    value.toInt = -64 * 128 ^ (next.offset - cursor.offset - 1) ∧
-      (encodeInt64 value).size = next.offset - cursor.offset + 1 := by
+theorem decodeInt64_minimal (cursor next : Cursor) (value : Int64)
+    (h : decodeInt64 cursor = .ok (value, next)) :
+    cursor.offset + (encodeInt64 value).size ≤ next.offset := by
   have hbound := encodeInt64_size value
   rcases decodeInt64_fits _ _ _ h with ⟨count, hpos, hle, hoff, hlow, hhigh⟩ | hoff
-  · rw [encodeInt64_size_eq] at hshort ⊢
-    rw [hoff, show cursor.offset + count - cursor.offset = count by omega]
-    have hv := int64Length_shortest_except value.toInt count hpos hle (by omega) hlow hhigh
-    refine ⟨hv, ?_⟩
-    rw [hv]
-    obtain rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl :
-        count = 1 ∨ count = 2 ∨ count = 3 ∨ count = 4 ∨ count = 5 ∨ count = 6 ∨ count = 7 ∨
-          count = 8 := by omega
-    all_goals decide
+  · rw [encodeInt64_size_eq]
+    have := int64Length_minimal value.toInt count hpos hle hlow hhigh
+    omega
   · omega
 
 /-! ## The 64-bit range checks never reject
@@ -851,27 +835,31 @@ theorem decodeInt64_le_size (cursor next : Cursor) (value : Int64)
       List.length_map, List.length_reverse, groupsN_length, List.length_cons, List.length_nil] at hs
     omega
 
-/-! ## Witnesses: what the Python reference does at the edges -/
+/-! ## Witnesses at the edges
 
-/-- The signed encoder spends a second byte on -64, ... -/
-theorem encodeInt32_neg64 : encodeInt32 (-64) = ⟨#[0xFF, 0x40]⟩ := by decide
+What the PLC sends: -64 in one byte and -2^55 in eight groups (CPU 1512SP F-1 PN,
+FW V1.8.4). The encoders now do the same; the longer forms that s7commplus sent before
+gijzelaerr/s7commplus#272 still decode. -/
 
-/-- ... although the one-byte form decodes to the same value. -/
-theorem decodeInt32_neg64_short :
-    decodeInt32 { data := ⟨#[0x40]⟩, offset := 0 } = .ok (-64, { data := ⟨#[0x40]⟩, offset := 1 }) :=
+/-- -64 is one byte, `40`, ... -/
+theorem encodeInt32_neg64 : encodeInt32 (-64) = ⟨#[0x40]⟩ := by decide
+
+/-- ... and the older two-byte form `ff 40` still decodes to -64. -/
+theorem decodeInt32_neg64_long :
+    decodeInt32 { data := ⟨#[0xFF, 0x40]⟩, offset := 0 } =
+      .ok (-64, { data := ⟨#[0xFF, 0x40]⟩, offset := 2 }) :=
   rfl
 
-/-- -2^55 takes the nine-byte form, ... -/
-theorem encodeInt64_neg2pow55_size : (encodeInt64 (-36028797018963968)).size = 9 := by
+/-- -2^55 takes eight groups, ... -/
+theorem encodeInt64_neg2pow55_size : (encodeInt64 (-36028797018963968)).size = 8 := by
   rw [encodeInt64_size_eq]; decide
 
-/-- ... although eight groups hold it. -/
-theorem decodeInt64_neg2pow55_short (pre suffix : ByteArray) :
-    let input := encodeSignedGroups 8 (-36028797018963968)
+/-- ... and its older nine-byte form still decodes to it. -/
+theorem decodeInt64_neg2pow55_long (pre suffix : ByteArray) :
+    let input := encodeInt64Long (-36028797018963968)
     decodeInt64 { data := pre ++ (input ++ suffix), offset := pre.size } =
-      .ok (-36028797018963968, { data := pre ++ (input ++ suffix), offset := pre.size + 8 }) :=
-  decodeInt64_encodeSignedGroups_fits 8 (-36028797018963968) (by decide) (by decide) (by decide)
-    (by decide) pre suffix
+      .ok (-36028797018963968, { data := pre ++ (input ++ suffix), offset := pre.size + input.size }) :=
+  decodeInt64_encodeInt64Long (-36028797018963968) pre suffix
 
 /-- Over-long forms are accepted: `80 00` is 0. -/
 theorem decodeUInt32_overlong_zero :
