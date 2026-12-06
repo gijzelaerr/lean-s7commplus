@@ -1081,6 +1081,10 @@ def testResponseIntegrity : IO Unit := do
     "the emulator keeps its own layout"
   check (responseIntegrity .controller .plcsim FunctionCode.setMultiVariables == .afterBody)
     "PLCSIM's replies carry their IntegrityId after the body"
+  check (responseIntegrity .controller .s71500 FunctionCode.getMultiVariables == .trailing 4)
+    "an S7-1500's read reply: IntegrityId, then four fill bytes"
+  check (responseIntegrity .controller .plcsim FunctionCode.getMultiVariables == .afterBody)
+    "PLCSIM's read reply keeps the unchecked layout"
   let readBody := "000100140002aabb0000"
   let readOk (integrity : ResponseIntegrity) (hex : String) : Bool :=
     match decodeWithIntegrity integrity decodeReadReply (hexBytes hex) with
@@ -1093,6 +1097,25 @@ def testResponseIntegrity : IO Unit := do
   check (readOk (.trailing 4) (readBody ++ "02" ++ "00000000")) "a CPU 1214C read reply"
   check (!readOk (.trailing 4) (readBody ++ "02" ++ "00000001")) "the fill must be zero"
   check (!readOk (.trailing 0) (readBody ++ "02" ++ "00000000")) "nothing may follow the id"
+  -- Read replies captured on 2026-12-06 (payload after the response header). A CPU
+  -- 1511-1 PN FW V2.9.9 reading 4 bytes of a standard DB: one BLOB value, the id 05,
+  -- four fill bytes.
+  let s71500Read := responseIntegrity .controller .s71500 FunctionCode.getMultiVariables
+  check (readOk s71500Read ("000100140004020000000000" ++ "05" ++ "00000000"))
+    "a CPU 1511-1 PN read reply"
+  check (!readOk s71500Read ("000100140004020000000000" ++ "05"))
+    "an S7-1500 read reply without its fill is refused"
+  -- The same CPU refusing an absolute read of an optimized DB: a non-zero return value,
+  -- no values, an error for item 1, then the id and four fill bytes. A CPU 1211C FW
+  -- V4.5.2 and a CPU 1512SP F-1 PN FW V1.8.4 answer the same way.
+  let refused := "9089f0808082b48013" ++ "00" ++ "01c181d1d0808ba3ffc3" ++ "00" ++ "05" ++ "00000000"
+  check (match decodeWithIntegrity s71500Read decodeReadReply (hexBytes refused) with
+    | .ok reply => reply.returnValue != 0 && reply.values.isEmpty && reply.errors.length == 1
+    | .error _ => false) "a refused S7-1500 read reply decodes, with its item error"
+  let s71200Read := responseIntegrity .controller .s71200 FunctionCode.getMultiVariables
+  check (match decodeWithIntegrity s71200Read decodeReadReply (hexBytes refused) with
+    | .ok reply => reply.errors.map (·.1) == [1]
+    | .error _ => false) "a refused CPU 1211C read reply has the same layout"
   let writeOk (integrity : ResponseIntegrity) (hex : String) : Bool :=
     match decodeWithIntegrity integrity decodeWriteReply (hexBytes hex) with
     | .ok reply => reply.returnValue == 0 && reply.errors.isEmpty

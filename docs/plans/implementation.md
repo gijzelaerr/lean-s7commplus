@@ -639,8 +639,10 @@ browse, renewal, and on the CPU 1211C a legitimation):
   S7-1200's SetVariable, so a renewal reply whose return value is a short error code
   (`82 82 04 05 00000000`) read as id `0x8104`, return value 5, and was accepted;
   s7commplus already read that reply return value first. The client does not check the
-  id's value, and the rows that were already after-body are not tightened to the
-  four-byte fill the captures show. s7commplus still strips a leading value from
+  id's value. An S7-1500's GetMultiVariables reply is now checked like an S7-1200's:
+  the id, then exactly four zero bytes. Reads of an optimized DB (DB9, DB90), which the
+  three CPUs refuse with an error for the item, end the same way. The other after-body
+  rows are not tightened to the fill. s7commplus still strips a leading value from
   GetVarSubstreamed replies.
 - **Fragment sizes.** The largest V3 frame of a multi-fragment EXPLORE reply (length
   field, the 33-byte digest envelope included): 976 on the CPU 1211C, 1009 on the CPU
