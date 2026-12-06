@@ -25,9 +25,10 @@ key family is not supported. One real controller, a CPU
 client browses, reads, writes and renews the key there (2026-11-29, see the plan's
 phase 10), and so have a CPU 1211C on FW V4.5.2 configured as V4.2 (key family 01, phase
 11) and, since the plain session leaves out InitSSL (#37), a CPU 1511-1 PN on FW V2.9.9
-without TLS (key family 00). A Lean-built legitimation answer has not met a controller yet,
-nor has the legitimation over TLS (`--password`, `--user`), which matches s7commplus's
-recorded requests and its own responses on the emulator. The
+without TLS (key family 00). On 2026-12-06 that CPU 1211C, protected by an access-level
+password, accepted a Lean-built legitimation answer and refused a wrong password (#47). Over
+TLS, a CPU 1512SP F-1 PN on FW V4.1.6 configured as V3.0 accepted the legacy legitimation
+and refused a wrong password; the new exchange (`--user`) has not met a controller. The
 [implementation plan](docs/plans/implementation.md) describes the layers, the phases,
 the results, what remains, and the open decisions. [The completeness contract](docs/COMPLETENESS.md) lists
 what has to hold before the client is called complete, and what is out of scope.

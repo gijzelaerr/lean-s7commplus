@@ -613,13 +613,15 @@ done for families 00 and 01.
 
 **Checked against hardware:** a CPU 1512SP F-1 PN FW V2.6.1 and a CPU 1511-1 PN FW V2.9.9
 (family 00, phase 10) and a CPU 1211C FW V4.5.2 (family 01, phase 11) have accepted a
-Lean-built blob and key, and the CPU 1512SP and the CPU 1211C a renewal as well. A
-Lean-built legitimation answer and PLCSIM have not met hardware; for those the
-known-answer agreement with s7commplus is the evidence. [The completeness
+Lean-built blob and key, and the CPU 1512SP and the CPU 1211C a renewal as well. The
+CPU 1211C accepted a Lean-built legitimation answer and refused a wrong password
+(2026-12-06). PLCSIM has not met hardware; for it the known-answer agreement with
+s7commplus is the evidence. [The completeness
 contract](../COMPLETENESS.md) lists what is left as gates.
 
 **TLS (phase 6):** reads, writes and browse work over the optional `tls/` package, and
-so does legitimation (see "Legitimation over TLS" below), which has not met a PLC yet.
+so does legitimation (see "Legitimation over TLS" below). Its legacy exchange met a CPU
+1512SP F-1 PN configured as V3.0 on 2026-12-06; the new exchange has not met a PLC.
 
 **Waiting for captures:**
 

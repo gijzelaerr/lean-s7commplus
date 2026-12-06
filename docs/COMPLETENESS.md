@@ -31,7 +31,8 @@ decisions for the owner, not unfinished work:
 - symbolic access (tag names, type-information browse, optimized DB members by symbol);
 - alarms and subscriptions;
 - comments, block properties, CPU state and control, device information;
-- the S7-1500 FW V1.8 profile (s7commplus's legacy S7-1500 option);
+- the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
+  that firmware (#42), but the option also changes other requests and replies;
 - PLCSIM's key family 03 (plan phase 7f);
 - a server or emulator in Lean.
 
@@ -64,8 +65,8 @@ Two milestones keep emulator success from standing in for controller success:
 | V1 SessionKey, families 00 and 01 ([SessionKey](../LeanS7CommPlus/SessionKey.lean), [KeyedSession](../LeanS7CommPlus/KeyedSession.lean), [Blob](../LeanS7CommPlus/Blob.lean), [KeyDerivation](../LeanS7CommPlus/KeyDerivation.lean)) | `Session.sendKeyed_spec`, `Session.sendKeyed_counter`, `Keyed.openReply_sound`, `decodeSecurityKey_canonical` | Three whole blobs equal s7commplus's; key derivation on known answers for all 25 public keys | Family 00: CPU 1512SP F-1 PN FW V2.6.1, CPU 1511-1 PN FW V2.9.9. Family 01: CPU 1211C FW V4.5.2 | An S7-1200 on FW V4.0 (H4). |
 | V3 integrity and IntegrityIds ([Integrity](../LeanS7CommPlus/Integrity.lean), [IntegrityId](../LeanS7CommPlus/IntegrityId.lean), [Sha256](../LeanS7CommPlus/Sha256.lean)) | `openV3_sealV3`, `openFragments_sound`, `IntegrityCounters.ids_nodup`, `decodeLeadingIntegrityId_canonical`, `decodeTrailingIntegrityId_canonical` | HMAC-SHA256 against `hashlib`, `hmac` and RFC 4231 | As for SessionKey | The reply IntegrityId position for SetVariable and GetVarSubstreamed comes from s7commplus's rules, not from a capture (H3). SHA-256 is not proved equal to FIPS 180-4 and is not constant-time. |
 | Key renewal (`Client.renewSessionKey`) | `Keyed.finishRenewal_spec`, `Keyed.finishRenewal_unopened` | A recorded s7commplus renewal re-encodes byte for byte | CPU 1512SP F-1 PN FW V2.6.1, CPU 1211C FW V4.5.2 | None. |
-| Legitimation in a SessionKey session ([Legitimation](../LeanS7CommPlus/Legitimation.lean)) | `decodeLegitimationChallenge_canonical`, `legitimationRefused_iff` | The setup, challenge read and answer frames equal Python's in a recorded session | None | A Lean-built answer has not met a controller (H1). |
-| TLS 1.3 sessions and legitimation over TLS ([tls/](../tls/README.md), [TlsLegitimation](../LeanS7CommPlus/TlsLegitimation.lean)) | `decodeProtectionLevel_canonical`, `legitimationOutcome_ok_iff`, `Aes.pkcs7Pad_size` | The legacy and new exchanges equal s7commplus's recorded requests; `tls/integration.py` | Browse, read and write on CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3; a wrong certificate pin refused | Legitimation over TLS, with and without a user name, has not met a controller (H2). |
+| Legitimation in a SessionKey session ([Legitimation](../LeanS7CommPlus/Legitimation.lean)) | `decodeLegitimationChallenge_canonical`, `legitimationRefused_iff` | The setup, challenge read and answer frames equal Python's in a recorded session | CPU 1211C FW V4.5.2 (access-level password): the right password accepted, a wrong one refused (2026-12-06, with #47) | The client does not read the protection level back to confirm the drop, as the TLS exchange does. |
+| TLS 1.3 sessions and legitimation over TLS ([tls/](../tls/README.md), [TlsLegitimation](../LeanS7CommPlus/TlsLegitimation.lean)) | `decodeProtectionLevel_canonical`, `legitimationOutcome_ok_iff`, `Aes.pkcs7Pad_size` | The legacy and new exchanges equal s7commplus's recorded requests; `tls/integration.py` | Browse, read and write on CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3; a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0 (user management): the right password accepted, protection level 3 to 0, a wrong one refused (2026-12-06) | The new exchange (AES-256-CBC, with a user name) has not met a controller (H2). |
 | The client's own parsing (phase 9) | `splitResponse_canonical`, `decodeReturnValue_canonical`, `setVariableAccepted_spec`, `decodeWithIntegrity_spec` | Emulator and fixtures | As above | None. |
 
 ## Gates
@@ -81,12 +82,18 @@ lean-s7commplus-axioms`, `integration/run.py` and `integration/fuzz.py` (accept-
 macOS and Windows.
 
 **H1, legitimation in a SessionKey session.** A Lean-built legitimation answer is
-accepted by a password-protected controller, a wrong password is refused, and the
-protection level reads as dropped afterwards. *Open*; needs a lab run, no new code.
+accepted by a password-protected controller and a wrong password is refused. *Met* on
+2026-12-06 on a CPU 1211C FW V4.5.2 (key family 01), with #47: before it, the client took
+that CPU's refusal, the positive return value `0x2605990006990016`, for success. Not yet
+checked: family 00, and reading the protection level back to confirm it dropped.
 
-**H2, legitimation over TLS.** The same over TLS, with a user name on a controller with
-user management (UMAC) and without one on an access-level password. *Open*; needs a lab
-run.
+**H2, legitimation over TLS.** The same over TLS, in both exchanges. *Half met* on
+2026-12-06: the legacy exchange on a CPU 1512SP F-1 PN FW V4.1.6, whose device string
+says V3.0 (its configured version), so both this client and s7commplus pick legacy and
+send no user name; the right password of its local user dropped the protection level
+from 3 to 0, and a wrong one was refused (`0x2605990007CD0016`). The new exchange needs a
+controller configured as S7-1500 V3.1 or later, or S7-1200 V4.7 or later, with a password;
+the lab has none at the moment.
 
 **H3, captured controller facts.** Captures fix the values the model takes as named
 parameters today: the reply IntegrityId position for SetVariable and GetVarSubstreamed on
