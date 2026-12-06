@@ -130,9 +130,12 @@ inductive PeerProfile where
 
     - **Controllers** follow s7commplus's V1 SessionKey profile, which its hardware runs
       validated (s7commplus#136: `_strip_response_integrity_id`,
-      `_integrity_id_follows_body`). GetMultiVariables and EXPLORE replies carry the id
-      after the body: on a CPU 1214C FW V4.2 before four fill bytes (`fixtures/`),
-      elsewhere in an unchecked layout. So do every PLCSIM reply, an S7-1200's
+      `_integrity_id_follows_body`). GetMultiVariables replies carry the id after the
+      body, then four fill bytes: on a CPU 1214C FW V4.2 (`fixtures/`), and in captures
+      of 2026-12-06 of a CPU 1211C FW V4.5.2, a CPU 1512SP F-1 PN FW V1.8.4 and a CPU
+      1511-1 PN FW V2.9.9, for reads the controller answered and for reads of an
+      optimized DB it refused. PLCSIM's read replies keep the unchecked layout. EXPLORE
+      replies carry the id after the body too. So do every PLCSIM reply, an S7-1200's
       CreateObject and SetMultiVariables replies, and an S7-1500's write-class replies
       (SetMultiVariables, SetVariable, CreateObject, DeleteObject): a CPU 1512SP F-1 PN
       FW V2.6 answers a write with the return value first (s7commplus#248). Captures of
@@ -155,7 +158,7 @@ def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt
     else .leading
   | .controller =>
     if function = FunctionCode.getMultiVariables then
-      if family = .s71200 then .trailing 4 else .afterBody
+      if family = .plcsim then .afterBody else .trailing 4
     else if function = FunctionCode.explore then .afterBody
     else if family = .plcsim then .afterBody
     else if family = .s71200 ∧
