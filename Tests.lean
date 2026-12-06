@@ -1069,8 +1069,14 @@ def testResponseIntegrity : IO Unit := do
     "an S7-1500's write reply carries its IntegrityId after the body (s7commplus#248)"
   check (responseIntegrity .controller .s71500 FunctionCode.setVariable == .afterBody)
     "an S7-1500's SetVariable reply carries its IntegrityId after the body"
-  check (responseIntegrity .controller .s71500 FunctionCode.getVarSubstreamed == .leading)
-    "an S7-1500's GetVarSubstreamed reply still leads with its IntegrityId"
+  check (responseIntegrity .controller .s71500 FunctionCode.getVarSubstreamed == .afterBody)
+    "an S7-1500's GetVarSubstreamed reply carries its IntegrityId after the body"
+  check (responseIntegrity .controller .s71200 FunctionCode.setVariable == .afterBody)
+    "an S7-1200's SetVariable reply carries its IntegrityId after the body"
+  check (responseIntegrity .controller .s71200 FunctionCode.getVarSubstreamed == .afterBody)
+    "an S7-1200's GetVarSubstreamed reply carries its IntegrityId after the body"
+  check (responseIntegrity .emulator .s71200 FunctionCode.setVariable == .leading)
+    "the emulator's SetVariable reply still leads with its IntegrityId"
   check (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables == .leading)
     "the emulator keeps its own layout"
   check (responseIntegrity .controller .plcsim FunctionCode.setMultiVariables == .afterBody)
@@ -1096,6 +1102,22 @@ def testResponseIntegrity : IO Unit := do
   -- an S7-1200's write reply: the return value first, the id after the body
   check (writeOk .afterBody "000005") "a CPU 1214C write reply"
   check (!writeOk .leading "000005") "stripping a leading id misreads it"
+  -- Renewal replies captured on 2026-12-06 (SetVariable, response header then payload):
+  -- the return value, the id (the request's id plus the sequence number), four fill bytes.
+  let setVar (payload : String) := hexBytes ("32000004f20000000400" ++ payload)
+  let renewal (family : KeyFamily) := responseIntegrity .controller family FunctionCode.setVariable
+  check (setVariableAcceptedFor (renewal .s71200) (setVar "000500000000")) "a CPU 1211C renewal reply"
+  check (setVariableAcceptedFor (renewal .s71500) (setVar "000800000000"))
+    "a CPU 1512SP F-1 PN FW V1.8.4 renewal reply"
+  -- A short error code with the 16-bit sign set, then the id: read as a leading id it
+  -- would look like success, read return value first it is refused.
+  check (setVariableAcceptedFor .leading (setVar "8282040500000000")) "the leading reading misreads an error"
+  check (!setVariableAcceptedFor (renewal .s71200) (setVar "8282040500000000"))
+    "an S7-1200 renewal error is refused"
+  -- GetVarSubstreamed of the protection level (CPU 1211C, level 3): return value, a USInt,
+  -- then the id and four fill bytes.
+  check (match decodeReturnValue (hexBytes "00000004030300000000") with | .ok 0 => true | _ => false)
+    "a protection-level reply starts with its return value"
 
 /-- A V2 session over TLS: the request frames s7commplus sent a CPU 1511-1 PN FW V2.9.9
     (its debug log of 2026-11-29), session 0x70000C88. -/

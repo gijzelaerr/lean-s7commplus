@@ -626,11 +626,35 @@ contract](../COMPLETENESS.md) lists what is left as gates.
 so does legitimation (see "Legitimation over TLS" below). Its legacy exchange met a CPU
 1512SP F-1 PN configured as V3.0 on 2026-12-06; the new exchange has not met a PLC.
 
+**Captured on 2026-12-06** (Lean keyed sessions on a CPU 1211C FW V4.5.2, family 01, and
+on a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1511-1 PN FW V2.9.9, family 00; read, write,
+browse, renewal, and on the CPU 1211C a legitimation):
+
+- **The response IntegrityId.** Every captured GetMultiVariables, SetMultiVariables,
+  SetVariable, GetVarSubstreamed and legitimation reply carries its id after the body,
+  then four zero bytes; EXPLORE replies keep their id before the first tree. The id's
+  value settles the layout where the bytes alone do not: on every captured reply it is
+  the request's id plus the sequence number. `responseIntegrity` now says after-body for
+  SetVariable and GetVarSubstreamed on both families. Before, it said leading for an
+  S7-1200's SetVariable, so a renewal reply whose return value is a short error code
+  (`82 82 04 05 00000000`) read as id `0x8104`, return value 5, and was accepted;
+  s7commplus already read that reply return value first. The client does not check the
+  id's value, and the rows that were already after-body are not tightened to the
+  four-byte fill the captures show. s7commplus still strips a leading value from
+  GetVarSubstreamed replies.
+- **Fragment sizes.** The largest V3 frame of a multi-fragment EXPLORE reply (length
+  field, the 33-byte digest envelope included): 976 on the CPU 1211C, 1009 on the CPU
+  1512SP F-1 PN FW V1.8.4, 979 on the CPU 1511-1 PN FW V2.9.9. The last fragment and the
+  trailer share one TPKT. The CPU 1511-1 PN sent a 16-byte SystemEvent before an EXPLORE
+  reply, not between its fragments.
+- The CPU 1512SP F-1 PN FW V1.8.4 answers the session activation (SetVariable to
+  address 323) with a refusal-shaped return value (`d0 8b b1 80 80 83 e7 ff e0`); the
+  session works afterwards, and the client does not check that reply.
+
 **Waiting for captures:**
 
 - VLQ-element arrays, packed structs, and the EXPLORE elements `A5`–`AC`.
-- The response IntegrityId position for SetVariable and GetVarSubstreamed.
-- Fragment and PDU sizes per firmware, and SystemEvent frames between fragments.
+- SystemEvent frames between fragments, if a controller sends them.
 
 ## Phase 5c results (IntegrityIds)
 

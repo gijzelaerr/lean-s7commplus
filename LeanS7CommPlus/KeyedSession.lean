@@ -135,8 +135,13 @@ inductive PeerProfile where
       elsewhere in an unchecked layout. So do every PLCSIM reply, an S7-1200's
       CreateObject and SetMultiVariables replies, and an S7-1500's write-class replies
       (SetMultiVariables, SetVariable, CreateObject, DeleteObject): a CPU 1512SP F-1 PN
-      FW V2.6 answers a write with the return value first (s7commplus#248). Every other
-      reply leads with it.
+      FW V2.6 answers a write with the return value first (s7commplus#248). Captures of
+      2026-12-06 add SetVariable and GetVarSubstreamed on both key families: a CPU 1211C
+      FW V4.5.2 (family 01), a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1511-1 PN FW V2.9.9
+      (family 00) answer both with the return value first and the id after the body. The
+      id's value settles the layout: on every captured reply it is the request's id plus
+      the sequence number, so in a CPU 1211C renewal reply `00 05 00000000` the `00` is
+      the return value and `05` the id. Every other reply leads with it.
     - **The emulator**, probed with the Python client on 2026-11-11: a GetMultiVariables
       reply carries the id after the body with no fill (`… 00 00 02`), a
       SetMultiVariables reply leads with it (`02 00 00 00`), and an EXPLORE reply
@@ -154,11 +159,13 @@ def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt
     else if function = FunctionCode.explore then .afterBody
     else if family = .plcsim then .afterBody
     else if family = .s71200 ∧
-        (function = FunctionCode.createObject ∨ function = FunctionCode.setMultiVariables) then
+        (function = FunctionCode.createObject ∨ function = FunctionCode.setMultiVariables ∨
+          function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed) then
       .afterBody
     else if family = .s71500 ∧
         (function = FunctionCode.setMultiVariables ∨ function = FunctionCode.setVariable ∨
-          function = FunctionCode.createObject ∨ function = FunctionCode.deleteObject) then
+          function = FunctionCode.createObject ∨ function = FunctionCode.deleteObject ∨
+          function = FunctionCode.getVarSubstreamed) then
       .afterBody
     else .leading
 
