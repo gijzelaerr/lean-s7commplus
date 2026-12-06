@@ -1245,6 +1245,12 @@ def testLegitimation : IO Unit := do
     check (toHex answer1500 == "efbeadde7c0000000100000002000000000000000004000000000000d2bfa0d5cbac480410000000000000001593e5e3adf0d98b01000000000000003c000000b847bbe3698ed0073f40e3c3ec560b1e585e58749b556100b146b29ea386bf89ac57513636ba343d0336699ccf0235689bce0134679acd00336699ccefbeadde000000004000000003356799cbfd2f6193c5f7295b8dbff1ed5f2196266ac8a4fdc69078be3ed2b8ffaca58cd93b36da7204005485f220d76eb47aee6d2c78f87210f74816fe8922efbeadde01000000180000004f2b431713416e4eac428a8215c3dfadfff7fc49cca1e4e4efbeadde0200000000000000") "S7-1500 legitimation answer"
     check (legitimationRefused (natLe 9 0) == false) "zero return value accepted"
     check (legitimationRefused (hexBytes "ffffffffffffffffff") == true) "negative return value refused"
+    -- A CPU 1211C (FW V4.5.2, key family 01) refused a wrong password with a positive
+    -- composite (2026-12-06); a CPU 1512C-1 PN FW V2.9 refuses and accepts with the
+    -- values s7commplus #34 cites.
+    check (legitimationRefused (Vlq.encodeUInt64 0x2605990006990016) == true) "CPU 1211C wrong password refused"
+    check (legitimationRefused (Vlq.encodeUInt64 0x2605990006A50016) == true) "CPU 1512C wrong password refused"
+    check (legitimationRefused (Vlq.encodeUInt64 0x2605800006530019) == false) "CPU 1512C right password accepted"
 
 /-- An s7commplus SessionKey renewal against the emulator (`integration/sessionkey_emulator.py`)
     with key2 given and the other draws recorded: the challenge read and its reply, the

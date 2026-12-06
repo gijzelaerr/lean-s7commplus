@@ -85,18 +85,33 @@ def decodeLegitimationChallenge (payload : ByteArray) : Except DecodeError ByteA
   let (challenge, _) ← cursor.readBytes length.toNat
   pure challenge
 
+/-- The PLC refused the credentials: a return value whose code is SessionDelegitimated
+    (22, or -118 in the legacy numbering), or an access-denied answer (generic error 3)
+    from the security subsystem (source 24). The code is the low 16 bits, signed, for
+    source 0, and the low 32 bits, signed, for any other source. -/
+def credentialsRefused (value : UInt64) : Bool :=
+  let source := (value >>> 32) &&& 0xff
+  let generic := (value >>> 40) &&& 0x7f
+  let delegitimated :=
+    if source = 0 then value &&& 0xffff = 22 || value &&& 0xffff = 0xff8a
+    else value &&& 0xffffffff = 22 || value &&& 0xffffffff = 0xffffff8a
+  delegitimated || (source = 24 && generic = 3)
+
 /-- A legitimation reply is refused when its first value, read as a signed return
-    value, is negative (the first check of s7commplus `_check_v1_legitimation_response`). -/
+    value, is negative, or names refused credentials (s7commplus
+    `_check_v1_legitimation_response`). A CPU 1211C refuses a wrong password with the
+    positive composite `0x2605990006990016`, whose code is SessionDelegitimated (22). -/
 def legitimationRefused (payload : ByteArray) : Bool :=
   match decodeReturnValue payload with
-  | .ok value => value ≥ 2 ^ 63
+  | .ok value => value ≥ 2 ^ 63 || credentialsRefused value
   | .error _ => false
 
 /-- A legitimation reply is refused exactly when its leading return value decodes and,
-    read as signed, is negative. -/
+    read as signed, is negative or names refused credentials. -/
 theorem legitimationRefused_iff (payload : ByteArray) :
     legitimationRefused payload = true ↔
-      ∃ value, decodeReturnValue payload = .ok value ∧ 2 ^ 63 ≤ value := by
+      ∃ value, decodeReturnValue payload = .ok value ∧
+        (2 ^ 63 ≤ value ∨ credentialsRefused value = true) := by
   unfold legitimationRefused
   split
   · rename_i value hvalue

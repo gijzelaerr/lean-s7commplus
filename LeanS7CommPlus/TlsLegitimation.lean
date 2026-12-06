@@ -276,18 +276,6 @@ inductive LegitimationVerdict where
   | refused (reason : String)
   deriving Repr, BEq
 
-/-- The PLC refused the credentials: a return value whose code is SessionDelegitimated
-    (22, or -118 in the legacy numbering), or an access-denied answer (generic error 3)
-    from the security subsystem (source 24). The code is the low 16 bits, signed, for
-    source 0, and the low 32 bits, signed, for any other source. -/
-def credentialsRefused (value : UInt64) : Bool :=
-  let source := (value >>> 32) &&& 0xff
-  let generic := (value >>> 40) &&& 0x7f
-  let delegitimated :=
-    if source = 0 then value &&& 0xffff = 22 || value &&& 0xffff = 0xff8a
-    else value &&& 0xffffffff = 22 || value &&& 0xffffffff = 0xffffff8a
-  delegitimated || (source = 24 && generic = 3)
-
 /-- A return value in upper-case hex, as Python's `{value:X}` prints it. -/
 def hexUpper (value : UInt64) : String :=
   String.ofList ((Nat.toDigits 16 value.toNat).map Char.toUpper)
