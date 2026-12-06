@@ -29,7 +29,8 @@ without TLS (key family 00). A Lean-built legitimation answer has not met a cont
 nor has the legitimation over TLS (`--password`, `--user`), which matches s7commplus's
 recorded requests and its own responses on the emulator. The
 [implementation plan](docs/plans/implementation.md) describes the layers, the phases,
-the results, what remains, and the open decisions.
+the results, what remains, and the open decisions. [The completeness contract](docs/COMPLETENESS.md) lists
+what has to hold before the client is called complete, and what is out of scope.
 
 Implemented and proved so far:
 

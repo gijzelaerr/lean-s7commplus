@@ -14,7 +14,7 @@ def explicitTheorems : List Name := []
 
 /-- Documentation files whose backticked theorem names are checked. Plans are not
     included: they cite Python function names that look like theorem names. -/
-def docFiles : List String := ["README.md"]
+def docFiles : List String := ["README.md", "docs/COMPLETENESS.md"]
 
 /-- Namespaces tried, in order, when a doc cites a theorem relative to the project. -/
 def docNamespaces : List String :=

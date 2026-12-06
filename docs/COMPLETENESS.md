@@ -1,0 +1,109 @@
+# S7CommPlus completeness contract
+
+This is the finite list of what has to hold before the lean-s7commplus client and
+codecs are called complete. It separates what is implemented, what is proved, what is
+tested against the Python reference and what has been seen on a real controller. It is
+not a percentage estimate, and it is not a claim that every S7CommPlus service is
+specified. It follows lean-s7's [contract](https://github.com/gijzelaerr/lean-s7/blob/main/docs/COMPLETENESS.md).
+
+Baseline: 2026-12-06, `main` at `d8179e0`. Version 0.1.0 was released on 2026-11-30; see
+[the 0.1.0 notes](releases/0.1.0.md). The phases, their results and the owner's decisions
+are in [the implementation plan](plans/implementation.md).
+
+## Scope and meaning of completion
+
+The target is the public operations of [Client.lean](../LeanS7CommPlus/Client.lean) and
+the optional TLS client ([tls/LeanS7CommPlusTls/Client.lean](../tls/LeanS7CommPlusTls/Client.lean)),
+the pure codecs and state machines they use, and the conformance checks against the
+Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
+
+- connect in a plain V1 session, a V1 SessionKey session (key families 00 and 01) or a
+  TLS 1.3 session;
+- legitimate with a password (SessionKey) or a password and an optional user name (TLS);
+- read and write data blocks at absolute byte offsets;
+- list the data blocks (EXPLORE);
+- renew the SessionKey;
+- close.
+
+Completion does **not** require parity with the Python client. These are separate scope
+decisions for the owner, not unfinished work:
+
+- symbolic access (tag names, type-information browse, optimized DB members by symbol);
+- alarms and subscriptions;
+- comments, block properties, CPU state and control, device information;
+- the S7-1500 FW V1.8 profile (s7commplus's legacy S7-1500 option);
+- PLCSIM's key family 03 (plan phase 7f);
+- a server or emulator in Lean.
+
+Proofs are about bytes and state machines. What a controller does is evidence, recorded
+as a named parameter with the capture or run that fixes it, as the plan's
+"Evidence and hardware boundaries" requires.
+
+Two milestones keep emulator success from standing in for controller success:
+
+- **Local-profile candidate:** gates L1 and L2 below pass. Every decoder the client uses
+  has its theorem, and the client runs against the Python emulator.
+- **Controller-qualified profile:** gates H1 to H4 below also pass on named CPUs and
+  firmware. This is never a safety certification or a claim about controllers that were
+  not tested.
+
+## Feature and assurance matrix
+
+"Proved" names the theorems; each is checked by `lake exe lean-s7commplus-axioms`.
+"Hardware" lists only runs of the Lean client itself, not of s7commplus.
+
+| Feature | Proved | Tested | Hardware | Remaining boundary |
+| --- | --- | --- | --- | --- |
+| VLQ, unsigned and signed, 32 and 64 bits ([Vlq](../LeanS7CommPlus/Vlq.lean), [VlqSigned](../LeanS7CommPlus/VlqSigned.lean), [VlqAssurance](../LeanS7CommPlus/VlqAssurance.lean)) | Round trips (`Vlq.decodeUInt32_encodeUInt32`, `Vlq.decodeInt64_encodeInt64`), exact lengths, minimality (`Vlq.decodeUInt32_minimal`, `Vlq.decodeInt64_minimal`) and the exact accepted sets (`Vlq.decodeUInt32_eq_ok_iff`, `Vlq.decodeInt64_eq_ok_iff`) | 231 encode and 39 decode vectors from `vlq.py`; the differential fuzzer | Every session below | None. The decoders accept over-long forms, as Python does (open decision 4). |
+| Frames and fragments ([Frame](../LeanS7CommPlus/Frame.lean), [Fragments](../LeanS7CommPlus/Fragments.lean)) | `decodeFrame_canonical`, `decodeFragments_canonical`, `reassemble_bound` | Emulator runs with whole and fragmented replies | Multi-fragment EXPLORE replies on a CPU 1211C | Fragment and PDU sizes per firmware, and SystemEvent frames between fragments, are not captured (H3). |
+| PValues and object trees ([PValue](../LeanS7CommPlus/PValue.lean), [Tree](../LeanS7CommPlus/Tree.lean)) | `decodePValue_encode`, `decodePValue_canonical`, `decodeTree_encode`, `decodeTree_canonical` | The CPU 1214C fixture session byte for byte; the fuzzer | Browse on four CPUs | VLQ-element arrays, packed structs and the EXPLORE elements `A5`–`AC` have no capture (H3). |
+| Headers and the V3 envelope ([Message](../LeanS7CommPlus/Message.lean)) | `decodeRequestHeader_canonical`, `decodeResponseHeader_canonical`, `decodeIntegrityEnvelope_canonical` | Fixture frames | Every keyed session | None. |
+| Data-block reads and writes ([Access](../LeanS7CommPlus/Access.lean), [Write](../LeanS7CommPlus/Write.lean), `Client.readDb`, `Client.writeDb`) | `decodeReadRequest_canonical`, `decodeReadReply_canonical`, `decodeWriteRequest_canonical`, `decodeWriteReply_canonical`, `ReadReply.results_spec` | `integration/run.py` against the emulator; S7-1500 partial-failure replies | Reads and writes (read back and restored) on a CPU 1512SP F-1 PN FW V2.6.1, a CPU 1211C FW V4.5.2 and a CPU 1511-1 PN FW V2.9.9; over TLS on a CPU 1511-1 PN FW V2.9.9 and a CPU 1512SP F-1 PN FW V3.0.3 | Absolute offsets only, so standard-access DBs only. One item per request. |
+| Data-block list (`Client.listDataBlocks`) | `decodeTrees_canonical` | Emulator browse | As for reads | None beyond the EXPLORE elements above. |
+| Plain V1 session ([Session](../LeanS7CommPlus/Session.lean)) | `Session.send_spec`, `Session.receive_spec`, `Session.initSsl_only_before_createObject`, `Session.ready_only_after_setup` | Every request frame equals the Python client's on the emulator | None: every tested CPU needs a SessionKey or TLS | No controller that accepts plain V1 has been tried. |
+| V1 SessionKey, families 00 and 01 ([SessionKey](../LeanS7CommPlus/SessionKey.lean), [KeyedSession](../LeanS7CommPlus/KeyedSession.lean), [Blob](../LeanS7CommPlus/Blob.lean), [KeyDerivation](../LeanS7CommPlus/KeyDerivation.lean)) | `Session.sendKeyed_spec`, `Session.sendKeyed_counter`, `Keyed.openReply_sound`, `decodeSecurityKey_canonical` | Three whole blobs equal s7commplus's; key derivation on known answers for all 25 public keys | Family 00: CPU 1512SP F-1 PN FW V2.6.1, CPU 1511-1 PN FW V2.9.9. Family 01: CPU 1211C FW V4.5.2 | An S7-1200 on FW V4.0 (H4). |
+| V3 integrity and IntegrityIds ([Integrity](../LeanS7CommPlus/Integrity.lean), [IntegrityId](../LeanS7CommPlus/IntegrityId.lean), [Sha256](../LeanS7CommPlus/Sha256.lean)) | `openV3_sealV3`, `openFragments_sound`, `IntegrityCounters.ids_nodup`, `decodeLeadingIntegrityId_canonical`, `decodeTrailingIntegrityId_canonical` | HMAC-SHA256 against `hashlib`, `hmac` and RFC 4231 | As for SessionKey | The reply IntegrityId position for SetVariable and GetVarSubstreamed comes from s7commplus's rules, not from a capture (H3). SHA-256 is not proved equal to FIPS 180-4 and is not constant-time. |
+| Key renewal (`Client.renewSessionKey`) | `Keyed.finishRenewal_spec`, `Keyed.finishRenewal_unopened` | A recorded s7commplus renewal re-encodes byte for byte | CPU 1512SP F-1 PN FW V2.6.1, CPU 1211C FW V4.5.2 | None. |
+| Legitimation in a SessionKey session ([Legitimation](../LeanS7CommPlus/Legitimation.lean)) | `decodeLegitimationChallenge_canonical`, `legitimationRefused_iff` | The setup, challenge read and answer frames equal Python's in a recorded session | None | A Lean-built answer has not met a controller (H1). |
+| TLS 1.3 sessions and legitimation over TLS ([tls/](../tls/README.md), [TlsLegitimation](../LeanS7CommPlus/TlsLegitimation.lean)) | `decodeProtectionLevel_canonical`, `legitimationOutcome_ok_iff`, `Aes.pkcs7Pad_size` | The legacy and new exchanges equal s7commplus's recorded requests; `tls/integration.py` | Browse, read and write on CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3; a wrong certificate pin refused | Legitimation over TLS, with and without a user name, has not met a controller (H2). |
+| The client's own parsing (phase 9) | `splitResponse_canonical`, `decodeReturnValue_canonical`, `setVariableAccepted_spec`, `decodeWithIntegrity_spec` | Emulator and fixtures | As above | None. |
+
+## Gates
+
+**L1, decoders.** Every decoder the client reaches has a round trip and a canonical-form
+theorem, a proved leniency, or a stated lossy characterisation. *Met* (plan phases 8 and
+9); kept by the rule in [CLAUDE.md](../CLAUDE.md) that a new decoder brings its theorem in
+the same PR.
+
+**L2, the local profile.** `lake exe lean-s7commplus-tests`, `lake exe
+lean-s7commplus-axioms`, `integration/run.py` and `integration/fuzz.py` (accept-different
+0) pass, and for `tls/` its `integration.py`. *Met* on `main`; CI runs them on Linux,
+macOS and Windows.
+
+**H1, legitimation in a SessionKey session.** A Lean-built legitimation answer is
+accepted by a password-protected controller, a wrong password is refused, and the
+protection level reads as dropped afterwards. *Open*; needs a lab run, no new code.
+
+**H2, legitimation over TLS.** The same over TLS, with a user name on a controller with
+user management (UMAC) and without one on an access-level password. *Open*; needs a lab
+run.
+
+**H3, captured controller facts.** Captures fix the values the model takes as named
+parameters today: the reply IntegrityId position for SetVariable and GetVarSubstreamed on
+each key family, fragment and PDU sizes per firmware, and the EXPLORE elements `A5`–`AC`,
+VLQ-element arrays and packed structs. Each capture qualifies only the conversation it
+shows. *Open*; the first two can come from the lab's own sessions, the last needs a
+program that holds such data.
+
+**H4, an S7-1200 on FW V4.0.** Either the session works, or the reason it does not is
+recorded as a controller fact. *Blocked*: a CPU 1215C on FW V4.0 accepts s7commplus's
+SessionKey, then resets every request after setup, whatever framing variant s7commplus
+tries; the Lean client behaves the same way only if it builds the same frames. The next
+step needs a capture of TIA Portal talking to that CPU.
+
+## What is outside this contract
+
+Python parity (see the scope list above) and PLCSIM's family 03 wait for an owner
+decision. A Lean server, production use and safety certification are non-goals of the
+plan. Writes to anything but a data block, CPU mode changes and block downloads are not
+client operations and are not tested.
