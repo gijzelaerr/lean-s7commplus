@@ -239,7 +239,10 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
   let answer ← drawLegitimationAnswer family publicKey sessionKey password challenge
   let (client, reply) ← client.step (.legitimate answer)
   if legitimationRefused reply then
-    throw <| IO.userError "the controller refused the legitimation (wrong password?)"
+    let code := match decodeReturnValue reply with
+      | .ok value => s!": return_value=0x{String.ofList ((Nat.toDigits 16 value.toNat).map Char.toUpper)}"
+      | .error _ => ""
+    throw <| IO.userError s!"the controller refused the legitimation (wrong password?){code}"
   pure client
 
 /-- Open a V1 SessionKey session (S7-1200 FW < V4.5, S7-1500 FW 2.6–2.9, families 00

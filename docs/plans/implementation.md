@@ -359,8 +359,11 @@ The statements are in cursor form, so 8b–8f can use them for every VLQ field.
   - The messages: GetVarSubstreamed of address 303 in the S7-1200 layout (fixed key
     qualifier, three fill bytes) and SetVarSubstreamed of the answer to address 1846.
   - `decodeLegitimationChallenge` reads the challenge from a BLOB or a USINT array.
-    `legitimationRefused` treats a negative return value as a refusal; that is the
-    first of s7commplus's two checks.
+    `legitimationRefused` treats a negative return value as a refusal, and also one
+    whose code is SessionDelegitimated or an access-denied answer (`credentialsRefused`,
+    shared with the TLS exchange): a CPU 1211C refused a wrong password with the
+    positive `0x2605990006990016`, which the negative check alone took for success
+    (2026-12-06).
 - **SHA-1** (`Sha1.hash`) for the password hash. Checked on the empty string, `abc`,
   and 1000 bytes against `hashlib`.
 - **Known answers.**
