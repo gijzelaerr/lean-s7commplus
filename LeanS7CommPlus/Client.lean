@@ -372,6 +372,23 @@ def Client.readDb (client : Client) (db : UInt16) (start size : UInt32) : IO (Cl
   | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
   | _ => throw <| IO.userError "read returned no result"
 
+/-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
+    way to reach the members of an optimized data block, which refuse absolute reads.
+    The LIDs come from the PLC's type information; this client does not browse it yet. -/
+def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Value) := do
+  let request : ReadRequest :=
+    { addresses := [ItemAddress.symbolic accessArea lids], form := client.qualifierForm,
+      keyQualifier := 0 }
+  let (client, payload) ← client.step (.read request)
+  let reply ← orFail "read reply"
+    (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
+  let results ← orFail "read results" (reply.results 1)
+  match results with
+  | [.ok value] => pure (client, value)
+  | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
+  | _ => throw <| IO.userError "read returned no result"
+
 /-- Write bytes at `start` of data block `db`. -/
 def Client.writeDb (client : Client) (db : UInt16) (start : UInt32) (data : ByteArray) : IO Client := do
   let request : WriteRequest :=

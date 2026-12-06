@@ -55,6 +55,41 @@ def Value.encode : Value → ByteArray
     bytes #[0x10, datatype] ++
       Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype)) ++ elements
 
+/-- The value's big-endian bytes whatever its datatype, as s7commplus
+    `decode_pvalue_to_bytes` returns them: fixed-width scalars in their width, VLQ
+    scalars widened to 4 or 8 bytes, a BLOB's or WString's data, an array's elements. -/
+def PValue.rawBytes : PValue → ByteArray
+  | .null => ByteArray.empty
+  | .bool raw => bytes #[raw]
+  | .usint value => bytes #[value]
+  | .sint bits => bytes #[bits]
+  | .byte value => bytes #[value]
+  | .uint value => uint16BE value
+  | .int bits => uint16BE bits
+  | .word value => uint16BE value
+  | .udint value => uint32BE value
+  | .dint value => uint32BE value.toUInt32
+  | .dword value => uint32BE value
+  | .real bits => uint32BE bits
+  | .rid value => uint32BE value
+  | .aid value => uint32BE value
+  | .ulint value => uint64BE value
+  | .lint value => uint64BE value.toUInt64
+  | .lword value => uint64BE value
+  | .lreal bits => uint64BE bits
+  | .timestamp value => uint64BE value
+  | .timespan value => uint64BE value.toUInt64
+  | .blob _ data => data
+  | .wstring utf8 => utf8
+
+def Value.rawBytes : Value → ByteArray
+  | .scalar value => value.rawBytes
+  | .array _ elements => elements
+
+def Value.datatype : Value → UInt8
+  | .scalar value => value.datatype
+  | .array datatype _ => datatype
+
 def Value.Fits : Value → Prop
   | .scalar value => value.LengthsFit
   | .array datatype elements =>
