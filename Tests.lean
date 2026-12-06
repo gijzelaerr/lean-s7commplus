@@ -1908,6 +1908,25 @@ def run : IO Unit := do
 
 end VlqPython
 
+/-- Reads by access area and LID path: the item address bytes equal s7commplus
+    `encode_item_address` (computed with s7commplus 53f6e23), and the value bytes follow
+    `decode_pvalue_to_bytes`. -/
+def testSymbolicRead : IO Unit := do
+  let addressHex (area : UInt32) (lids : List UInt32) := toHex (ItemAddress.symbolic area lids).encode
+  check (addressHex 0x8A0E005A [1] == "0088d0b8805a02937601") "DB90, LID 1 (its type-info RID)"
+  check (addressHex 0x8A0E005A [0xA, 3] == "0088d0b8805a0393760a03") "DB90, a member of a struct"
+  check (addressHex 82 [3, 0, 4] == "0052049d18030004") "the M area uses the controller sub-area"
+  check (ItemAddress.symbolic (0x8A0E0000 + 7) [3, 2, 4] == ItemAddress.db 7 2 4)
+    "an absolute read is the LID path [3, start, size]"
+  check ((ItemAddress.symbolic 82 [3, 0, 4]).fieldCount == 7) "field count, as s7commplus counts it"
+  check (toHex (PValue.int 0xFFFE).rawBytes == "fffe") "INT bytes"
+  check (toHex (PValue.dint (-2)).rawBytes == "fffffffe") "DINT bytes, widened from its VLQ"
+  check (toHex (PValue.udint 5).rawBytes == "00000005") "UDINT bytes, widened from its VLQ"
+  check (toHex (PValue.lint (-1)).rawBytes == "ffffffffffffffff") "LINT bytes"
+  check (toHex (PValue.real 0x3f800000).rawBytes == "3f800000") "REAL bytes"
+  check (toHex (PValue.bool 1).rawBytes == "01") "BOOL bytes"
+  check (toHex (Value.array DataType.int (hexBytes "00010002")).rawBytes == "00010002") "INT array bytes"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -1940,6 +1959,7 @@ def main : IO Unit := do
   testLegitimation
   testChallengeMarker
   testResponseIntegrity
+  testSymbolicRead
   testRenewal
   testS71500Controller
   testV2Session

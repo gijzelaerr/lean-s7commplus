@@ -21,6 +21,8 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   TLS 1.3 session;
 - legitimate with a password (SessionKey) or a password and an optional user name (TLS);
 - read and write data blocks at absolute byte offsets;
+- read one variable by its access area and LID path (`Client.readSymbolic`), which
+  reaches the members of an optimized data block;
 - list the data blocks (EXPLORE);
 - renew the SessionKey;
 - close.
@@ -28,7 +30,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
 Completion does **not** require parity with the Python client. These are separate scope
 decisions for the owner, not unfinished work:
 
-- symbolic access (tag names, type-information browse, optimized DB members by symbol);
+- symbolic access by name: the owner chose it on 2026-12-06, and it is under way. Reads by
+  LID path are in the list above; browsing the type information for the LIDs and
+  resolving tag names come next;
 - alarms and subscriptions;
 - comments, block properties, CPU state and control, device information;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
@@ -60,6 +64,7 @@ Two milestones keep emulator success from standing in for controller success:
 | PValues and object trees ([PValue](../LeanS7CommPlus/PValue.lean), [Tree](../LeanS7CommPlus/Tree.lean)) | `decodePValue_encode`, `decodePValue_canonical`, `decodeTree_encode`, `decodeTree_canonical` | The CPU 1214C fixture session byte for byte; the fuzzer | Browse on four CPUs | VLQ-element arrays, packed structs and the EXPLORE elements `A5`–`AC` have no capture (H3). |
 | Headers and the V3 envelope ([Message](../LeanS7CommPlus/Message.lean)) | `decodeRequestHeader_canonical`, `decodeResponseHeader_canonical`, `decodeIntegrityEnvelope_canonical` | Fixture frames | Every keyed session | None. |
 | Data-block reads and writes ([Access](../LeanS7CommPlus/Access.lean), [Write](../LeanS7CommPlus/Write.lean), `Client.readDb`, `Client.writeDb`) | `decodeReadRequest_canonical`, `decodeReadReply_canonical`, `decodeWriteRequest_canonical`, `decodeWriteReply_canonical`, `ReadReply.results_spec` | `integration/run.py` against the emulator; S7-1500 partial-failure replies | Reads and writes (read back and restored) on a CPU 1512SP F-1 PN FW V2.6.1, a CPU 1211C FW V4.5.2 and a CPU 1511-1 PN FW V2.9.9; over TLS on a CPU 1511-1 PN FW V2.9.9 and a CPU 1512SP F-1 PN FW V3.0.3 | Absolute offsets only, so standard-access DBs only. One item per request. |
+| Reads by LID path (`ItemAddress.symbolic`, `Client.readSymbolic`) | The address and reply codecs above (`decodeReadRequest_canonical`, `decodeReadReply_canonical`) | Item addresses equal s7commplus's encode_item_address; value bytes follow s7commplus's decode_pvalue_to_bytes; `integration/run.py`: the emulator serves the `[3, start, size]` path and refuses a member path | On 2026-12-06, every member of `GT_Scratch_Opt` (optimized) and `GT_Scratch_Std` (24 leaves: BOOL, INT, DINT, REAL, LREAL, CHAR, STRING, WSTRING, TIME), with the LIDs s7commplus browsed, read the same bytes as s7commplus on a CPU 1511-1 PN FW V2.9.9 and a CPU 1211C FW V4.5.2 | The LIDs come from s7commplus; this client does not browse type information yet. A CPU 1512SP F-1 PN FW V1.8.4 sends STRING and WSTRING values with PValue flags `0x90`, which the decoder refuses (20 of 24 leaves match). One item per request; symbol CRC 0 only. |
 | Data-block list (`Client.listDataBlocks`) | `decodeTrees_canonical` | Emulator browse | As for reads | None beyond the EXPLORE elements above. |
 | Plain V1 session ([Session](../LeanS7CommPlus/Session.lean)) | `Session.send_spec`, `Session.receive_spec`, `Session.initSsl_only_before_createObject`, `Session.ready_only_after_setup` | Every request frame equals the Python client's on the emulator | None: every tested CPU needs a SessionKey or TLS | No controller that accepts plain V1 has been tried. |
 | V1 SessionKey, families 00 and 01 ([SessionKey](../LeanS7CommPlus/SessionKey.lean), [KeyedSession](../LeanS7CommPlus/KeyedSession.lean), [Blob](../LeanS7CommPlus/Blob.lean), [KeyDerivation](../LeanS7CommPlus/KeyDerivation.lean)) | `Session.sendKeyed_spec`, `Session.sendKeyed_counter`, `Keyed.openReply_sound`, `decodeSecurityKey_canonical` | Three whole blobs equal s7commplus's; key derivation on known answers for all 25 public keys | Family 00: CPU 1512SP F-1 PN FW V2.6.1, CPU 1511-1 PN FW V2.9.9. Family 01: CPU 1211C FW V4.5.2 | An S7-1200 on FW V4.0 (H4). |
@@ -110,7 +115,7 @@ step needs a capture of TIA Portal talking to that CPU.
 
 ## What is outside this contract
 
-Python parity (see the scope list above) and PLCSIM's family 03 wait for an owner
-decision. A Lean server, production use and safety certification are non-goals of the
+Python parity other than symbolic access (see the scope list above) and PLCSIM's family 03
+wait for an owner decision. A Lean server, production use and safety certification are non-goals of the
 plan. Writes to anything but a data block, CPU mode changes and block downloads are not
 client operations and are not tested.

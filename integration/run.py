@@ -84,6 +84,13 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         after = cli(port, "read", "1", "0", "4")
         expect(after.stdout.strip() == "aabb0203", f"read after write: {after.stdout!r}")
 
+        # read-lids: the emulator resolves only the ClassicBlob path [3, start, size] and
+        # answers any other LID path with an item error.
+        lids = cli(port, "read-lids", "0x8A0E0001", "3", "0", "4")
+        expect(lids.returncode == 0 and lids.stdout.strip() == "0x14 aabb0203", f"read-lids DB1 [3, 0, 4]: {lids.stdout!r} {lids.stderr!r}")
+        member = cli(port, "read-lids", "0x8A0E0001", "10")
+        expect(member.returncode != 0 and "PLC error" in member.stderr, f"read-lids of a member path fails: {member.stderr.strip()!r}")
+
         browse = cli(port, "browse")
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"browse: {browse.stdout!r}")
 

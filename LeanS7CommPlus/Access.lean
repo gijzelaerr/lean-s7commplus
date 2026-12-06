@@ -58,6 +58,15 @@ def ItemAddress.db (db : UInt16) (start size : UInt32) : ItemAddress :=
   { symbolCrc := 0, accessArea := 0x8A0E0000 + db.toUInt32, accessSubArea := 2550,
     lids := [3, start, size] }
 
+/-- The address of a variable by its access area and LID path, with symbol CRC 0 (no
+    layout check), as s7commplus `_build_multi_symbolic_read_payload` sends it: sub-area
+    2550 (`DB_VALUE_ACTUAL`) for a data block (area `0x8A0E0000` and up), 3736
+    (`CONTROLLER_AREA_VALUE_ACTUAL`) for the other areas (I, Q, M: 80, 81, 82). An
+    absolute data-block read is the path `[3, start, size]` (`ItemAddress.db`). -/
+def ItemAddress.symbolic (accessArea : UInt32) (lids : List UInt32) : ItemAddress :=
+  { symbolCrc := 0, accessArea,
+    accessSubArea := if accessArea ≥ 0x8A0E0000 then 2550 else 3736, lids }
+
 /-- The fields an address contributes to the request's field count. -/
 def ItemAddress.fieldCount (address : ItemAddress) : Nat :=
   4 + address.lids.length

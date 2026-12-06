@@ -6,6 +6,11 @@ A command-line client for the integration tests:
     lean-s7commplus-cli HOST PORT read DB START SIZE    prints the bytes as hex
     lean-s7commplus-cli HOST PORT write DB START HEX
     lean-s7commplus-cli HOST PORT browse                prints "number name" per data block
+    lean-s7commplus-cli HOST PORT read-lids AREA LID... prints the datatype and the value's bytes
+
+`read-lids` reads one variable by its access area and LID path (decimal or `0x` hex), as
+s7commplus's `browse()` gives them in `access_sequence`: a data block's area is
+`0x8A0E0000` plus its number; I, Q and M are 80, 81 and 82.
 
 With `--sessionkey` first, the client opens a V1 SessionKey session. With
 `--test-key2 HEX` instead, it does the same but uses that key2 rather than a random one,
@@ -40,7 +45,15 @@ def toHex (data : ByteArray) : String :=
     String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
 def usage : String :=
-  "usage: lean-s7commplus-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse)"
+  "usage: lean-s7commplus-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID...)"
+
+/-- A decimal or `0x`-prefixed hexadecimal number. -/
+def parseNumber (text : String) : Option Nat :=
+  if text.startsWith "0x" || text.startsWith "0X" then
+    match text.toList.drop 2 with
+    | [] => none
+    | digits => digits.foldlM (fun acc c => (acc * 16 + ·) <$> hexValue c) 0
+  else text.toNat?
 
 def run (args : List String) : IO UInt32 := do
   -- `--emulator`: the peer is the s7commplus emulator, which places keyed write replies'
@@ -76,6 +89,13 @@ def run (args : List String) : IO UInt32 := do
       let (some db, some start, some data) := (db.toNat?, start.toNat?, parseHex hex)
         | IO.eprintln usage; return 2
       let client ← client.writeDb (UInt16.ofNat db) (UInt32.ofNat start) data
+      client.close
+    | "read-lids" :: area :: lids@(_ :: _) =>
+      let (some area, some lids) := (parseNumber area, lids.mapM parseNumber)
+        | IO.eprintln usage; return 2
+      if area ≥ 2 ^ 32 || lids.any (· ≥ 2 ^ 32) then IO.eprintln usage; return 2
+      let (client, value) ← client.readSymbolic (UInt32.ofNat area) (lids.map UInt32.ofNat)
+      IO.println s!"0x{toHex (bytes #[value.datatype])} {toHex value.rawBytes}"
       client.close
     | ["browse"] =>
       let (client, blocks) ← client.listDataBlocks
