@@ -1166,9 +1166,9 @@ def testV2Session : IO Unit := do
 
 /-- The data-block list of an EXPLORE reply, with and without a controller's header. -/
 def testDataBlockList : IO Unit := do
-  let tree := encodeItems [.objectStart 0x8a0e0001 2574 0 0,
+  let tree := encodeItems [.objectStart 0x8a0e0001 2574 0 0 0,
     .attribute 233 (.scalar (.wstring "Read_only".toUTF8)), .attribute 2521 (.scalar (.uint 1)), .objectEnd,
-    .objectStart 0x8a0e0002 2574 0 0,
+    .objectStart 0x8a0e0002 2574 0 0 0,
     .attribute 233 (.scalar (.wstring "Data_block_2".toUTF8)), .attribute 2521 (.scalar (.udint 2)), .objectEnd]
   let expected := [(0x8a0e0001, "Read_only", 1), (0x8a0e0002, "Data_block_2", 2)]
   check ((dataBlockList (hexBytes "00" ++ tree) false false).toOption == some expected) "the emulator's layout"
@@ -1979,6 +1979,47 @@ def testTypeInfoLists : IO Unit := do
   check (match vartypes ("0014" ++ "00000000" ++ "0900000000000000018ac000" ++ "08000800" ++ "0000") with
     | .ok (list, _) => list.elements.length == 1 | .error _ => false) "one element in one block"
 
+/-- A whole type object with both lists inside the object tree: the GT_Scratch_Opt type
+    object (s7-ground-truth) from the EXPLORE reply of the type-information container of a
+    CPU 1511-1 PN FW V2.9.9 (2026-12-07). s7commplus `parse_object` reads relation id
+    3906512275, five attributes and the twelve members Flag0 to AlarmValue. -/
+def testTypeInfoTree : IO Unit := do
+  let hex :=
+    "a1e8d8a593daa38b5e00044ea38b5f000801a384630017000006068c070004008c080004008c090004814000a3" ++
+    "831a00058cbbc387b4ececdf70a3831c000b0001a3831d000400ab00d40200008009000000b861d3e8288ac000" ++
+    "3a0000000a000000b3d89e43288ac0103b0000000b0000004fceac7c058ac000200002000c0000002a9e906407" ++
+    "8ac000100004000d000000141e3c2a088ac000140008000e00000035967396308ac00008000c000f000000a8af" ++
+    "7114038ac0003c0014001000000044d5edab139ac000140016003d00000016000000110000006842608b3e9ac0" ++
+    "000a000c00220000002c000000120000008e9569f60b8ac00018004400130000005146b3ab288ac00053004800" ++
+    "14000000890571f9078ac0001c004a000000ac006905466c6167300005466c6167310007436f756e7465720005" ++
+    "546f74616c0005526174696f00075072656369736500064c657474657200054c6162656c0006574c6162656c00" ++
+    "084475726174696f6e000c416c61726d54726967676572000a416c61726d56616c7565000000a2"
+  let data := hexBytes hex
+  let (items, next) ← match decodeTree { data, offset := 0 } with
+    | .ok result => pure result
+    | .error e => throw <| IO.userError s!"GT_Scratch_Opt type object: {reprStr e}"
+  check (next.offset == data.size) "GT_Scratch_Opt type object: whole object consumed"
+  check (toHex (encodeItems items) == hex) "GT_Scratch_Opt type object re-encodes byte for byte"
+  let relationIds := items.filterMap fun item =>
+    match item with
+    | .objectStart relationId _ _ _ _ => some relationId
+    | _ => none
+  check (relationIds == [3906512275]) "GT_Scratch_Opt type object: one object, its relation id"
+  let lids := items.filterMap fun item =>
+    match item with
+    | .vartypes list => some (list.elements.map (·.lid))
+    | _ => none
+  check (lids == [(List.range 12).map fun i => UInt32.ofNat (i + 9)])
+    "GT_Scratch_Opt: one vartype list, LIDs 9 to 20"
+  let names := items.filterMap fun item =>
+    match item with
+    | .varnames list => some list.names.length
+    | _ => none
+  check (names == [12]) "GT_Scratch_Opt: one varname list of twelve names"
+  -- an AB element outside an object, or inside a struct, is refused
+  check (match decodeTree { data := hexBytes ("ab" ++ "0000"), offset := 0 } with
+    | .ok _ => false | .error _ => true) "a vartype list cannot start a tree"
+
 /-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
     (STRING[20]) and .WLabel (WSTRING[10]) as USINT and UINT arrays with the `0x80` bit
     set (2026-12-06). The payloads follow the response header; s7commplus read the same
@@ -2041,6 +2082,7 @@ def main : IO Unit := do
   testSymbolicRead
   testArrayFlag80
   testTypeInfoLists
+  testTypeInfoTree
   testRenewal
   testS71500Controller
   testV2Session

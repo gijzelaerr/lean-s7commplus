@@ -417,7 +417,7 @@ def decodeName (utf8OrUtf16 : ByteArray) : String :=
 /-- Each data-block object (class 2574) of a tree, with its name and block number. -/
 def collectDataBlocks : List Item → Option (UInt32 × String × UInt32) → List (UInt32 × String × UInt32)
   | [], _ => []
-  | .objectStart relationId 2574 _ _ :: rest, _ => collectDataBlocks rest (some (relationId, "", 0))
+  | .objectStart relationId 2574 _ _ _ :: rest, _ => collectDataBlocks rest (some (relationId, "", 0))
   | .attribute 233 (.scalar (.wstring name)) :: rest, some (id, _, number) =>
     collectDataBlocks rest (some (id, decodeName name, number))
   | .attribute 2521 (.scalar (.udint number)) :: rest, some (id, name, _) =>

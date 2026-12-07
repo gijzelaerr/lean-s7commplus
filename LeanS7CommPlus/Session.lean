@@ -68,7 +68,7 @@ def asciiWString (text : String) : Value :=
 
 /-- The ServerSession object tree the Python client creates. -/
 def createObjectItems : List Item :=
-  [.objectStart ObjectId.getNewRidOnServer ObjectId.classServerSession 0 0,
+  [.objectStart ObjectId.getNewRidOnServer ObjectId.classServerSession 0 0 0,
    .attribute AttributeId.objectVariableTypeName (asciiWString "s7commplus"),
    .attribute 289 (asciiWString "1:::6.0::s7commplus"),
    .attribute 296 (asciiWString "s7commplus"),
@@ -77,7 +77,7 @@ def createObjectItems : List Item :=
    .attribute 299 (.scalar (.udint 1)),
    .attribute AttributeId.serverSessionClientRid (.scalar (.rid 0x80c3c901)),
    .attribute 301 (asciiWString ""),
-   .objectStart ObjectId.getNewRidOnServer ObjectId.classSubscriptions 0 0,
+   .objectStart ObjectId.getNewRidOnServer ObjectId.classSubscriptions 0 0 0,
    .attribute AttributeId.objectVariableTypeName (asciiWString "SubscriptionContainer"),
    .objectEnd,
    .objectEnd]
