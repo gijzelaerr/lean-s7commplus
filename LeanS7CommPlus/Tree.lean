@@ -1,6 +1,7 @@
 import LeanS7.Binary
 import LeanS7CommPlus.Vlq
 import LeanS7CommPlus.PValue
+import LeanS7CommPlus.TypeInfo
 
 /-!
 # Attribute values and the object tree
@@ -23,11 +24,12 @@ An attribute or struct member holds a scalar PValue, a fixed-size array or a str
 The object tree is read as a flat sequence of items with a stack of open objects
 and structs, so nesting needs no recursive datatype:
 
-- `A1` relation id (big-endian), class id, class flags, attribute id (VLQs): start of
-  an object;
+- `A1` relation id (big-endian), class id, class flags, attribute id (VLQs) and, when
+  the attribute id is not 0, its flags (a VLQ): start of an object;
 - `A2`: end of an object;
 - `A3` attribute id (VLQ) and a value: an attribute (a struct value opens a struct);
 - `A4` relation id (VLQ) and a big-endian target: a relation;
+- `AB` and `AC`: the vartype and varname lists of a type object (`TypeInfo`);
 - inside a struct, a key and a value (a struct value opens a struct), or `0x00` to
   close it.
 -/
@@ -124,11 +126,13 @@ inductive Frame where
   deriving BEq, DecidableEq
 
 inductive Item where
-  | objectStart (relationId classId classFlags attributeId : UInt32)
+  | objectStart (relationId classId classFlags attributeId attributeFlags : UInt32)
   | objectEnd
   | attribute (id : UInt32) (value : Value)
   | attributeStruct (id : UInt32) (structId : UInt32)
   | relation (id : UInt32) (target : UInt32)
+  | vartypes (list : VartypeList)
+  | varnames (list : VarnameList)
   | member (key : UInt32) (value : Value)
   | memberStruct (key : UInt32) (structId : UInt32)
   | structEnd
@@ -137,14 +141,21 @@ inductive Item where
 def structHeader (structId : UInt32) : ByteArray :=
   bytes #[0x00, 0x17] ++ uint32BE structId
 
+/-- The AttributeIdFlags of an object start: present only when the AttributeId is not 0. -/
+def attributeFlagsBytes (attributeId attributeFlags : UInt32) : ByteArray :=
+  if attributeId = 0 then ByteArray.empty else Vlq.encodeUInt32 attributeFlags
+
 def Item.encode : Item → ByteArray
-  | .objectStart relationId classId classFlags attributeId =>
+  | .objectStart relationId classId classFlags attributeId attributeFlags =>
     bytes #[0xa1] ++ uint32BE relationId ++ Vlq.encodeUInt32 classId ++
-      Vlq.encodeUInt32 classFlags ++ Vlq.encodeUInt32 attributeId
+      Vlq.encodeUInt32 classFlags ++ Vlq.encodeUInt32 attributeId ++
+      attributeFlagsBytes attributeId attributeFlags
   | .objectEnd => bytes #[0xa2]
   | .attribute id value => bytes #[0xa3] ++ Vlq.encodeUInt32 id ++ value.encode
   | .attributeStruct id structId => bytes #[0xa3] ++ Vlq.encodeUInt32 id ++ structHeader structId
   | .relation id target => bytes #[0xa4] ++ Vlq.encodeUInt32 id ++ uint32BE target
+  | .vartypes list => bytes #[0xab] ++ list.encode
+  | .varnames list => bytes #[0xac] ++ list.encode
   | .member key value => Vlq.encodeUInt32 key ++ value.encode
   | .memberStruct key structId => Vlq.encodeUInt32 key ++ structHeader structId
   | .structEnd => bytes #[0x00]
@@ -164,6 +175,8 @@ def step : List Frame → Item → Option (List Frame)
     | .attribute .. => some (.object :: rest)
     | .attributeStruct .. => some (.struct :: .object :: rest)
     | .relation .. => some (.object :: rest)
+    | .vartypes .. => some (.object :: rest)
+    | .varnames .. => some (.object :: rest)
     | _ => none
   | .struct :: rest, item =>
     match item with
@@ -194,7 +207,11 @@ def decodeItem (top : Frame) (cursor : Cursor) : Except DecodeError (Item × Cur
       let (classId, cursor) ← Vlq.decodeUInt32 cursor
       let (classFlags, cursor) ← Vlq.decodeUInt32 cursor
       let (attributeId, cursor) ← Vlq.decodeUInt32 cursor
-      pure (.objectStart relationId classId classFlags attributeId, cursor)
+      if attributeId = 0 then
+        pure (.objectStart relationId classId classFlags attributeId 0, cursor)
+      else
+        let (attributeFlags, cursor) ← Vlq.decodeUInt32 cursor
+        pure (.objectStart relationId classId classFlags attributeId attributeFlags, cursor)
     else if tag = 0xa2 then
       pure (.objectEnd, cursor)
     else if tag = 0xa3 then
@@ -207,6 +224,12 @@ def decodeItem (top : Frame) (cursor : Cursor) : Except DecodeError (Item × Cur
       let (id, cursor) ← Vlq.decodeUInt32 cursor
       let (target, cursor) ← cursor.readUInt32BE
       pure (.relation id target, cursor)
+    else if tag = 0xab then
+      let (list, cursor) ← decodeVartypeList cursor
+      pure (.vartypes list, cursor)
+    else if tag = 0xac then
+      let (list, cursor) ← decodeVarnameList cursor
+      pure (.varnames list, cursor)
     else
       throw (.invalidField (cursor.offset - 1) s!"unsupported object element {tag}")
   | .struct => do
@@ -365,9 +388,12 @@ def Item.top : Item → Frame
   | _ => .object
 
 def Item.Fits : Item → Prop
+  | .objectStart _ _ _ attributeId attributeFlags => attributeId = 0 → attributeFlags = 0
   | .attribute _ value => value.Fits
   | .member key value => key ≠ 0 ∧ value.Fits
   | .memberStruct key _ => key ≠ 0
+  | .vartypes list => list.Fits
+  | .varnames list => list.Fits
   | _ => True
 
 /-- The VLQ of a nonzero number starts with a nonzero byte. -/
@@ -426,24 +452,31 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
         { data := pre ++ (item.encode ++ suffix),
           offset := pre.size + item.encode.size }) := by
   cases item
-  case objectStart relationId classId classFlags attributeId =>
-    have hshape : Item.encode (.objectStart relationId classId classFlags attributeId) ++ suffix =
-        bytes #[0xa1] ++ (uint32BE relationId ++ (Vlq.encodeUInt32 classId ++
-          (Vlq.encodeUInt32 classFlags ++ (Vlq.encodeUInt32 attributeId ++ suffix)))) := by
+  case objectStart relationId classId classFlags attributeId attributeFlags =>
+    simp only [Item.Fits] at hfit
+    have hshape : Item.encode (.objectStart relationId classId classFlags attributeId attributeFlags) ++
+        suffix = bytes #[0xa1] ++ (uint32BE relationId ++ (Vlq.encodeUInt32 classId ++
+          (Vlq.encodeUInt32 classFlags ++ (Vlq.encodeUInt32 attributeId ++
+            (attributeFlagsBytes attributeId attributeFlags ++ suffix))))) := by
       simp only [Item.encode, ByteArray.append_assoc]
     have r1 := Cursor.readUInt32BE_append_uint32BE (pre ++ bytes #[0xa1])
-      (Vlq.encodeUInt32 classId ++ (Vlq.encodeUInt32 classFlags ++ (Vlq.encodeUInt32 attributeId ++ suffix)))
+      (Vlq.encodeUInt32 classId ++ (Vlq.encodeUInt32 classFlags ++ (Vlq.encodeUInt32 attributeId ++
+        (attributeFlagsBytes attributeId attributeFlags ++ suffix))))
       relationId
     have r2 := Vlq.decodeUInt32_encodeUInt32 classId (pre ++ bytes #[0xa1] ++ uint32BE relationId)
-      (Vlq.encodeUInt32 classFlags ++ (Vlq.encodeUInt32 attributeId ++ suffix))
+      (Vlq.encodeUInt32 classFlags ++ (Vlq.encodeUInt32 attributeId ++
+        (attributeFlagsBytes attributeId attributeFlags ++ suffix)))
     have r3 := Vlq.decodeUInt32_encodeUInt32 classFlags
       (pre ++ bytes #[0xa1] ++ uint32BE relationId ++ Vlq.encodeUInt32 classId)
-      (Vlq.encodeUInt32 attributeId ++ suffix)
+      (Vlq.encodeUInt32 attributeId ++ (attributeFlagsBytes attributeId attributeFlags ++ suffix))
     have r4 := Vlq.decodeUInt32_encodeUInt32 attributeId
       (pre ++ bytes #[0xa1] ++ uint32BE relationId ++ Vlq.encodeUInt32 classId ++
-        Vlq.encodeUInt32 classFlags) suffix
+        Vlq.encodeUInt32 classFlags) (attributeFlagsBytes attributeId attributeFlags ++ suffix)
+    have r5 := Vlq.decodeUInt32_encodeUInt32 attributeFlags
+      (pre ++ bytes #[0xa1] ++ uint32BE relationId ++ Vlq.encodeUInt32 classId ++
+        Vlq.encodeUInt32 classFlags ++ Vlq.encodeUInt32 attributeId) suffix
     simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
-      List.length_cons, List.length_nil, uint32BE_size] at r1 r2 r3 r4
+      List.length_cons, List.length_nil, uint32BE_size] at r1 r2 r3 r4 r5
     simp only [Item.top]
     rw [hshape]
     unfold decodeItem
@@ -460,11 +493,27 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
         (Vlq.encodeUInt32 classFlags).size =
       pre.size + (0 + 1 + (4 + ((Vlq.encodeUInt32 classId).size +
         (Vlq.encodeUInt32 classFlags).size))) by omega), r4]
-    simp only [pure, Except.pure, Item.encode, ByteArray.size_append, bytes_size, uint32BE_size,
-      List.size_toArray, List.length_cons, List.length_nil]
-    congr 2
-    simp only [Cursor.mk.injEq, true_and]
-    omega
+    simp only
+    by_cases h0 : attributeId = 0
+    · have hf := hfit h0
+      subst h0 hf
+      simp only [ite_true, pure, Except.pure, Item.encode, attributeFlagsBytes, ByteArray.size_append,
+        bytes_size, uint32BE_size, List.size_toArray, List.length_cons, List.length_nil,
+        ByteArray.size_empty]
+      congr 2
+      simp only [Cursor.mk.injEq, true_and]
+      omega
+    · simp only [h0, ite_false, attributeFlagsBytes] at r5 ⊢
+      rw [cursor_offset_eq (show pre.size + (0 + 1 + (4 + ((Vlq.encodeUInt32 classId).size +
+          (Vlq.encodeUInt32 classFlags).size))) + (Vlq.encodeUInt32 attributeId).size =
+        pre.size + (0 + 1 + (4 + ((Vlq.encodeUInt32 classId).size +
+          ((Vlq.encodeUInt32 classFlags).size + (Vlq.encodeUInt32 attributeId).size)))) by omega), r5]
+      simp only [pure, Except.pure, Item.encode, attributeFlagsBytes, h0, ite_false,
+        ByteArray.size_append, bytes_size, uint32BE_size, List.size_toArray, List.length_cons,
+        List.length_nil]
+      congr 2
+      simp only [Cursor.mk.injEq, true_and]
+      omega
   case objectEnd =>
     simp only [Item.top, Item.encode]
     unfold decodeItem
@@ -533,6 +582,45 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     simp only [pure, Except.pure, ByteArray.size_append, bytes_size, List.size_toArray,
       List.length_cons, List.length_nil, uint32BE_size]
     congr 2
+  case vartypes list =>
+    simp only [Item.Fits] at hfit
+    have r1 := decodeVartypeList_encode list hfit (pre ++ bytes #[0xab]) suffix
+    simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
+      List.length_cons, List.length_nil] at r1
+    simp only [Item.top, Item.encode, ByteArray.append_assoc]
+    unfold decodeItem
+    rw [Cursor.readUInt8_append_byte]
+    simp only [bind, Except.bind, show ¬ (0xab : UInt8) = 0xa1 by decide,
+      show ¬ (0xab : UInt8) = 0xa2 by decide,
+      show ¬ (0xab : UInt8) = 0xa3 by decide,
+      show ¬ (0xab : UInt8) = 0xa4 by decide,
+      ite_false, ite_true]
+    rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
+    simp only [pure, Except.pure, ByteArray.size_append, bytes_size, List.size_toArray,
+      List.length_cons, List.length_nil]
+    congr 2
+    simp only [Cursor.mk.injEq, true_and]
+    omega
+  case varnames list =>
+    simp only [Item.Fits] at hfit
+    have r1 := decodeVarnameList_encode list hfit (pre ++ bytes #[0xac]) suffix
+    simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
+      List.length_cons, List.length_nil] at r1
+    simp only [Item.top, Item.encode, ByteArray.append_assoc]
+    unfold decodeItem
+    rw [Cursor.readUInt8_append_byte]
+    simp only [bind, Except.bind, show ¬ (0xac : UInt8) = 0xa1 by decide,
+      show ¬ (0xac : UInt8) = 0xa2 by decide,
+      show ¬ (0xac : UInt8) = 0xa3 by decide,
+      show ¬ (0xac : UInt8) = 0xa4 by decide,
+      show ¬ (0xac : UInt8) = 0xab by decide,
+      ite_false, ite_true]
+    rw [cursor_offset_eq (show pre.size + 1 = pre.size + (0 + 1) by omega), r1]
+    simp only [pure, Except.pure, ByteArray.size_append, bytes_size, List.size_toArray,
+      List.length_cons, List.length_nil]
+    congr 2
+    simp only [Cursor.mk.injEq, true_and]
+    omega
   case member key value =>
     obtain ⟨hkey, hvalue⟩ := hfit
     obtain ⟨first, rest, hhead, hfirst⟩ := encodeUInt32_head key hkey
@@ -688,11 +776,14 @@ def Value.Form : Value → ByteArray → Prop
 
 /-- The bytes the decoder accepts for an item. -/
 def Item.Form : Item → ByteArray → Prop
-  | .objectStart relationId classId classFlags attributeId, input =>
-    ∃ classBytes flagsBytes attributeBytes,
-      input = bytes #[0xa1] ++ uint32BE relationId ++ classBytes ++ flagsBytes ++ attributeBytes ∧
+  | .objectStart relationId classId classFlags attributeId attributeFlags, input =>
+    ∃ classBytes flagsBytes attributeBytes extraBytes,
+      input = bytes #[0xa1] ++ uint32BE relationId ++ classBytes ++ flagsBytes ++ attributeBytes ++
+        extraBytes ∧
       Vlq.UInt32Form classId classBytes ∧ Vlq.UInt32Form classFlags flagsBytes ∧
-      Vlq.UInt32Form attributeId attributeBytes
+      Vlq.UInt32Form attributeId attributeBytes ∧
+      (attributeId = 0 → attributeFlags = 0 ∧ extraBytes = ByteArray.empty) ∧
+      (attributeId ≠ 0 → Vlq.UInt32Form attributeFlags extraBytes)
   | .objectEnd, input => input = bytes #[0xa2]
   | .attribute id value, input => ∃ idBytes valueBytes,
       input = bytes #[0xa3] ++ idBytes ++ valueBytes ∧ Vlq.UInt32Form id idBytes ∧
@@ -701,6 +792,8 @@ def Item.Form : Item → ByteArray → Prop
       input = bytes #[0xa3] ++ idBytes ++ structHeader structId ∧ Vlq.UInt32Form id idBytes
   | .relation id target, input => ∃ idBytes,
       input = bytes #[0xa4] ++ idBytes ++ uint32BE target ∧ Vlq.UInt32Form id idBytes
+  | .vartypes list, input => input = bytes #[0xab] ++ list.encode ∧ list.Fits
+  | .varnames list, input => input = bytes #[0xac] ++ list.encode ∧ list.Fits
   | .member key value, input => ∃ keyBytes valueBytes,
       input = keyBytes ++ valueBytes ∧ Vlq.UInt32Form key keyBytes ∧ key ≠ 0 ∧
       value.Form valueBytes
@@ -863,14 +956,31 @@ theorem decodeItem_canonical (top : Frame) (cursor next : Cursor) (item : Item)
               · rename_i _ r5 h5
                 obtain ⟨hd5, hle5, hf5⟩ := Vlq.decodeUInt32_form _ _ _ h5
                 rw [hd4, hd3] at hf5
-                simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
-                obtain ⟨rfl, rfl⟩ := h
-                refine ⟨by rw [hd5, hd4, hd3], by omega, _, _, _, ?_, hf3, hf4, hf5⟩
-                rw [hx1, hx2,
-                  ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
-                  ByteArray.extract_append_extract_of_le _ (by omega) hle3,
-                  ByteArray.extract_append_extract_of_le _ (by omega) hle4,
-                  ByteArray.extract_append_extract_of_le _ (by omega) hle5]
+                rcases ite_eq_cases h with ⟨h0, h⟩ | ⟨h0, h⟩
+                · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  refine ⟨by rw [hd5, hd4, hd3], by omega, _, _, _, ByteArray.empty, ?_, hf3, hf4,
+                    hf5, fun _ => ⟨rfl, rfl⟩, fun hne => absurd h0 hne⟩
+                  rw [ByteArray.append_empty, hx1, hx2,
+                    ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
+                    ByteArray.extract_append_extract_of_le _ (by omega) hle3,
+                    ByteArray.extract_append_extract_of_le _ (by omega) hle4,
+                    ByteArray.extract_append_extract_of_le _ (by omega) hle5]
+                · split at h
+                  · contradiction
+                  · rename_i _ r6 h6
+                    obtain ⟨hd6, hle6, hf6⟩ := Vlq.decodeUInt32_form _ _ _ h6
+                    rw [hd5, hd4, hd3] at hf6
+                    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+                    obtain ⟨rfl, rfl⟩ := h
+                    refine ⟨by rw [hd6, hd5, hd4, hd3], by omega, _, _, _, _, ?_, hf3, hf4, hf5,
+                      fun h0' => absurd h0' h0, fun _ => hf6⟩
+                    rw [hx1, hx2,
+                      ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
+                      ByteArray.extract_append_extract_of_le _ (by omega) hle3,
+                      ByteArray.extract_append_extract_of_le _ (by omega) hle4,
+                      ByteArray.extract_append_extract_of_le _ (by omega) hle5,
+                      ByteArray.extract_append_extract_of_le _ (by omega) hle6]
       · rcases ite_eq_cases h with ⟨htag, h⟩ | ⟨-, h⟩
         · -- A2: object end
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
@@ -931,7 +1041,33 @@ theorem decodeItem_canonical (top : Frame) (cursor next : Cursor) (item : Item)
                   dsimp only
                   rw [ByteArray.extract_append_extract_of_le _ (by omega) hle2,
                     ByteArray.extract_append_extract_of_le _ (by omega) (by omega)]
-            · simp [throw, throwThe, MonadExceptOf.throw] at h
+            · rcases ite_eq_cases h with ⟨htag, h⟩ | ⟨-, h⟩
+              · -- AB: vartype list
+                rw [htag] at hx1
+                split at h
+                · contradiction
+                · rename_i _ r2 h2
+                  rw [hn1] at h2
+                  obtain ⟨hd2, hle2, hx2, hf2⟩ := decodeVartypeList_canonical _ _ _ h2
+                  simp only at hd2 hle2 hx2
+                  simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  refine ⟨hd2, by omega, ?_, hf2⟩
+                  rw [hx1, ← hx2, ByteArray.extract_append_extract_of_le _ (by omega) hle2]
+              · rcases ite_eq_cases h with ⟨htag, h⟩ | ⟨-, h⟩
+                · -- AC: varname list
+                  rw [htag] at hx1
+                  split at h
+                  · contradiction
+                  · rename_i _ r2 h2
+                    rw [hn1] at h2
+                    obtain ⟨hd2, hle2, hx2, hf2⟩ := decodeVarnameList_canonical _ _ _ h2
+                    simp only at hd2 hle2 hx2
+                    simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+                    obtain ⟨rfl, rfl⟩ := h
+                    refine ⟨hd2, by omega, ?_, hf2⟩
+                    rw [hx1, ← hx2, ByteArray.extract_append_extract_of_le _ (by omega) hle2]
+                · simp [throw, throwThe, MonadExceptOf.throw] at h
   | struct =>
     simp only [decodeItem, bind, Except.bind] at h
     split at h
@@ -1030,14 +1166,21 @@ theorem Value.form_encode (value : Value) (hfit : value.Fits) : value.Form value
       .inl rfl, by simp [Value.encode], hsize, hmod, Vlq.uint32Form_encode _, hcount⟩
 
 theorem Item.form_encode (item : Item) (hfit : item.Fits) : item.Form item.encode := by
-  rcases item with ⟨relationId, classId, classFlags, attributeId⟩ | _ | ⟨id, value⟩ |
-      ⟨id, structId⟩ | ⟨id, target⟩ | ⟨key, value⟩ | ⟨key, structId⟩ | _
-  · exact ⟨_, _, _, rfl, Vlq.uint32Form_encode _, Vlq.uint32Form_encode _,
-      Vlq.uint32Form_encode _⟩
+  rcases item with ⟨relationId, classId, classFlags, attributeId, attributeFlags⟩ | _ | ⟨id, value⟩ |
+      ⟨id, structId⟩ | ⟨id, target⟩ | list | list | ⟨key, value⟩ | ⟨key, structId⟩ | _
+  · by_cases h0 : attributeId = 0
+    · exact ⟨_, _, _, ByteArray.empty, by simp [Item.encode, attributeFlagsBytes, h0],
+        Vlq.uint32Form_encode _, Vlq.uint32Form_encode _, Vlq.uint32Form_encode _,
+        fun h => ⟨hfit h, rfl⟩, fun hne => absurd h0 hne⟩
+    · exact ⟨_, _, _, _, by simp [Item.encode, attributeFlagsBytes, h0],
+        Vlq.uint32Form_encode _, Vlq.uint32Form_encode _, Vlq.uint32Form_encode _,
+        fun h => absurd h h0, fun _ => Vlq.uint32Form_encode _⟩
   · rfl
   · exact ⟨_, _, rfl, Vlq.uint32Form_encode _, Value.form_encode value hfit⟩
   · exact ⟨_, rfl, Vlq.uint32Form_encode _⟩
   · exact ⟨_, rfl, Vlq.uint32Form_encode _⟩
+  · exact ⟨rfl, hfit⟩
+  · exact ⟨rfl, hfit⟩
   · exact ⟨_, _, rfl, Vlq.uint32Form_encode _, hfit.1, Value.form_encode value hfit.2⟩
   · exact ⟨_, rfl, Vlq.uint32Form_encode _, hfit⟩
   · rfl

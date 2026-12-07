@@ -70,6 +70,7 @@ def decodeUntilEnd {α : Type} (codec : ElementCodec α) : Nat → Cursor → Ex
 structure Blocked (α : Type) where
   firstPrefix : ByteArray
   blocks : List (List α)
+  deriving BEq
 
 /-- A block: its big-endian 16-bit length, then its bytes. -/
 def encodeBlock (body : ByteArray) : ByteArray :=
