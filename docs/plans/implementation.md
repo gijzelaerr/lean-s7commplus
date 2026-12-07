@@ -655,7 +655,11 @@ browse, renewal, and on the CPU 1211C a legitimation):
 
 **Waiting for captures:**
 
-- VLQ-element arrays, packed structs, and the EXPLORE elements `A5`–`AC`.
+- VLQ-element arrays, packed structs, and the EXPLORE elements `A5`–`AA`. The
+  type-information container of a CPU 1211C FW V4.5.2, a CPU 1512SP F-1 PN FW V1.8.4 and a
+  CPU 1511-1 PN FW V2.9.9 (2026-12-07) uses `A1`–`A3`, `AB` (vartype lists) and `AC`
+  (varname lists) only; Python skips no unknown byte in it. `TypeInfo` decodes `AB` and
+  `AC`; the tree decoder still stops at the first `AB`.
 - SystemEvent frames between fragments, if a controller sends them.
 
 ## Phase 5c results (IntegrityIds)

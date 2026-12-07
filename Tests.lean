@@ -1927,6 +1927,58 @@ def testSymbolicRead : IO Unit := do
   check (toHex (PValue.bool 1).rawBytes == "01") "BOOL bytes"
   check (toHex (Value.array DataType.int (hexBytes "00010002")).rawBytes == "00010002") "INT array bytes"
 
+/-- Type-information lists (`TypeInfo`). The fixtures are the vartype and varname lists of
+    two s7-ground-truth types (GT_Scratch_Std and the time type whose members start with
+    TimeMin) in the EXPLORE reply of the type-information container (object 537, the
+    request s7commplus `browse()` sends) of a CPU 1511-1 PN FW V2.9.9, captured on
+    2026-12-07. s7commplus `parse_vartype_list` and `parse_varname_list` read the same
+    elements and names. -/
+def testTypeInfoLists : IO Unit := do
+  -- POffsetInfoType sizes, as s7commplus `struct.calcsize` gives them
+  check ((List.range 17).map offsetInfoSize ==
+      [104, 4, 12, 20, 68, 32, 48, 96, 4, 12, 20, 68, 32, 48, 96, 40, 0]) "offset-info sizes"
+  let vartypes (hex : String) := decodeVartypeList { data := hexBytes hex, offset := 0 }
+  let varnames (hex : String) := decodeVarnameList { data := hexBytes hex, offset := 0 }
+  let scratchAb := "00d40200008009000000b861d3e8018ac008000000000a000000b3d89e43018ac019000000000b0000004fceac7c058ac008020002000c0000002a9e9064078ac008040004000d000000141e3c2a088ac008080008000e00000035967396308ac0080c000c000f000000a8af7114038ac008140014001000000044d5edab139ac008140016001600000016000000110000006842608b3e9ac0080a000c002c0000002c000000120000008e9569f60b8ac00844004400130000005146b3ab018ac0084800480014000000890571f9078ac0084a004a000000"
+  let scratchAc := "006905466c6167300005466c6167310007436f756e7465720005546f74616c0005526174696f00075072656369736500064c657474657200054c6162656c0006574c6162656c00084475726174696f6e000c416c61726d54726967676572000a416c61726d56616c7565000000"
+  let timeAb := "00d0020000800900000047aa325e0b8ac000040000000a000000d76b0b360b8ac000080004000b000000f173cb9b0b8ac0000c0008000c0000007e3a1e720b8ac00010000c000d000000f0ee8c37098ac000440010000e000000602fb55f098ac000460012000f0000002cb0b52e098ac000480014001000000042e2fec30a8ac0001400160011000000d223c7ab0a8ac00018001a0012000000485fb3a90a8ac0001c001e0013000000560997c243cac00000000000200000002200000043000002181cd03da0bbcf3d28f3cf3d00000000005814000000c6c8aeaa43cac000000000002c0000002e00000043000002181cd03dd4f2cf3d54f3cf3d00000000150000008a57aedb43cac00000000000380000003a00000043000002181cd03d28f3cf3d2cf5cf3d000000000000"
+  match vartypes scratchAb with
+  | .ok (list, next) =>
+    check (next.offset == (hexBytes scratchAb).size) "GT_Scratch_Std vartypes: whole list consumed"
+    check (list.blocks.length == 1) "GT_Scratch_Std vartypes: one block"
+    check (list.elements.map (·.lid) == (List.range 12).map (fun i => UInt32.ofNat (i + 9)))
+      "GT_Scratch_Std vartypes: LIDs 9 to 20"
+    check (list.elements.map (·.softdatatype) == [1, 1, 5, 7, 8, 48, 3, 19, 62, 11, 1, 7])
+      "GT_Scratch_Std vartypes: software datatypes"
+    check (list.elements.map (·.kind) == [8, 8, 8, 8, 8, 8, 8, 9, 9, 8, 8, 8])
+      "GT_Scratch_Std vartypes: offset-info kinds"
+    check (toHex list.encode == scratchAb) "GT_Scratch_Std vartypes re-encode byte for byte"
+  | .error e => throw <| IO.userError s!"GT_Scratch_Std vartypes: {reprStr e}"
+  match varnames scratchAc with
+  | .ok (list, _) =>
+    check (list.names.map (fun n => String.ofList (n.toList.map fun b => Char.ofNat b.toNat)) ==
+      ["Flag0", "Flag1", "Counter", "Total", "Ratio", "Precise", "Letter", "Label", "WLabel",
+        "Duration", "AlarmTrigger", "AlarmValue"]) "GT_Scratch_Std names"
+    check (toHex list.encode == scratchAc) "GT_Scratch_Std names re-encode byte for byte"
+  | .error e => throw <| IO.userError s!"GT_Scratch_Std names: {reprStr e}"
+  match vartypes timeAb with
+  | .ok (list, _) =>
+    check (list.blocks.map List.length == [11, 2]) "the time type's vartypes span two blocks"
+    check (list.elements.map (·.kind) == [8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 12, 12, 12])
+      "the time type: Std and Struct offset infos"
+    check (toHex list.encode == timeAb) "the time type's vartypes re-encode byte for byte"
+  | .error e => throw <| IO.userError s!"time type vartypes: {reprStr e}"
+  -- an empty list, and what the strict decoders refuse
+  check (match vartypes "0000" with | .ok (list, _) => list.blocks.isEmpty | .error _ => false)
+    "an empty vartype list"
+  check (match varnames ("0005034142430100" ++ "0000") with | .ok _ => false | .error _ => true)
+    "a name must be followed by a zero byte"
+  -- a block length one byte short of its element: s7commplus reads past the block end
+  check (match vartypes ("0013" ++ "00000000" ++ "0900000000000000018ac000" ++ "08000800" ++ "0000") with
+    | .ok _ => false | .error _ => true) "an element must end at its block's end"
+  check (match vartypes ("0014" ++ "00000000" ++ "0900000000000000018ac000" ++ "08000800" ++ "0000") with
+    | .ok (list, _) => list.elements.length == 1 | .error _ => false) "one element in one block"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -1960,6 +2012,7 @@ def main : IO Unit := do
   testChallengeMarker
   testResponseIntegrity
   testSymbolicRead
+  testTypeInfoLists
   testRenewal
   testS71500Controller
   testV2Session

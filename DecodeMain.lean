@@ -13,7 +13,9 @@ in the Python reference's representation:
 - `level`: a GetVarSubstreamed reply payload, as the protection level
   `_parse_protection_level_response` returns; CONSUMED is always 0.
 - `mode`: a ServerSessionVersion, as the legitimation exchange `extract_session_version_string`
-  and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.
+  and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.- `vartypes`: a vartype list (after its `0xAB` tag), as `LID:CRC:SDT:FLAGS:BITFLAGS` per
+  element (decimal, the fields s7commplus `parse_vartype_list` reads), joined by `;`;
+- `varnames`: a varname list (after its `0xAC` tag), as the hex of each name, joined by `,`.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -62,6 +64,12 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "level" => (decodeProtectionLevel data).map fun level => (toString level.toNat, 0)
     | "mode" =>
       .ok (((sessionVersionString data).bind decideLegitimationMode).elim "none" LegitimationMode.name, 0)
+    | "vartypes" => (decodeVartypeList cursor).map fun (list, c) =>
+      (";".intercalate (list.elements.map fun e =>
+        s!"{e.lid.toNat}:{e.symbolCrc.toNat}:{e.softdatatype.toNat}:{e.attributeFlags.toNat}:{e.bitOffsetFlags.toNat}"),
+        c.offset)
+    | "varnames" => (decodeVarnameList cursor).map fun (list, c) =>
+      (",".intercalate (list.names.map toHex), c.offset)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"

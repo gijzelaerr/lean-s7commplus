@@ -8,6 +8,7 @@ import LeanS7CommPlus.Fragments
 import LeanS7CommPlus.Reads
 import LeanS7CommPlus.PValue
 import LeanS7CommPlus.Tree
+import LeanS7CommPlus.TypeInfo
 import LeanS7CommPlus.Message
 import LeanS7CommPlus.Sha256
 import LeanS7CommPlus.Integrity
