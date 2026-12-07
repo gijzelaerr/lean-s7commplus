@@ -240,6 +240,7 @@ lake build lean-s7commplus-cli
 lake exe lean-s7commplus-cli 127.0.0.1 PORT read 1 0 4
 lake exe lean-s7commplus-cli --sessionkey HOST 102 read-lids 0x8A0E005A 11
 lake exe lean-s7commplus-cli --sessionkey HOST 102 type-info
+lake exe lean-s7commplus-cli --sessionkey HOST 102 read-tag GT_Scratch_Opt.Counter
 ```
 
 `read-lids AREA LID...` reads one variable by its access area and LID path and prints its
@@ -251,6 +252,13 @@ an optimized data block, which refuse absolute reads.
 relation id and members (LID, software datatype, offset-info selector, name).
 `type-of AREA` prints the type-info id that LID 1 of an access area holds: the relation
 id of the type object that describes a data block.
+
+`read-tag BLOCK.TAG` reads a tag by name, such as `Motor.Speeds[3]` or
+`Line.Stations[2].State`. It finds the data block by name, reads its type information
+and turns the name into a LID path (`LeanS7CommPlus.Symbols`), then reads it as
+`read-lids` does. Indices of a multi-dimensional element go in the order s7commplus's
+browse() labels them, `Grid[1,0]`. `symbols` prints every tag of every data block with its access
+sequence and software datatype, in the format of s7commplus's browse().
 
 `--sessionkey` before the host opens a V1 SessionKey session (families 00 and 01).
 `--test-key2 HEX` does the same with a given key2 instead of a random one; it exists

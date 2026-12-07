@@ -1177,6 +1177,15 @@ def testDataBlockList : IO Unit := do
   check ((dataBlockList (hexBytes "00" ++ hexBytes "00000001" ++ hexBytes "06" ++ tree) true true).toOption == some expected)
     "a controller's layout with an IntegrityId (TLS or keyed)"
   check (dataBlockList (hexBytes "8104") true true).toBool.not "an error return value"
+  -- inside thePLCProgram, an instance data block whose nested object has a name of its own
+  let nested := encodeItems [.objectStart 3 3 0 0 0,
+    .objectStart 0x8a0e0007 2574 0 0 0,
+    .attribute 233 (.scalar (.wstring "Instance_DB".toUTF8)), .attribute 2521 (.scalar (.udint 7)),
+    .objectStart 0x00010001 1234 0 0 0, .attribute 233 (.scalar (.wstring "Inner".toUTF8)),
+    .attribute 2521 (.scalar (.udint 99)), .objectEnd,
+    .objectEnd, .objectEnd]
+  check ((dataBlockList (hexBytes "00" ++ nested) false false).toOption ==
+    some [(0x8a0e0007, "Instance_DB", 7)]) "a nested object's name is not the block's"
 
 /-- Facts from the run against a CPU 1211C FW V4.5.2 configured as V4.2 (key family 01,
     V1 SessionKey, no TLS), on 2026-11-29. -/
