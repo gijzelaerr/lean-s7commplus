@@ -1,11 +1,12 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
-Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies and ServerSessionVersions
-(byte changes, truncation, extension), decodes each input with both, and counts the
+Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions and
+type-information vartype and varname lists (byte changes, truncation, extension), decodes each input with both, and counts the
 outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
 the Lean decoders are stricter on purpose: out-of-range VLQs, a continuation flag on
-the last VLQ byte, truncated values, arrays and structs.
+the last VLQ byte, truncated values, arrays and structs, list elements that cross their
+block's end and names not followed by a zero byte.
 
 usage: fuzz.py [SEED]
 """
@@ -24,6 +25,7 @@ from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
 from s7commplus.protocol import DataType
+from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
 
 ROOT = Path(__file__).resolve().parent.parent
 ORACLE = ROOT / ".lake" / "build" / "bin" / ("lean-s7commplus-decode.exe" if os.name == "nt" else "lean-s7commplus-decode")
@@ -37,7 +39,26 @@ PYTHON = {
     "challenge": lambda data, offset: (_parse_get_var_substreamed_response(data).hex(), 0),
     "level": lambda data, offset: (_parse_protection_level_response(data), 0),
     "mode": lambda data, offset: (legitimation_mode(data), 0),
+    "vartypes": lambda data, offset: (lambda r: (";".join(
+        f"{e.lid}:{e.symbol_crc}:{e.softdatatype}:{e.attribute_flags}:{e.bitoffsetinfo_flags}" for e in r[0]), r[1]))(
+        parse_vartype_list(data, offset)),
+    "varnames": lambda data, offset: (lambda r: (",".join(name.encode().hex() for name in r[0]), r[1]))(
+        parse_varname_list(data, offset)),
 }
+
+# Vartype and varname lists of two s7-ground-truth types (Tests.lean, testTypeInfoLists).
+GT_SCRATCH_VARTYPES = "00d40200008009000000b861d3e8018ac008000000000a000000b3d89e43018ac019000000000b0000004fceac7c058ac008020002000c0000002a9e9064078ac008040004000d000000141e3c2a088ac008080008000e00000035967396308ac0080c000c000f000000a8af7114038ac008140014001000000044d5edab139ac008140016001600000016000000110000006842608b3e9ac0080a000c002c0000002c000000120000008e9569f60b8ac00844004400130000005146b3ab018ac0084800480014000000890571f9078ac0084a004a000000"
+GT_SCRATCH_VARNAMES = "006905466c6167300005466c6167310007436f756e7465720005546f74616c0005526174696f00075072656369736500064c657474657200054c6162656c0006574c6162656c00084475726174696f6e000c416c61726d54726967676572000a416c61726d56616c7565000000"
+GT_TIME_VARTYPES = "00d0020000800900000047aa325e0b8ac000040000000a000000d76b0b360b8ac000080004000b000000f173cb9b0b8ac0000c0008000c0000007e3a1e720b8ac00010000c000d000000f0ee8c37098ac000440010000e000000602fb55f098ac000460012000f0000002cb0b52e098ac000480014001000000042e2fec30a8ac0001400160011000000d223c7ab0a8ac00018001a0012000000485fb3a90a8ac0001c001e0013000000560997c243cac00000000000200000002200000043000002181cd03da0bbcf3d28f3cf3d00000000005814000000c6c8aeaa43cac000000000002c0000002e00000043000002181cd03dd4f2cf3d54f3cf3d00000000150000008a57aedb43cac00000000000380000003a00000043000002181cd03d28f3cf3d2cf5cf3d000000000000"
+
+
+def lean_varnames(line: str) -> str:
+    """The Lean oracle prints names as raw bytes; s7commplus decodes them as UTF-8 with replacement."""
+    parts = line.split(" ")
+    if parts[0] != "ok" or len(parts) != 3 or not parts[1]:
+        return line
+    names = ",".join(bytes.fromhex(name).decode("utf-8", errors="replace").encode().hex() for name in parts[1].split(","))
+    return f"ok {names} {parts[2]}"
 
 
 # decide_legitimation_mode warns about every device string it cannot read.
@@ -102,6 +123,10 @@ def seeds() -> list[tuple[str, bytes]]:
                    "1;6ES7 212-1AE50-0XB0 ;V1.0", "1;6ES7 672-7FC01-0YA0;V21.9", "1;6ES7 SIM-01500-APLC;S4.1"]:
         paom = device.encode()
         out.append(("mode", bytes.fromhex("00170000013a823f0015") + bytes([len(paom)]) + paom + b"\x00"))
+    for hexed in [GT_SCRATCH_VARTYPES, GT_TIME_VARTYPES, "0000", "0014" + "00000000" + "0900000000000000018ac000" + "08000800" + "0000"]:
+        out.append(("vartypes", bytes.fromhex(hexed)))
+    for hexed in [GT_SCRATCH_VARNAMES, "0000", "0005034142430000"]:
+        out.append(("varnames", bytes.fromhex(hexed)))
     return out
 
 
@@ -144,6 +169,8 @@ def main() -> None:
     different: list[str] = []
     for (kind, data), lean_line in zip(inputs, lean):
         python_line = python_decode(kind, data)
+        if kind == "varnames":
+            lean_line = lean_varnames(lean_line)
         if lean_line.startswith("ok") and python_line.startswith("ok"):
             outcome = "both-accept-equal" if lean_line == python_line else "accept-different"
             if outcome == "accept-different":
@@ -159,7 +186,7 @@ def main() -> None:
     for kind in PYTHON:
         row = ", ".join(f"{o} {counts[(kind, o)]}" for o in
                         ("both-accept-equal", "both-reject", "lean-rejects", "python-rejects", "accept-different"))
-        print(f"  {kind:7} {row}")
+        print(f"  {kind:8} {row}")
     for line in different[:20]:
         print("  DIFFERENT", line)
     if different:
