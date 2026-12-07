@@ -8,7 +8,10 @@ import LeanS7CommPlus.PValue
 An attribute or struct member holds a scalar PValue, a fixed-size array or a struct.
 
 - A **fixed-size array** is flags `0x10`, the element datatype, a VLQ element count
-  and the elements. Only element types with a fixed size are accepted: BOOL, USINT,
+  and the elements. The decoder also accepts flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4
+  sends a STRING or WSTRING value as a USINT or UINT array with the `0x80` bit set
+  (2026-12-06), and s7commplus `ArrayKind.from_flags` ignores that bit, as it does for
+  scalars (`decodePValue`). The encoder writes `0x10`. Only element types with a fixed size are accepted: BOOL, USINT,
   BYTE, SINT (1 byte), UINT, WORD, INT (2), REAL, RID (4), LREAL, TIMESTAMP (8). The
   CreateObject reply of a CPU 1214C carries its session challenge as a USINT array.
   Arrays of VLQ element types are not accepted yet: the Python reference reads them
@@ -106,10 +109,11 @@ def decodeArray (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (elements, cursor) ← cursor.readBytes (count.toNat * size)
   pure (.array datatype elements, cursor)
 
-/-- Decode a scalar value (flags `0x00`) or a fixed-size array (flags `0x10`). -/
+/-- Decode a scalar value (flags `0x00` or `0x80`) or a fixed-size array (flags `0x10`
+    or `0x90`). -/
 def decodeValue (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (flags, _) ← cursor.readUInt8
-  if flags = 0x10 then decodeArray cursor
+  if flags = 0x10 ∨ flags = 0x90 then decodeArray cursor
   else (decodePValue cursor).map fun (value, next) => (.scalar value, next)
 
 /-! ## Tree items -/
@@ -255,7 +259,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     unfold decodeValue
     simp only [Value.encode]
     rw [PValue.encode_shape, Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, show ¬ (0x00 : UInt8) = 0x10 by decide, ite_false]
+    simp only [bind, Except.bind, show ¬ ((0x00 : UInt8) = 0x10 ∨ (0x00 : UInt8) = 0x90) by decide, ite_false]
     rw [← PValue.encode_shape, h]
     rfl
   | array datatype elements =>
@@ -288,7 +292,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     rw [hshape]
     unfold decodeValue decodeArray
     rw [r0]
-    simp only [bind, Except.bind, ite_true]
+    simp only [bind, Except.bind, true_or, ite_true]
     rw [r1]
     simp only [show ¬ arrayElementSize datatype = 0 by omega, ite_false]
     rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
@@ -667,8 +671,8 @@ theorem decodeTree_encode (items : List Item) (hcloses : Closes [] items)
 
 /-! ## Canonical form
 
-The tree decoders add no freedom of their own: tags, struct headers, big-endian ids and
-the array flags are checked or read exactly. What they accept beyond the encoder's
+The tree decoders add little freedom of their own: tags, struct headers and big-endian
+ids are checked or read exactly, and an array's flags byte is `0x10` or `0x90`. What they accept beyond the encoder's
 output comes only from the VLQ fields (ids, keys, class fields and array counts, see
 `Vlq.UInt32Form`) and from the PValues inside (`PValue.BodyForm`). -/
 
@@ -676,8 +680,8 @@ output comes only from the VLQ fields (ids, keys, class fields and array counts,
 def Value.Form : Value → ByteArray → Prop
   | .scalar value, input => ∃ flags body, (flags = 0x00 ∨ flags = 0x80) ∧
       input = bytes #[flags, value.datatype] ++ body ∧ value.BodyForm body
-  | .array datatype elements, input => ∃ countBytes,
-      input = bytes #[0x10, datatype] ++ countBytes ++ elements ∧
+  | .array datatype elements, input => ∃ flags countBytes, (flags = 0x10 ∨ flags = 0x90) ∧
+      input = bytes #[flags, datatype] ++ countBytes ++ elements ∧
       0 < arrayElementSize datatype ∧ elements.size % arrayElementSize datatype = 0 ∧
       Vlq.UInt32Form (UInt32.ofNat (elements.size / arrayElementSize datatype)) countBytes ∧
       elements.size / arrayElementSize datatype < 2 ^ 32
@@ -772,8 +776,8 @@ theorem decodeValue_canonical (cursor next : Cursor) (value : Value)
     · rename_i hflags
       obtain ⟨hd, hle, datatype, elements, countBytes, rfl, hext, hpos, hmod, hform, hlt⟩ :=
         decodeArray_canonical _ _ _ h
-      refine ⟨hd, by omega, countBytes, ?_, hpos, hmod, hform, hlt⟩
-      rw [hext, ← hx1, hflags, bytes_pair]
+      refine ⟨hd, by omega, r1.fst, countBytes, hflags, ?_, hpos, hmod, hform, hlt⟩
+      rw [hext, ← hx1, bytes_pair]
     · obtain ⟨⟨v, c⟩, he, hf⟩ := Except.map_eq_ok h
       simp only [Prod.mk.injEq] at hf
       obtain ⟨rfl, rfl⟩ := hf
@@ -1022,8 +1026,8 @@ theorem Value.form_encode (value : Value) (hfit : value.Fits) : value.Form value
       PValue.bodyForm_encodeBody value hfit⟩
   | array datatype elements =>
     obtain ⟨hsize, hmod, hcount⟩ := hfit
-    exact ⟨Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype)),
-      by simp [Value.encode], hsize, hmod, Vlq.uint32Form_encode _, hcount⟩
+    exact ⟨0x10, Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype)),
+      .inl rfl, by simp [Value.encode], hsize, hmod, Vlq.uint32Form_encode _, hcount⟩
 
 theorem Item.form_encode (item : Item) (hfit : item.Fits) : item.Form item.encode := by
   rcases item with ⟨relationId, classId, classFlags, attributeId⟩ | _ | ⟨id, value⟩ |

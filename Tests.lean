@@ -1979,6 +1979,33 @@ def testTypeInfoLists : IO Unit := do
   check (match vartypes ("0014" ++ "00000000" ++ "0900000000000000018ac000" ++ "08000800" ++ "0000") with
     | .ok (list, _) => list.elements.length == 1 | .error _ => false) "one element in one block"
 
+/-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
+    (STRING[20]) and .WLabel (WSTRING[10]) as USINT and UINT arrays with the `0x80` bit
+    set (2026-12-06). The payloads follow the response header; s7commplus read the same
+    bytes. -/
+def testArrayFlag80 : IO Unit := do
+  let label := "14077363726174636800000000000000000000000000"
+  let wlabel := "000a00070073006300720061007400630068000000000000"
+  let integrity := responseIntegrity .controller .s71500 FunctionCode.getMultiVariables
+  let value (payload : String) : Option Value :=
+    match decodeWithIntegrity integrity decodeReadReply (hexBytes payload) with
+    | .ok reply => match reply.values with
+      | [(1, value)] => if reply.errors.isEmpty then some value else none
+      | _ => none
+    | .error _ => none
+  check (value ("00" ++ "01" ++ "900216" ++ label ++ "00" ++ "00" ++ "61" ++ "00000000") ==
+      some (.array DataType.usint (hexBytes label))) "a STRING read as a 0x90 USINT array"
+  check (value ("00" ++ "01" ++ "90030c" ++ wlabel ++ "00" ++ "00" ++ "63" ++ "00000000") ==
+      some (.array DataType.uint (hexBytes wlabel))) "a WSTRING read as a 0x90 UINT array"
+  -- the same array with flags 0x10 decodes to the same value; the encoder writes 0x10
+  let decode (hex : String) := (decodeValue { data := hexBytes hex, offset := 0 }).toOption.map (·.1)
+  check (decode ("900216" ++ label) == decode ("100216" ++ label)) "0x90 and 0x10 arrays agree"
+  check (toHex (Value.array DataType.usint (hexBytes label)).encode == "100216" ++ label)
+    "the encoder writes 0x10"
+  -- other array kinds stay refused
+  check (decode ("200216" ++ label)).isNone "a dynamic array (0x20) is refused"
+  check (decode ("b00216" ++ label)).isNone "flags 0xb0 are refused"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -2012,6 +2039,7 @@ def main : IO Unit := do
   testChallengeMarker
   testResponseIntegrity
   testSymbolicRead
+  testArrayFlag80
   testTypeInfoLists
   testRenewal
   testS71500Controller
