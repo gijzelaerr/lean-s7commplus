@@ -374,7 +374,7 @@ def Client.readDb (client : Client) (db : UInt16) (start size : UInt32) : IO (Cl
 
 /-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
     way to reach the members of an optimized data block, which refuse absolute reads.
-    The LIDs come from the PLC's type information; this client does not browse it yet. -/
+    The LIDs come from the PLC's type information (`Client.typeInformation`). -/
 def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
     IO (Client × Value) := do
   let request : ReadRequest :=
@@ -428,16 +428,14 @@ def collectDataBlocks : List Item → Option (UInt32 × String × UInt32) → Li
   | .objectEnd :: rest, some block => block :: collectDataBlocks rest none
   | _ :: rest, current => collectDataBlocks rest current
 
-/-- The data blocks in the reply to an EXPLORE of thePLCProgram: relation id, name and
-    number. A controller follows the return value with the ExploreId (a fixed UInt32)
-    and, in a session with IntegrityIds, the IntegrityId, before the objects: a CPU
-    1512SP F-1 PN FW V2.6 answers `00 00000001 06 a1 …` (lean-s7commplus run of
-    2026-11-29; s7commplus `_parse_alarm_explore_response`). The emulator starts the
-    objects right away (`exploreHeader := false`). s7commplus 0.3.0 sends the data blocks
-    as consecutive top-level objects, later versions wrap them in thePLCProgram; every
-    tree that follows is read. -/
-def dataBlockList (payload : ByteArray) (exploreHeader integrityId : Bool) :
-    Except String (List (UInt32 × String × UInt32)) := do
+/-- The items of the object trees in the reply to an EXPLORE. A controller follows the
+    return value with the ExploreId (a fixed UInt32) and, in a session with IntegrityIds,
+    the IntegrityId, before the objects: a CPU 1512SP F-1 PN FW V2.6 answers
+    `00 00000001 06 a1 …` (lean-s7commplus run of 2026-11-29; s7commplus
+    `_parse_alarm_explore_response`). The emulator starts the objects right away
+    (`exploreHeader := false`). Every tree that follows is read. -/
+def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
+    Except String (List Item) := do
   let (returnValue, cursor) ← (Vlq.decodeUInt64 { data := payload }).mapError
     fun error => s!"EXPLORE reply: {reprStr error}"
   if returnValue != 0 then
@@ -450,8 +448,55 @@ def dataBlockList (payload : ByteArray) (exploreHeader integrityId : Bool) :
         pure cursor
       else pure cursor
     else pure cursor
-  let items ← (decodeTrees cursor.remaining cursor).mapError fun error => s!"EXPLORE tree: {reprStr error}"
-  pure (collectDataBlocks items none)
+  (decodeTrees cursor.remaining cursor).mapError fun error => s!"EXPLORE tree: {reprStr error}"
+
+/-- The data blocks in the reply to an EXPLORE of thePLCProgram: relation id, name and
+    number. s7commplus 0.3.0 sends the data blocks as consecutive top-level objects,
+    later versions wrap them in thePLCProgram. -/
+def dataBlockList (payload : ByteArray) (exploreHeader integrityId : Bool) :
+    Except String (List (UInt32 × String × UInt32)) := do
+  pure (collectDataBlocks (← exploreItems payload exploreHeader integrityId) none)
+
+/-- The type-information container: its children describe every data type of the
+    controller (s7commplus `Ids.OBJECT_OMS_TYPE_INFO_CONTAINER`). -/
+def ObjectId.typeInfoContainer : UInt32 := 537
+
+/-- A type object of the type-information container: its relation id (the type-info id a
+    data block's LID 1 holds) and its members, in the order of its vartype and varname
+    lists. -/
+structure TypeObject where
+  relationId : UInt32
+  vartypes : List VartypeElement
+  varnames : List ByteArray
+
+/-- A name as text: UTF-8, as s7commplus decodes it (`errors="replace"`), each invalid
+    byte shown as U+FFFD. -/
+def nameText (name : ByteArray) : String :=
+  match String.fromUTF8? name with
+  | some text => text
+  | none => String.ofList (name.toList.map fun byte =>
+      if byte < 0x80 then Char.ofNat byte.toNat else '�')
+
+/-- Every object of the trees that carries a vartype list, with its lists, in the order the
+    objects close. -/
+def collectTypeObjects (items : List Item) : List TypeObject := Id.run do
+  let mut stack : List TypeObject := []
+  let mut done : Array TypeObject := #[]
+  for item in items do
+    match item, stack with
+    | .objectStart relationId .., _ => stack := { relationId, vartypes := [], varnames := [] } :: stack
+    | .vartypes list, top :: rest => stack := { top with vartypes := list.elements } :: rest
+    | .varnames list, top :: rest => stack := { top with varnames := list.names } :: rest
+    | .objectEnd, top :: rest =>
+      if !top.vartypes.isEmpty then done := done.push top
+      stack := rest
+    | _, _ => pure ()
+  done.toList
+
+/-- The type objects in the reply to an EXPLORE of the type-information container. -/
+def typeObjects (payload : ByteArray) (exploreHeader integrityId : Bool) :
+    Except String (List TypeObject) := do
+  pure (collectTypeObjects (← exploreItems payload exploreHeader integrityId))
 
 def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × String × UInt32)) := do
   let (client, payload) ← client.step
@@ -459,6 +504,22 @@ def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × Stri
   match dataBlockList payload (client.peer == .controller) client.keyed.isSome with
   | .ok blocks => pure (client, blocks)
   | .error message => throw <| IO.userError message
+
+/-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
+    sends it) and return its type objects. The reply spans many fragments. -/
+def Client.typeInformation (client : Client) : IO (Client × List TypeObject) := do
+  let (client, payload) ← client.step (.explore ObjectId.typeInfoContainer [])
+  match typeObjects payload (client.peer == .controller) client.keyed.isSome with
+  | .ok objects => pure (client, objects)
+  | .error message => throw <| IO.userError message
+
+/-- The type-info id of a data block or other access area: the RID its LID 1 holds
+    (s7commplus `_read_typeinfo_rid`). -/
+def Client.typeInfoId (client : Client) (accessArea : UInt32) : IO (Client × UInt32) := do
+  let (client, value) ← client.readSymbolic accessArea [1]
+  match value with
+  | .scalar (.rid id) => pure (client, id)
+  | _ => throw <| IO.userError s!"LID 1 of access area {accessArea} is not a RID"
 
 def Client.close (client : Client) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs

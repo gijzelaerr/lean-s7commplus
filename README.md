@@ -239,12 +239,18 @@ whole and with fragmented replies and in a SessionKey session, and
 lake build lean-s7commplus-cli
 lake exe lean-s7commplus-cli 127.0.0.1 PORT read 1 0 4
 lake exe lean-s7commplus-cli --sessionkey HOST 102 read-lids 0x8A0E005A 11
+lake exe lean-s7commplus-cli --sessionkey HOST 102 type-info
 ```
 
 `read-lids AREA LID...` reads one variable by its access area and LID path and prints its
 datatype and big-endian bytes. A data block's area is `0x8A0E0000` plus its number; the
 LIDs are the rest of the access sequence that s7commplus's browse() gives. This reaches the members of
 an optimized data block, which refuse absolute reads.
+
+`type-info` explores the type-information container and prints each type object's
+relation id and members (LID, software datatype, offset-info selector, name).
+`type-of AREA` prints the type-info id that LID 1 of an access area holds: the relation
+id of the type object that describes a data block.
 
 `--sessionkey` before the host opens a V1 SessionKey session (families 00 and 01).
 `--test-key2 HEX` does the same with a given key2 instead of a random one; it exists
