@@ -2088,7 +2088,13 @@ def testSymbolNames : IO Unit := do
   check ((resolveName scratch gt "Nope").toOption.isNone) "an unknown member is refused"
   check ((resolveName scratch gt "Counter[1]").toOption.isNone) "a scalar takes no index"
   check ((resolveName scratch gt "Counter.Bit").toOption.isNone) "a scalar has no members"
-  check ((resolveName scratch gt "").toOption.isNone) "an empty name is refused"
+  check ((resolveName scratch gt "").toOption.isNone) "an empty name matches no member here"
+  let unnamed : TypeObject :=
+    { relationId := 78
+      vartypes := [testElement 5 17 12 (zeros 12 ++ le32 3906512275 ++ zeros 16)]
+      varnames := [ByteArray.empty] }
+  check ((resolveName (unnamed :: scratch) 78 ".Counter").toOption == some [5, 11])
+    "a member without a name, as s7commplus writes it (`..`)"
   check ((leaves scratch gt).map (·.name) == [".Flag0", ".Flag1", ".Counter", ".Total", ".Ratio",
     ".Precise", ".Letter", ".Label", ".WLabel", ".Duration", ".AlarmTrigger", ".AlarmValue"])
     "GT_Scratch_Opt has twelve leaves, in order"

@@ -98,13 +98,14 @@ structure NameStep where
   name : String
   indices : List Int
 
-/-- Split `A.B[1].C[2,3]` into steps. -/
+/-- Split `A.B[1].C[2,3]` into steps. A step may be empty: s7commplus names a member
+    without a name `""`, so its tags read `Alarm..Id`. -/
 def parseName (text : String) : Option (List NameStep) :=
   (text.splitOn ".").mapM fun part =>
     match part.splitOn "[" with
-    | [name] => if name.isEmpty then none else some { name, indices := [] }
+    | [name] => some { name, indices := [] }
     | [name, rest] =>
-      if name.isEmpty || !rest.endsWith "]" then none
+      if !rest.endsWith "]" then none
       else
         let inner := (rest.dropEnd 1).toString
         (inner.splitOn ",").mapM (fun (index : String) => index.trimAscii.toString.toInt?) |>.map
