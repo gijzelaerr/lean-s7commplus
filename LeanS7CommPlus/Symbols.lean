@@ -1,0 +1,258 @@
+import LeanS7CommPlus.Client
+
+/-!
+# Tag names to LID paths
+
+A symbolic read addresses a variable by its access area and a path of LIDs
+(`ItemAddress.symbolic`). The type information (`Client.typeInformation`) gives, for each
+type object, its members' LIDs, names and offset-info selectors; a data block's LID 1
+holds the relation id of the type object that describes it (`Client.typeInfoId`). This
+module turns a tag name such as `Motor.Speeds[3]` into the LIDs below the data block, the
+way s7commplus `typeinfo.build_tree` and `build_flat_list` do:
+
+- a member contributes its LID;
+- a struct member (offset-info selectors 5, 12, 15 and 0) continues in the type object
+  its offset info names;
+- an array element (selectors 3, 10, 4, 11 and, for arrays of structs, 6, 13, 7, 14)
+  contributes its access id: the element's position, counted from 0 with the first
+  dimension fastest; rows of a multi-dimensional BOOL array start on a multiple of 8;
+- an element of an array of structs contributes its access id and `1`, then continues
+  in the struct's type object.
+
+The offset-info fields read here follow s7commplus `parse_offset_info`.
+-/
+
+namespace LeanS7CommPlus
+
+open LeanS7
+
+/-- A little-endian signed 32-bit field of an offset info. -/
+def littleEndianInt32 (data : ByteArray) (index : Nat) : Int :=
+  let value := (littleEndian32 data index).toNat
+  if value < 2 ^ 31 then value else value - 2 ^ 32
+
+/-- What a member is, as its offset-info selector says. -/
+inductive Shape where
+  | scalar
+  | struct (typeId : UInt32)
+  /-- An array: each dimension's lower bound and element count, first dimension first,
+      the total element count, and the element type object for an array of structs. -/
+  | array (dimensions : List (Int × Nat)) (total : Nat) (elementType : Option UInt32)
+  | unsupported (selector : Nat)
+
+/-- The dimensions of a multi-dimensional array: six lower bounds from byte 20 and six
+    counts from byte 44, of which the nonzero counts are in use. -/
+def multiDimensions (offsetInfo : ByteArray) : List (Int × Nat) :=
+  let all := (List.range 6).map fun axis =>
+    (littleEndianInt32 offsetInfo (20 + 4 * axis), (littleEndian32 offsetInfo (44 + 4 * axis)).toNat)
+  all.take (all.filter (·.2 > 0)).length
+
+def VartypeElement.shape (element : VartypeElement) : Shape :=
+  let info := element.offsetInfo
+  let oneDimension := [(littleEndianInt32 info 12, (littleEndian32 info 16).toNat)]
+  let total := (littleEndian32 info 16).toNat
+  match element.kind with
+  | 1 | 8 | 2 | 9 => .scalar
+  | 3 | 10 => .array oneDimension total none
+  | 4 | 11 => .array (multiDimensions info) total none
+  | 5 | 12 | 15 | 0 => .struct (littleEndian32 info 12)
+  | 6 | 13 => .array oneDimension total (some (littleEndian32 info 28))
+  | 7 | 14 => .array (multiDimensions info) total (some (littleEndian32 info 76))
+  | selector => .unsupported selector
+
+/-- Software datatypes BOOL and BBOOL, whose multi-dimensional rows are padded to 8. -/
+def isBoolType (softdatatype : UInt8) : Bool := softdatatype == 1 || softdatatype == 40
+
+/-- The width of a row of the first dimension, in access ids. -/
+def rowWidth (padded : Bool) (dimensions : List (Int × Nat)) : Nat :=
+  match dimensions with
+  | (_, count) :: _ :: _ => if padded && count % 8 != 0 then (count + 7) / 8 * 8 else count
+  | (_, count) :: [] => count
+  | [] => 0
+
+/-- The access id of the element at `positions` (each counted from 0, first dimension
+    first): the first dimension fastest, rows `rowWidth` apart. -/
+def accessId (padded : Bool) (dimensions : List (Int × Nat)) (positions : List Nat) : Nat :=
+  match dimensions, positions with
+  | (_, _) :: higher, first :: rest =>
+    let rec place : List (Int × Nat) → List Nat → Nat × Nat
+      | (_, count) :: more, position :: others =>
+        let (value, stride) := place more others
+        (position + count * value, count * stride)
+      | _, _ => (0, 1)
+    first + rowWidth padded dimensions * (place higher rest).1
+  | _, _ => 0
+
+def findType (types : List TypeObject) (typeId : UInt32) : Option TypeObject :=
+  types.find? (·.relationId == typeId)
+
+/-- The members of a type object: element and name. -/
+def TypeObject.members (type : TypeObject) : List (VartypeElement × String) :=
+  type.vartypes.zip ((type.varnames.map nameText) ++
+    List.replicate (type.vartypes.length - type.varnames.length) "")
+
+/-! ## Names -/
+
+/-- One step of a tag name: a member name and the indices that follow it, as written. -/
+structure NameStep where
+  name : String
+  indices : List Int
+
+/-- Split `A.B[1].C[2,3]` into steps. -/
+def parseName (text : String) : Option (List NameStep) :=
+  (text.splitOn ".").mapM fun part =>
+    match part.splitOn "[" with
+    | [name] => if name.isEmpty then none else some { name, indices := [] }
+    | [name, rest] =>
+      if name.isEmpty || !rest.endsWith "]" then none
+      else
+        let inner := (rest.dropEnd 1).toString
+        (inner.splitOn ",").mapM (fun (index : String) => index.trimAscii.toString.toInt?) |>.map
+          fun indices => { name, indices }
+    | _ => none
+
+/-- The positions of `indices` (written last dimension first, as s7commplus labels them)
+    in `dimensions`, or `none` when one is out of range. -/
+def positions (dimensions : List (Int × Nat)) (indices : List Int) : Option (List Nat) :=
+  if indices.length != dimensions.length then none
+  else (dimensions.zip indices.reverse).mapM fun ((lower, count), index) =>
+    let position := index - lower
+    if 0 ≤ position ∧ position < count then some position.toNat else none
+
+/-- The LIDs below a type object for a tag name; `fuel` bounds the nesting. -/
+def resolveSteps (types : List TypeObject) : Nat → UInt32 → List NameStep → Except String (List UInt32)
+  | 0, _, _ => throw "tag name nests too deep"
+  | _, _, [] => throw "empty tag name"
+  | fuel + 1, typeId, step :: rest => do
+    let some type := findType types typeId
+      | throw s!"no type object {typeId}"
+    let some (element, _) := type.members.find? (·.2 == step.name)
+      | throw s!"no member {step.name}"
+    let continueIn (head : List UInt32) (next : UInt32) : Except String (List UInt32) :=
+      if rest.isEmpty then
+        if (findType types next).isSome then throw s!"{step.name} is a struct" else pure head
+      else (head ++ ·) <$> resolveSteps types fuel next rest
+    match element.shape, step.indices with
+    | .scalar, [] =>
+      if rest.isEmpty then pure [element.lid] else throw s!"{step.name} has no members"
+    | .struct next, [] => continueIn [element.lid] next
+    | .array dimensions _ elementType, indices@(_ :: _) =>
+      let some places := positions dimensions indices
+        | throw s!"index out of range for {step.name}"
+      let padded := dimensions.length > 1 && isBoolType element.softdatatype
+      let id := UInt32.ofNat (accessId padded dimensions places)
+      match elementType with
+      | none => if rest.isEmpty then pure [element.lid, id] else throw s!"{step.name} has no members"
+      | some next => continueIn [element.lid, id, 1] next
+    | .array .., [] => throw s!"{step.name} is an array: give an index"
+    | .unsupported selector, _ => throw s!"{step.name} has offset-info selector {selector}"
+    | _, _ :: _ => throw s!"{step.name} is not an array"
+
+/-- The LIDs of a tag inside the data block (or other area) whose type object is `typeId`. -/
+def resolveName (types : List TypeObject) (typeId : UInt32) (name : String) :
+    Except String (List UInt32) := do
+  let some steps := parseName name | throw s!"cannot parse tag name {name}"
+  resolveSteps types (steps.length + 1) typeId steps
+
+/-! ## Every leaf -/
+
+/-- A leaf of a data block's symbol tree: its name below the block, its LIDs and its
+    software datatype. -/
+structure Leaf where
+  name : String
+  lids : List UInt32
+  softdatatype : UInt8
+
+/-- The label of an array element: the indices, last dimension first. -/
+def elementLabel (dimensions : List (Int × Nat)) (places : List Nat) : String :=
+  let indices := (dimensions.zip places).map fun ((lower, _), place) => toString (lower + place)
+  "[" ++ ",".intercalate indices.reverse ++ "]"
+
+/-- Every element position of an array, first dimension fastest. -/
+def allPositions : List (Int × Nat) → List (List Nat)
+  | [] => [[]]
+  | (_, count) :: higher =>
+    (allPositions higher).flatMap fun rest => (List.range count).map (· :: rest)
+
+/-- Every leaf below a type object, in s7commplus's order; `fuel` bounds the nesting. A
+    struct whose type object is missing is a leaf, as in s7commplus. -/
+def leavesOf (types : List TypeObject) : Nat → UInt32 → String → List UInt32 → List Leaf
+  | 0, _, _, _ => []
+  | fuel + 1, typeId, namePrefix, lidPrefix =>
+    match findType types typeId with
+    | none => []
+    | some type => type.members.flatMap fun (element, name) =>
+      let path := namePrefix ++ "." ++ name
+      let lids := lidPrefix ++ [element.lid]
+      let leaf := [{ name := path, lids, softdatatype := element.softdatatype : Leaf }]
+      let into (next : UInt32) (name : String) (lids : List UInt32) : List Leaf :=
+        if (findType types next).isSome then leavesOf types fuel next name lids
+        else [{ name, lids, softdatatype := element.softdatatype }]
+      match element.shape with
+      | .scalar | .unsupported _ => leaf
+      | .struct next => into next path lids
+      | .array dimensions total elementType =>
+        let places := (allPositions dimensions).take total
+        if places.isEmpty then leaf
+        else
+          let padded := dimensions.length > 1 && isBoolType element.softdatatype
+          places.flatMap fun place =>
+            let label := path ++ elementLabel dimensions place
+            let id := UInt32.ofNat (accessId padded dimensions place)
+            match elementType with
+            | none => [{ name := label, lids := lids ++ [id], softdatatype := element.softdatatype }]
+            | some next => into next label (lids ++ [id, 1])
+
+/-- Every leaf of a data block whose type object is `typeId`. -/
+def leaves (types : List TypeObject) (typeId : UInt32) : List Leaf :=
+  leavesOf types (types.length + 1) typeId "" []
+
+/-! ## The client -/
+
+/-- The access area, type-info id and type objects for a data block's name. -/
+def Client.symbolTable (client : Client) (block : String) :
+    IO (Client × UInt32 × UInt32 × List TypeObject) := do
+  let (client, blocks) ← client.listDataBlocks
+  let some (area, _, _) := blocks.find? (·.2.1 == block)
+    | throw <| IO.userError s!"no data block {block}"
+  let (client, typeId) ← client.typeInfoId area
+  let (client, types) ← client.typeInformation
+  pure (client, area, typeId, types)
+
+/-- A number in upper-case hexadecimal, as s7commplus writes access sequences. -/
+def upperHex (value : Nat) : String :=
+  String.ofList ((Nat.toDigits 16 value).map Char.toUpper)
+
+/-- An access sequence as s7commplus `browse()` writes it: area and LIDs in hex, dotted. -/
+def accessSequence (area : UInt32) (lids : List UInt32) : String :=
+  ".".intercalate ((area :: lids).map fun value => upperHex value.toNat)
+
+/-- Every leaf of every data block, as s7commplus `browse()` lists them (data blocks
+    only): block name and leaf, access area, LIDs, software datatype. A block whose LID 1
+    the controller does not give is left out, as s7commplus does. -/
+def Client.allLeaves (client : Client) : IO (Client × List (String × UInt32 × Leaf)) := do
+  let (client, blocks) ← client.listDataBlocks
+  let mut session := client
+  let mut roots : Array (String × UInt32 × UInt32) := #[]
+  for (area, name, number) in blocks do
+    if number == 0 || area == 0 then continue
+    let (next, result) ← session.typeInfoIdResult area
+    session := next
+    if let .ok typeId := result then
+      if typeId != 0 then roots := roots.push (name, area, typeId)
+  let (client, types) ← session.typeInformation
+  pure (client, roots.toList.flatMap fun (name, area, typeId) =>
+    (leaves types typeId).map fun leaf => (name, area, { leaf with name := name ++ leaf.name }))
+
+/-- Read a tag by name, `Block.Member[index]...`: the block's type information gives the
+    LID path (`resolveName`), then a symbolic read. -/
+def Client.readTag (client : Client) (tag : String) : IO (Client × Value) := do
+  let (block, name) := match tag.splitOn "." with
+    | block :: rest => (block, ".".intercalate rest)
+    | [] => ("", "")
+  let (client, area, typeId, types) ← client.symbolTable block
+  match resolveName types typeId name with
+  | .ok lids => client.readSymbolic area lids
+  | .error message => throw <| IO.userError message
+
+end LeanS7CommPlus

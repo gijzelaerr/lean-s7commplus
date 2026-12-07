@@ -374,9 +374,10 @@ def Client.readDb (client : Client) (db : UInt16) (start size : UInt32) : IO (Cl
 
 /-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
     way to reach the members of an optimized data block, which refuse absolute reads.
-    The LIDs come from the PLC's type information (`Client.typeInformation`). -/
-def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
-    IO (Client × Value) := do
+    A PLC error for the item comes back as a result, with the session moved on. The LIDs
+    come from the PLC's type information (`Client.typeInformation`). -/
+def Client.readSymbolicResult (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Except String Value) := do
   let request : ReadRequest :=
     { addresses := [ItemAddress.symbolic accessArea lids], form := client.qualifierForm,
       keyQualifier := 0 }
@@ -385,9 +386,17 @@ def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UIn
     (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
   let results ← orFail "read results" (reply.results 1)
   match results with
-  | [.ok value] => pure (client, value)
-  | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
+  | [.ok value] => pure (client, .ok value)
+  | [.error code] => pure (client, .error s!"read failed with PLC error {code}")
   | _ => throw <| IO.userError "read returned no result"
+
+/-- `Client.readSymbolicResult`, a PLC error thrown. -/
+def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Value) := do
+  let (client, result) ← client.readSymbolicResult accessArea lids
+  match result with
+  | .ok value => pure (client, value)
+  | .error message => throw <| IO.userError message
 
 /-- Write bytes at `start` of data block `db`. -/
 def Client.writeDb (client : Client) (db : UInt16) (start : UInt32) (data : ByteArray) : IO Client := do
@@ -514,12 +523,20 @@ def Client.typeInformation (client : Client) : IO (Client × List TypeObject) :=
   | .error message => throw <| IO.userError message
 
 /-- The type-info id of a data block or other access area: the RID its LID 1 holds
-    (s7commplus `_read_typeinfo_rid`). -/
+    (s7commplus `_read_typeinfo_rid`), or an error, with the session moved on. -/
+def Client.typeInfoIdResult (client : Client) (accessArea : UInt32) :
+    IO (Client × Except String UInt32) := do
+  let (client, result) ← client.readSymbolicResult accessArea [1]
+  pure (client, result.bind fun
+    | .scalar (.rid id) => .ok id
+    | _ => .error s!"LID 1 of access area {accessArea} is not a RID")
+
+/-- `Client.typeInfoIdResult`, an error thrown. -/
 def Client.typeInfoId (client : Client) (accessArea : UInt32) : IO (Client × UInt32) := do
-  let (client, value) ← client.readSymbolic accessArea [1]
-  match value with
-  | .scalar (.rid id) => pure (client, id)
-  | _ => throw <| IO.userError s!"LID 1 of access area {accessArea} is not a RID"
+  let (client, result) ← client.typeInfoIdResult accessArea
+  match result with
+  | .ok id => pure (client, id)
+  | .error message => throw <| IO.userError message
 
 def Client.close (client : Client) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs
