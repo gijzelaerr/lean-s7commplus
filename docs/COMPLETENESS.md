@@ -7,7 +7,7 @@ not a percentage estimate, and it is not a claim that every S7CommPlus service i
 specified. It follows lean-s7's [contract](https://github.com/gijzelaerr/lean-s7/blob/main/docs/COMPLETENESS.md).
 
 Baseline: 2026-12-06, `main` at `d8179e0`. Version 0.1.0 was released on 2026-11-30; see
-[the 0.1.0 notes](releases/0.1.0.md). Version 0.2.0 is a candidate, not yet tagged; see
+[the 0.1.0 notes](releases/0.1.0.md). Version 0.2.0 was released on 2026-12-09; see
 [its notes](releases/0.2.0.md) and
 [the readiness record](../reports/release-readiness-0.2.0-2026-12-09.md). The phases, their results and the owner's decisions
 are in [the implementation plan](plans/implementation.md).

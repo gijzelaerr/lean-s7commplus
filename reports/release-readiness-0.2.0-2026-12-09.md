@@ -1,8 +1,9 @@
 # lean-s7commplus 0.2.0 readiness — 2026-12-09
 
-Version 0.2.0 is a **candidate**: it is not tagged and not published. The repository owner
-approves the version, the tag and the publication; until then `v0.1.0` (2026-11-30) is the
-latest release. Version 0.1.0 and its tag are untouched.
+Version 0.2.0 was tagged and **published on 2026-12-09**. The repository owner approves the
+version, the tag and the publication; the owner asked on 2026-12-09 for new releases of all
+libraries to be published, which approved version 0.2.0 and the `v0.2.0` tag on commit
+`d9f9d5c`. Version 0.1.0 and its tag are untouched.
 
 ## Version
 
@@ -96,8 +97,14 @@ those recorded by #42 to #55.
 
 [CI run 48223534542](https://github.com/gijzelaerr/lean-s7commplus/actions/runs/48223534542)
 on `main` at `33259f6` passed on Linux, macOS and Windows (Windows is informational) and
-in the TLS job. That is evidence for the base, not for the candidate commit or a tag;
-check CI on the merge commit before tagging.
+in the TLS job. That is evidence for the base, not for the tagged commit.
+
+Exact-revision evidence for tag `v0.2.0` (commit `d9f9d5c`), both green:
+
+- [CI on the merge commit of `main`](https://github.com/gijzelaerr/lean-s7commplus/actions/runs/48244755048);
+- [CI on the tag](https://github.com/gijzelaerr/lean-s7commplus/actions/runs/48246147523).
+
+The release is at <https://github.com/gijzelaerr/lean-s7commplus/releases/tag/v0.2.0>.
 
 ## Not covered
 
