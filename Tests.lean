@@ -1983,17 +1983,20 @@ def testTypeInfoLists : IO Unit := do
     object (s7-ground-truth) from the EXPLORE reply of the type-information container of a
     CPU 1511-1 PN FW V2.9.9 (2026-12-07). s7commplus `parse_object` reads relation id
     3906512275, five attributes and the twelve members Flag0 to AlarmValue. -/
+def gtScratchOptTypeObject : String :=
+  "a1e8d8a593daa38b5e00044ea38b5f000801a384630017000006068c070004008c080004008c090004814000a3" ++
+  "831a00058cbbc387b4ececdf70a3831c000b0001a3831d000400ab00d40200008009000000b861d3e8288ac000" ++
+  "3a0000000a000000b3d89e43288ac0103b0000000b0000004fceac7c058ac000200002000c0000002a9e906407" ++
+  "8ac000100004000d000000141e3c2a088ac000140008000e00000035967396308ac00008000c000f000000a8af" ++
+  "7114038ac0003c0014001000000044d5edab139ac000140016003d00000016000000110000006842608b3e9ac0" ++
+  "000a000c00220000002c000000120000008e9569f60b8ac00018004400130000005146b3ab288ac00053004800" ++
+  "14000000890571f9078ac0001c004a000000ac006905466c6167300005466c6167310007436f756e7465720005" ++
+  "546f74616c0005526174696f00075072656369736500064c657474657200054c6162656c0006574c6162656c00" ++
+  "084475726174696f6e000c416c61726d54726967676572000a416c61726d56616c7565000000a2"
+
+/-- `gtScratchOptTypeObject` decodes as one object tree with both lists. -/
 def testTypeInfoTree : IO Unit := do
-  let hex :=
-    "a1e8d8a593daa38b5e00044ea38b5f000801a384630017000006068c070004008c080004008c090004814000a3" ++
-    "831a00058cbbc387b4ececdf70a3831c000b0001a3831d000400ab00d40200008009000000b861d3e8288ac000" ++
-    "3a0000000a000000b3d89e43288ac0103b0000000b0000004fceac7c058ac000200002000c0000002a9e906407" ++
-    "8ac000100004000d000000141e3c2a088ac000140008000e00000035967396308ac00008000c000f000000a8af" ++
-    "7114038ac0003c0014001000000044d5edab139ac000140016003d00000016000000110000006842608b3e9ac0" ++
-    "000a000c00220000002c000000120000008e9569f60b8ac00018004400130000005146b3ab288ac00053004800" ++
-    "14000000890571f9078ac0001c004a000000ac006905466c6167300005466c6167310007436f756e7465720005" ++
-    "546f74616c0005526174696f00075072656369736500064c657474657200054c6162656c0006574c6162656c00" ++
-    "084475726174696f6e000c416c61726d54726967676572000a416c61726d56616c7565000000a2"
+  let hex := gtScratchOptTypeObject
   let data := hexBytes hex
   let (items, next) ← match decodeTree { data, offset := 0 } with
     | .ok result => pure result
@@ -2019,6 +2022,31 @@ def testTypeInfoTree : IO Unit := do
   -- an AB element outside an object, or inside a struct, is refused
   check (match decodeTree { data := hexBytes ("ab" ++ "0000"), offset := 0 } with
     | .ok _ => false | .error _ => true) "a vartype list cannot start a tree"
+
+/-- The type objects of an EXPLORE reply of the type-information container: the
+    GT_Scratch_Opt type object of `testTypeInfoTree` inside a container object, behind a
+    controller's ExploreId and IntegrityId and followed by the four fill bytes, as a
+    CPU 1511-1 PN FW V2.9.9 sends them (2026-12-07). -/
+def testTypeObjects : IO Unit := do
+  let object := hexBytes gtScratchOptTypeObject
+  let payload := hexBytes ("00" ++ "000000c9" ++ "05" ++ "a1" ++ "00000219" ++ "8419" ++ "00" ++ "00") ++
+    object ++ hexBytes ("a2" ++ "00000000")
+  match typeObjects payload true true with
+  | .ok [type] =>
+    check (type.relationId == 3906512275) "type object: relation id"
+    check (type.vartypes.map (·.lid) == (List.range 12).map fun i => UInt32.ofNat (i + 9))
+      "type object: LIDs 9 to 20"
+    check (type.varnames.map nameText == ["Flag0", "Flag1", "Counter", "Total", "Ratio",
+      "Precise", "Letter", "Label", "WLabel", "Duration", "AlarmTrigger", "AlarmValue"])
+      "type object: names"
+    check (type.vartypes.map (·.softdatatype) == [40, 40, 5, 7, 8, 48, 3, 19, 62, 11, 40, 7])
+      "type object: software datatypes (BBOOL in an optimized block)"
+  | .ok objects => throw <| IO.userError s!"type objects: {objects.length}, expected 1"
+  | .error e => throw <| IO.userError s!"type objects: {e}"
+  check (nameText (ByteArray.mk #[0x41, 0xff, 0x42]) == "A�B") "an invalid UTF-8 byte reads as U+FFFD"
+  -- a refused EXPLORE
+  check (match typeObjects (hexBytes "8020ab001992fff4") true true with
+    | .ok _ => false | .error _ => true) "a nonzero return value is an error"
 
 /-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
     (STRING[20]) and .WLabel (WSTRING[10]) as USINT and UINT arrays with the `0x80` bit
@@ -2083,6 +2111,7 @@ def main : IO Unit := do
   testArrayFlag80
   testTypeInfoLists
   testTypeInfoTree
+  testTypeObjects
   testRenewal
   testS71500Controller
   testV2Session
