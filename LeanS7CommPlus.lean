@@ -25,3 +25,4 @@ import LeanS7CommPlus.Legitimation
 import LeanS7CommPlus.TlsLegitimation
 import LeanS7CommPlus.KeyedSession
 import LeanS7CommPlus.Client
+import LeanS7CommPlus.Symbols

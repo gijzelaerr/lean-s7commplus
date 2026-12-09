@@ -374,9 +374,10 @@ def Client.readDb (client : Client) (db : UInt16) (start size : UInt32) : IO (Cl
 
 /-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
     way to reach the members of an optimized data block, which refuse absolute reads.
-    The LIDs come from the PLC's type information (`Client.typeInformation`). -/
-def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
-    IO (Client × Value) := do
+    A PLC error for the item comes back as a result, with the session moved on. The LIDs
+    come from the PLC's type information (`Client.typeInformation`). -/
+def Client.readSymbolicResult (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Except String Value) := do
   let request : ReadRequest :=
     { addresses := [ItemAddress.symbolic accessArea lids], form := client.qualifierForm,
       keyQualifier := 0 }
@@ -385,9 +386,17 @@ def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UIn
     (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
   let results ← orFail "read results" (reply.results 1)
   match results with
-  | [.ok value] => pure (client, value)
-  | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
+  | [.ok value] => pure (client, .ok value)
+  | [.error code] => pure (client, .error s!"read failed with PLC error {code}")
   | _ => throw <| IO.userError "read returned no result"
+
+/-- `Client.readSymbolicResult`, a PLC error thrown. -/
+def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Value) := do
+  let (client, result) ← client.readSymbolicResult accessArea lids
+  match result with
+  | .ok value => pure (client, value)
+  | .error message => throw <| IO.userError message
 
 /-- Write bytes at `start` of data block `db`. -/
 def Client.writeDb (client : Client) (db : UInt16) (start : UInt32) (data : ByteArray) : IO Client := do
@@ -414,19 +423,30 @@ def decodeName (utf8OrUtf16 : ByteArray) : String :=
     String.ofList (pairs bytes)
   else String.ofList (bytes.map fun byte => Char.ofNat byte.toNat)
 
-/-- Each data-block object (class 2574) of a tree, with its name and block number. -/
-def collectDataBlocks : List Item → Option (UInt32 × String × UInt32) → List (UInt32 × String × UInt32)
-  | [], _ => []
-  | .objectStart relationId 2574 _ _ _ :: rest, _ => collectDataBlocks rest (some (relationId, "", 0))
-  | .attribute 233 (.scalar (.wstring name)) :: rest, some (id, _, number) =>
-    collectDataBlocks rest (some (id, decodeName name, number))
-  | .attribute 2521 (.scalar (.udint number)) :: rest, some (id, name, _) =>
-    collectDataBlocks rest (some (id, name, number))
+/-- Each data-block object (class 2574) of a tree, with its name and block number. Only
+    the block object's own attributes count: an instance data block holds nested objects
+    with names of their own. `depth` is the number of open objects; `current` the open
+    data block and the depth it opened at. -/
+def collectDataBlocks : List Item → Nat → Option (Nat × UInt32 × String × UInt32) →
+    List (UInt32 × String × UInt32)
+  | [], _, _ => []
+  | .objectStart relationId 2574 _ _ _ :: rest, depth, none =>
+    collectDataBlocks rest (depth + 1) (some (depth + 1, relationId, "", 0))
+  | .objectStart .. :: rest, depth, current => collectDataBlocks rest (depth + 1) current
+  | .attribute 233 (.scalar (.wstring name)) :: rest, depth, some (level, id, old, number) =>
+    collectDataBlocks rest depth
+      (some (level, id, if depth == level then decodeName name else old, number))
+  | .attribute 2521 (.scalar (.udint number)) :: rest, depth, some (level, id, name, old) =>
+    collectDataBlocks rest depth (some (level, id, name, if depth == level then number else old))
   -- a CPU 1512SP F-1 PN FW V2.6 sends the block number as a UINT
-  | .attribute 2521 (.scalar (.uint number)) :: rest, some (id, name, _) =>
-    collectDataBlocks rest (some (id, name, number.toUInt32))
-  | .objectEnd :: rest, some block => block :: collectDataBlocks rest none
-  | _ :: rest, current => collectDataBlocks rest current
+  | .attribute 2521 (.scalar (.uint number)) :: rest, depth, some (level, id, name, old) =>
+    collectDataBlocks rest depth
+      (some (level, id, name, if depth == level then number.toUInt32 else old))
+  | .objectEnd :: rest, depth, some (level, id, name, number) =>
+    if depth == level then (id, name, number) :: collectDataBlocks rest (depth - 1) none
+    else collectDataBlocks rest (depth - 1) (some (level, id, name, number))
+  | .objectEnd :: rest, depth, none => collectDataBlocks rest (depth - 1) none
+  | _ :: rest, depth, current => collectDataBlocks rest depth current
 
 /-- The items of the object trees in the reply to an EXPLORE. A controller follows the
     return value with the ExploreId (a fixed UInt32) and, in a session with IntegrityIds,
@@ -455,7 +475,7 @@ def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
     later versions wrap them in thePLCProgram. -/
 def dataBlockList (payload : ByteArray) (exploreHeader integrityId : Bool) :
     Except String (List (UInt32 × String × UInt32)) := do
-  pure (collectDataBlocks (← exploreItems payload exploreHeader integrityId) none)
+  pure (collectDataBlocks (← exploreItems payload exploreHeader integrityId) 0 none)
 
 /-- The type-information container: its children describe every data type of the
     controller (s7commplus `Ids.OBJECT_OMS_TYPE_INFO_CONTAINER`). -/
@@ -514,12 +534,20 @@ def Client.typeInformation (client : Client) : IO (Client × List TypeObject) :=
   | .error message => throw <| IO.userError message
 
 /-- The type-info id of a data block or other access area: the RID its LID 1 holds
-    (s7commplus `_read_typeinfo_rid`). -/
+    (s7commplus `_read_typeinfo_rid`), or an error, with the session moved on. -/
+def Client.typeInfoIdResult (client : Client) (accessArea : UInt32) :
+    IO (Client × Except String UInt32) := do
+  let (client, result) ← client.readSymbolicResult accessArea [1]
+  pure (client, result.bind fun
+    | .scalar (.rid id) => .ok id
+    | _ => .error s!"LID 1 of access area {accessArea} is not a RID")
+
+/-- `Client.typeInfoIdResult`, an error thrown. -/
 def Client.typeInfoId (client : Client) (accessArea : UInt32) : IO (Client × UInt32) := do
-  let (client, value) ← client.readSymbolic accessArea [1]
-  match value with
-  | .scalar (.rid id) => pure (client, id)
-  | _ => throw <| IO.userError s!"LID 1 of access area {accessArea} is not a RID"
+  let (client, result) ← client.typeInfoIdResult accessArea
+  match result with
+  | .ok id => pure (client, id)
+  | .error message => throw <| IO.userError message
 
 def Client.close (client : Client) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs

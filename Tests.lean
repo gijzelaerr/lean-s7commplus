@@ -1177,6 +1177,15 @@ def testDataBlockList : IO Unit := do
   check ((dataBlockList (hexBytes "00" ++ hexBytes "00000001" ++ hexBytes "06" ++ tree) true true).toOption == some expected)
     "a controller's layout with an IntegrityId (TLS or keyed)"
   check (dataBlockList (hexBytes "8104") true true).toBool.not "an error return value"
+  -- inside thePLCProgram, an instance data block whose nested object has a name of its own
+  let nested := encodeItems [.objectStart 3 3 0 0 0,
+    .objectStart 0x8a0e0007 2574 0 0 0,
+    .attribute 233 (.scalar (.wstring "Instance_DB".toUTF8)), .attribute 2521 (.scalar (.udint 7)),
+    .objectStart 0x00010001 1234 0 0 0, .attribute 233 (.scalar (.wstring "Inner".toUTF8)),
+    .attribute 2521 (.scalar (.udint 99)), .objectEnd,
+    .objectEnd, .objectEnd]
+  check ((dataBlockList (hexBytes "00" ++ nested) false false).toOption ==
+    some [(0x8a0e0007, "Instance_DB", 7)]) "a nested object's name is not the block's"
 
 /-- Facts from the run against a CPU 1211C FW V4.5.2 configured as V4.2 (key family 01,
     V1 SessionKey, no TLS), on 2026-11-29. -/
@@ -2048,6 +2057,80 @@ def testTypeObjects : IO Unit := do
   check (match typeObjects (hexBytes "8020ab001992fff4") true true with
     | .ok _ => false | .error _ => true) "a nonzero return value is an error"
 
+/-- A vartype element built for a test: LID, software datatype, offset-info selector and
+    offset-info bytes. -/
+def testElement (lid : UInt32) (softdatatype : UInt8) (selector : Nat) (info : ByteArray) :
+    VartypeElement :=
+  { header := uint32LE lid ++ uint32LE 0 ++ bytes #[softdatatype, UInt8.ofNat (selector * 16), 0, 0],
+    offsetInfo := info }
+where
+  uint32LE (value : UInt32) : ByteArray :=
+    bytes #[value.toUInt8, (value >>> 8).toUInt8, (value >>> 16).toUInt8, (value >>> 24).toUInt8]
+
+def le32 (value : Int) : ByteArray :=
+  let n := (if value < 0 then value + 2 ^ 32 else value).toNat
+  bytes #[UInt8.ofNat n, UInt8.ofNat (n / 256), UInt8.ofNat (n / 65536), UInt8.ofNat (n / 16777216)]
+
+def zeros (count : Nat) : ByteArray := ByteArray.mk (Array.replicate count 0)
+
+/-- Tag names to LID paths (`Symbols`): the members of the GT_Scratch_Opt type object, and
+    arrays built to s7commplus `parse_offset_info`'s layouts. -/
+def testSymbolNames : IO Unit := do
+  let payload := hexBytes ("00" ++ "000000c9" ++ "05" ++ "a1" ++ "00000219" ++ "8419" ++ "00" ++ "00") ++
+    hexBytes gtScratchOptTypeObject ++ hexBytes ("a2" ++ "00000000")
+  let scratch ← match typeObjects payload true true with
+    | .ok types => pure types
+    | .error e => throw <| IO.userError e
+  let gt : UInt32 := 3906512275
+  check ((resolveName scratch gt "Flag0").toOption == some [9]) "Flag0 is LID 9"
+  check ((resolveName scratch gt "Counter").toOption == some [11]) "Counter is LID 11"
+  check ((resolveName scratch gt "WLabel").toOption == some [17]) "a WSTRING (selector 9) is a scalar"
+  check ((resolveName scratch gt "Nope").toOption.isNone) "an unknown member is refused"
+  check ((resolveName scratch gt "Counter[1]").toOption.isNone) "a scalar takes no index"
+  check ((resolveName scratch gt "Counter.Bit").toOption.isNone) "a scalar has no members"
+  check ((resolveName scratch gt "").toOption.isNone) "an empty name matches no member here"
+  let unnamed : TypeObject :=
+    { relationId := 78
+      vartypes := [testElement 5 17 12 (zeros 12 ++ le32 3906512275 ++ zeros 16)]
+      varnames := [ByteArray.empty] }
+  check ((resolveName (unnamed :: scratch) 78 ".Counter").toOption == some [5, 11])
+    "a member without a name, as s7commplus writes it (`..`)"
+  check ((leaves scratch gt).map (·.name) == [".Flag0", ".Flag1", ".Counter", ".Total", ".Ratio",
+    ".Precise", ".Letter", ".Label", ".WLabel", ".Duration", ".AlarmTrigger", ".AlarmValue"])
+    "GT_Scratch_Opt has twelve leaves, in order"
+  check ((leaves scratch gt).all fun leaf => (resolveName scratch gt (leaf.name.drop 1).toString).toOption == some leaf.lids)
+    "every leaf resolves to its own LIDs"
+  -- arrays: a DINT[-2..2] (selector 10), a BOOL[0..2, 1..2] (selector 11), and an array
+  -- of two GT_Scratch_Opt structs from index 1 (selector 13)
+  let dints := testElement 30 7 10 (zeros 12 ++ le32 (-2) ++ le32 5)
+  let bools := testElement 31 1 11 (zeros 12 ++ le32 6 ++ le32 6 ++
+    le32 0 ++ le32 1 ++ zeros 16 ++ le32 3 ++ le32 2 ++ zeros 16)
+  let structs := testElement 32 17 13 (zeros 12 ++ le32 1 ++ le32 2 ++ zeros 8 ++ le32 3906512275 ++ zeros 16)
+  let holder : TypeObject :=
+    { relationId := 77
+      vartypes := [dints, bools, structs]
+      varnames := ["Dints", "Bools", "Items"].map String.toUTF8 }
+  let types := holder :: scratch
+  check ((resolveName types 77 "Dints[-2]").toOption == some [30, 0]) "the first element of an array from -2"
+  check ((resolveName types 77 "Dints[2]").toOption == some [30, 4]) "the last element of an array from -2"
+  check ((resolveName types 77 "Dints[3]").toOption.isNone) "an index past the end is refused"
+  check ((resolveName types 77 "Dints").toOption.isNone) "an array needs an index"
+  -- s7commplus labels a multi-dimensional element last dimension first: [i1, i0]
+  check ((resolveName types 77 "Bools[1,0]").toOption == some [31, 0]) "BOOL[0,1] (first row)"
+  check ((resolveName types 77 "Bools[2,1]").toOption == some [31, 9]) "BOOL rows start on multiples of 8"
+  check ((resolveName types 77 "Bools[1]").toOption.isNone) "a two-dimensional array needs two indices"
+  check ((resolveName types 77 "Items[2].Counter").toOption == some [32, 1, 1, 11]) "a member of a struct element"
+  check ((resolveName types 77 "Items[1]").toOption.isNone) "a struct element needs a member"
+  let names := (leaves types 77).map (·.name)
+  check (names.take 8 == [".Dints[-2]", ".Dints[-1]", ".Dints[0]", ".Dints[1]", ".Dints[2]",
+    ".Bools[1,0]", ".Bools[1,1]", ".Bools[1,2]"]) "array leaves are labelled as s7commplus does"
+  check (((leaves types 77).filter (·.name.startsWith ".Bools")).map (·.lids) ==
+    [[31, 0], [31, 1], [31, 2], [31, 8], [31, 9], [31, 10]]) "BOOL access ids skip to the next row"
+  check (names.length == 5 + 6 + 2 * 12) "every element and member is a leaf"
+  check ((leaves types 77).all fun leaf => (resolveName types 77 (leaf.name.drop 1).toString).toOption == some leaf.lids)
+    "every array leaf resolves to its own LIDs"
+  check (accessSequence 0x8a0e005a [32, 1, 1, 11] == "8A0E005A.20.1.1.B") "access sequence in hex"
+
 /-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
     (STRING[20]) and .WLabel (WSTRING[10]) as USINT and UINT arrays with the `0x80` bit
     set (2026-12-06). The payloads follow the response header; s7commplus read the same
@@ -2112,6 +2195,7 @@ def main : IO Unit := do
   testTypeInfoLists
   testTypeInfoTree
   testTypeObjects
+  testSymbolNames
   testRenewal
   testS71500Controller
   testV2Session

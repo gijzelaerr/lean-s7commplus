@@ -9,6 +9,8 @@ A command-line client for the integration tests:
     lean-s7commplus-cli HOST PORT read-lids AREA LID... prints the datatype and the value's bytes
     lean-s7commplus-cli HOST PORT type-of AREA          prints the type-info id of an access area
     lean-s7commplus-cli HOST PORT type-info             prints every type object and its members
+    lean-s7commplus-cli HOST PORT symbols               prints every tag of every data block
+    lean-s7commplus-cli HOST PORT read-tag BLOCK.TAG    prints a tag's datatype and bytes
 
 `read-lids` reads one variable by its access area and LID path (decimal or `0x` hex), as
 s7commplus's `browse()` gives them in `access_sequence`: a data block's area is
@@ -47,7 +49,7 @@ def toHex (data : ByteArray) : String :=
     String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
 def usage : String :=
-  "usage: lean-s7commplus-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID... | type-of AREA | type-info)"
+  "usage: lean-s7commplus-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG)"
 
 /-- A decimal or `0x`-prefixed hexadecimal number. -/
 def parseNumber (text : String) : Option Nat :=
@@ -112,6 +114,15 @@ def run (args : List String) : IO UInt32 := do
         for (element, name) in object.vartypes.zip (object.varnames ++
             List.replicate (object.vartypes.length - object.varnames.length) ByteArray.empty) do
           IO.println s!"  {element.lid} {element.softdatatype} {element.kind} {nameText name}"
+      client.close
+    | ["symbols"] =>
+      let (client, all) ← client.allLeaves
+      for (_, area, leaf) in all do
+        IO.println s!"{leaf.name} {accessSequence area leaf.lids} {leaf.softdatatype}"
+      client.close
+    | ["read-tag", tag] =>
+      let (client, value) ← client.readTag tag
+      IO.println s!"0x{toHex (bytes #[value.datatype])} {toHex value.rawBytes}"
       client.close
     | ["browse"] =>
       let (client, blocks) ← client.listDataBlocks
