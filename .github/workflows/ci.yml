@@ -27,7 +27,7 @@ jobs:
           - os: windows-latest
             experimental: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1
         with:
           build-args: LeanS7CommPlus lean-s7commplus-tests lean-s7commplus-axioms lean-s7commplus-cli lean-s7commplus-decode
@@ -45,7 +45,7 @@ jobs:
                   bytes.fromhex(entry["hex"])
               print(f"{path}: ok")
           PY
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python -m pip install "s7commplus==0.3.0"
@@ -59,14 +59,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # tls13-lean builds HACL* with the runner's cc and fetches its pinned archive.
       - uses: leanprover/lean-action@v1
         with:
           lake-package-directory: tls
           test: false
           lint: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python -m pip install "s7commplus==0.3.0" cryptography
