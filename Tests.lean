@@ -1059,8 +1059,8 @@ def testResponseIntegrity : IO Unit := do
   -- the table
   check (responseIntegrity .controller .s71200 FunctionCode.setMultiVariables == .afterBody)
     "an S7-1200's write reply carries its IntegrityId after the body"
-  check (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables == .trailing 0)
-    "the emulator's family-01 write reply: IntegrityId after the body, no fill"
+  check (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables == .trailing 4)
+    "the emulator's family-01 write reply: IntegrityId after the body, four zero bytes (s7commplus#286)"
   check (responseIntegrity .controller .s71200 FunctionCode.getMultiVariables == .trailing 4)
     "a CPU 1214C's read reply: IntegrityId, then four fill bytes"
   check (responseIntegrity .emulator .s71200 FunctionCode.getMultiVariables == .trailing 0)
@@ -1097,14 +1097,17 @@ def testResponseIntegrity : IO Unit := do
   check (readOk (.trailing 4) (readBody ++ "02" ++ "00000000")) "a CPU 1214C read reply"
   check (!readOk (.trailing 4) (readBody ++ "02" ++ "00000001")) "the fill must be zero"
   check (!readOk (.trailing 0) (readBody ++ "02" ++ "00000000")) "nothing may follow the id"
-  -- the s7commplus 0.9.0 emulator's family-01 write reply: return value, error-list end, id
+  -- the emulator's family-01 write reply: return value, error-list end, id, and since
+  -- s7commplus#286 four zero bytes (s7commplus 0.9.0 sent none)
   let writeOk (integrity : ResponseIntegrity) (hex : String) : Bool :=
     match decodeWithIntegrity integrity decodeWriteReply (hexBytes hex) with
     | .ok reply => reply.returnValue == 0 && reply.errors.isEmpty
     | .error _ => false
-  check (writeOk (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables) "000002")
+  check (writeOk (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables) "00000200000000")
     "the emulator's family-01 write reply"
-  check (!writeOk .leading "000002") "the emulator's family-01 write reply does not lead with its id"
+  check (!writeOk (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables) "000002")
+    "the emulator's family-01 write reply without its fill is refused"
+  check (!writeOk .leading "00000200000000") "the emulator's family-01 write reply does not lead with its id"
   -- Read replies captured on 2026-12-06 (payload after the response header). A CPU
   -- 1511-1 PN FW V2.9.9 reading 4 bytes of a standard DB: one BLOB value, the id 05,
   -- four fill bytes.
@@ -1226,6 +1229,29 @@ def testReplyIntegrityIds : IO Unit := do
     check (message.startsWith "reply does not end with IntegrityId 4") s!"a clear error: {message}"
   check (keyed.openReplyTo read none reply).toBool "with nothing expected the id is not read"
   check (keyed.openReplyTo read (some 5) (flipByte reply 40)).toBool.not "a changed byte is refused first"
+  -- The s7commplus emulator (gijzelaerr/s7commplus#288) sends the same
+  -- values in its own places (`emulatorReplyIdFill`): family-01 replies of its keyed run.
+  let emulatorAccepts (function : UInt16) (expected : UInt32) (hex : String) : Bool :=
+    (checkPeerReplyIntegrityId .emulator .s71200 function expected (hexBytes hex)).toBool
+  for (label, function, expected, hex) in [
+      ("read, the id last", FunctionCode.getMultiVariables, (5 : UInt32), "000100140004000102030005"),
+      ("challenge read, the id last", FunctionCode.getVarSubstreamed, 3, "0000100014000102030303"),
+      ("legitimation, the id and four zero bytes", FunctionCode.setVarSubstreamed, 3, "000300000000"),
+      ("write, the id and four zero bytes", FunctionCode.setMultiVariables, 8, "00000800000000"),
+      ("SetVariable, the id and four zero bytes", FunctionCode.setVariable, 7, "000700000000"),
+      ("EXPLORE, the id last", FunctionCode.explore, 6, "00a1000006"),
+      ("DeleteObject, the id first", FunctionCode.deleteObject, 9, "0900000000")] do
+    check (emulatorAccepts function expected hex) s!"emulator {label}: carries IntegrityId {expected}"
+    check (!emulatorAccepts function (expected + 1) hex) s!"emulator {label}: a wrong IntegrityId is refused"
+  check (emulatorAccepts FunctionCode.getMultiVariables 129 "00018101")
+    "an emulator reply with a two-byte id (81 01)"
+  let emulatorRead := sealV3 keyed.mac (hexBytes "320000054c0000000334" ++ hexBytes "000100140004000102030005")
+  check (keyed.openReplyTo read (some 5) emulatorRead .emulator .s71200).toBool
+    "an emulator read reply opens with IntegrityId 5"
+  check (keyed.openReplyTo read (some 4) emulatorRead .emulator .s71200).toBool.not
+    "and is refused with IntegrityId 4"
+  check (keyed.openReplyTo read (some 5) emulatorRead).toBool.not
+    "a controller profile refuses the emulator's read layout"
 
 /-- The expected reply ids along the request sequences of the Lean keyed sessions captured
     on 2026-12-06 (s7-testlab `lean-h3`), with the counters as `Client.openSessionKey` and

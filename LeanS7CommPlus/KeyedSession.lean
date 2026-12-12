@@ -146,20 +146,21 @@ inductive PeerProfile where
       id's value settles the layout: on every captured reply it is the request's id plus
       the sequence number, so in a CPU 1211C renewal reply `00 05 00000000` the `00` is
       the return value and `05` the id. Every other reply leads with it.
-    - **The emulator** of s7commplus 0.9.0 (`server.py`, the V1 branch of
-      `_handle_client`): a GetMultiVariables reply carries the id after the body with no
-      fill (`… 00 00 02`), and an EXPLORE reply starts with its return value. With a key
-      of family 01 its SetMultiVariables reply carries the id after the body with no
-      fill (`00 00 02`, s7commplus#136) and its SetVariable reply the return value, the
-      id and four fill bytes (s7commplus#265); with another key both lead with the id. In
-      0.3.0 (probed 2026-11-11) every write reply led with it. -/
+    - **The emulator** (`server.py`, the V1 branch of `_handle_client`): a
+      GetMultiVariables reply carries the id after the body with no fill (`… 00 00 02`),
+      and an EXPLORE reply starts with its return value. With a key of family 01 its
+      SetMultiVariables reply carries the id after the body and four zero bytes
+      (`00 00 02 00000000`, s7commplus#286; with no fill up to s7commplus 0.9.0,
+      s7commplus#136) and its SetVariable reply the return value, the id and four fill
+      bytes (s7commplus#265); with another key both lead with the id. In 0.3.0 (probed
+      2026-11-11) every write reply led with it. -/
 def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt16) :
     ResponseIntegrity :=
   match peer with
   | .emulator =>
     if function = FunctionCode.getMultiVariables then .trailing 0
     else if function = FunctionCode.explore then .afterBody
-    else if family = .s71200 ∧ function = FunctionCode.setMultiVariables then .trailing 0
+    else if family = .s71200 ∧ function = FunctionCode.setMultiVariables then .trailing 4
     else if family = .s71200 ∧ function = FunctionCode.setVariable then .afterBody
     else .leading
   | .controller =>
@@ -235,28 +236,112 @@ def tlsReplyIntegrityId (request : Request) (requestId : UInt32) (sequence : UIn
   | .read _ => some (requestId + sequence.toUInt32)
   | _ => none
 
-/-- Check the IntegrityId of the reply to `request` when one is `expected`
-    (`checkReplyIntegrityId`). A reply with the generic error function is not checked:
-    no capture shows one in a session with IntegrityIds. -/
-def checkReplyTo (request : Request) (expected : Option UInt32) (reply : ResponseHeader)
+/-- Where the s7commplus emulator puts the IntegrityId of a keyed reply, for checking its
+    value: `some fill` when the payload ends with the id in its shortest form and `fill`
+    zero bytes, `none` when the id leads the payload. The emulator's V1 SessionKey branch
+    (`server.py`, `_handle_client`, from gijzelaerr/s7commplus#288)
+    ends GetMultiVariables, GetVarSubstreamed and EXPLORE replies with the id, the
+    legitimation reply with the id and four zero bytes, and with a key of family 01 its
+    SetMultiVariables and SetVariable replies with the id and four zero bytes; every other
+    reply leads with it. Its values follow `replyIntegrityId`.
+
+    This differs from `responseIntegrity .emulator` for GetVarSubstreamed and the
+    legitimation reply, which that table reads as leading: it says where the body
+    decoders start, and those replies start with a return value of 0, which reads as a
+    leading id. Their id's value is at the end, which is what this table gives. -/
+def emulatorReplyIdFill (family : KeyFamily) (function : UInt16) : Option Nat :=
+  if function = FunctionCode.getMultiVariables ∨ function = FunctionCode.getVarSubstreamed ∨
+      function = FunctionCode.explore then some 0
+  else if function = FunctionCode.setVarSubstreamed then some 4
+  else if family = .s71200 ∧
+      (function = FunctionCode.setMultiVariables ∨ function = FunctionCode.setVariable) then some 4
+  else none
+
+/-- Check that an emulator reply payload carries `expected` as its IntegrityId where
+    `emulatorReplyIdFill` puts it. -/
+def checkEmulatorReplyIntegrityId (family : KeyFamily) (function : UInt16) (expected : UInt32)
     (payload : ByteArray) : Except String Unit :=
+  match emulatorReplyIdFill family function with
+  | some fill =>
+    let tail := Vlq.encodeUInt32 expected ++ ByteArray.mk (Array.replicate fill 0)
+    if tail.size ≤ payload.size ∧ payload.extract (payload.size - tail.size) payload.size = tail then .ok ()
+    else .error s!"emulator reply does not end with IntegrityId {expected} and {fill} zero bytes"
+  | none =>
+    match decodeLeadingIntegrityId payload with
+    | .error error => .error s!"emulator reply IntegrityId: {reprStr error}"
+    | .ok (id, _) =>
+      if id = expected then .ok ()
+      else .error s!"emulator reply IntegrityId {id}, expected {expected} (the request's id plus its sequence number)"
+
+/-- An emulator reply accepted where `emulatorReplyIdFill` says `some fill` ends with
+    exactly the expected IntegrityId, in its shortest form, and `fill` zero bytes. -/
+theorem checkEmulatorReplyIntegrityId_ends (family : KeyFamily) (function : UInt16) (expected : UInt32)
+    (payload : ByteArray) (fill : Nat) (hfill : emulatorReplyIdFill family function = some fill)
+    (h : checkEmulatorReplyIntegrityId family function expected payload = .ok ()) :
+    ∃ body, payload = body ++ (Vlq.encodeUInt32 expected ++ ByteArray.mk (Array.replicate fill 0)) := by
+  unfold checkEmulatorReplyIntegrityId at h
+  rw [hfill] at h
+  simp only at h
+  split at h
+  · rename_i hcheck
+    obtain ⟨-, htail⟩ := hcheck
+    have hsplit := ByteArray.eq_extract_append_extract payload
+      (payload.size - (Vlq.encodeUInt32 expected ++ ByteArray.mk (Array.replicate fill 0)).size) (Nat.sub_le _ _)
+    rw [htail] at hsplit
+    exact ⟨_, hsplit⟩
+  · contradiction
+
+/-- An emulator reply accepted where the id leads the payload starts with the expected
+    IntegrityId in some 32-bit VLQ form. -/
+theorem checkEmulatorReplyIntegrityId_leading (family : KeyFamily) (function : UInt16) (expected : UInt32)
+    (payload : ByteArray) (hfill : emulatorReplyIdFill family function = none)
+    (h : checkEmulatorReplyIntegrityId family function expected payload = .ok ()) :
+    ∃ rest, decodeLeadingIntegrityId payload = .ok (expected, rest) := by
+  unfold checkEmulatorReplyIntegrityId at h
+  rw [hfill] at h
+  simp only at h
+  split at h
+  · contradiction
+  · rename_i id rest hdecode
+    split at h
+    · rename_i hid
+      exact ⟨rest, hid ▸ hdecode⟩
+    · contradiction
+
+/-- Check a reply's IntegrityId value where `peer` puts it: a controller's as
+    `checkReplyIntegrityId` reads it, the emulator's as `checkEmulatorReplyIntegrityId`. -/
+def checkPeerReplyIntegrityId (peer : PeerProfile) (family : KeyFamily) (function : UInt16)
+    (expected : UInt32) (payload : ByteArray) : Except String Unit :=
+  match peer with
+  | .controller => checkReplyIntegrityId function expected payload
+  | .emulator => checkEmulatorReplyIntegrityId family function expected payload
+
+/-- Check the IntegrityId of the reply to `request` when one is `expected`, where `peer`
+    puts it (`checkPeerReplyIntegrityId`; `family` only matters for the emulator). A reply
+    with the generic error function is not checked: no capture shows one in a session
+    with IntegrityIds. -/
+def checkReplyTo (request : Request) (expected : Option UInt32) (reply : ResponseHeader)
+    (payload : ByteArray) (peer : PeerProfile := .controller) (family : KeyFamily := .s71200) :
+    Except String Unit :=
   match expected with
   | none => .ok ()
   | some expected =>
-    if reply.function = request.function then checkReplyIntegrityId request.function expected payload
+    if reply.function = request.function then
+      checkPeerReplyIntegrityId peer family request.function expected payload
     else .ok ()
 
 /-- Open a keyed reply to `request`, split it into header and payload, and check its
     IntegrityId against `expected` (`checkReplyTo`). -/
 def Keyed.openReplyTo (keyed : Keyed) (request : Request) (expected : Option UInt32)
-    (reply : ByteArray) : Except String (ResponseHeader × ByteArray) :=
+    (reply : ByteArray) (peer : PeerProfile := .controller) (family : KeyFamily := .s71200) :
+    Except String (ResponseHeader × ByteArray) :=
   match keyed.openReply reply with
   | .error error => .error s!"keyed reply: {reprStr error}"
   | .ok message =>
     match splitResponse message with
     | .error error => .error s!"reply header: {reprStr error}"
     | .ok (header, payload) =>
-      match checkReplyTo request expected header payload with
+      match checkReplyTo request expected header payload peer family with
       | .error message => .error message
       | .ok () => .ok (header, payload)
 
@@ -285,7 +370,7 @@ theorem Keyed.openReplyTo_spec (keyed : Keyed) (request : Request) (expected : U
         obtain ⟨rfl, rfl⟩ := h
         refine ⟨message, hopen, hsplit, ?_⟩
         unfold checkReplyTo at hcheck
-        simp only [hfunction, ite_true] at hcheck
+        simp only [hfunction, ite_true, checkPeerReplyIntegrityId] at hcheck
         exact checkReplyIntegrityId_ends _ _ _ hexplore hcheck
 
 /-- With nothing expected, `openReplyTo` is `openReply` and `splitResponse`. -/

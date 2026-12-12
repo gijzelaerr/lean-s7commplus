@@ -7,7 +7,9 @@ handshake, then CreateObject, SetupSession and the protection-level read inside 
 browse, a read, and a write the emulator must apply and the CLI must accept. A wrong pin
 must fail before the session opens. The read and write replies end with the
 IntegrityId and four zero bytes, as a real PLC's over TLS do; the CLI refuses them
-without those four bytes, so this needs an emulator with s7commplus#284.
+without those four bytes, so this needs an emulator with s7commplus#284. The CLI also
+checks the value of each read reply's IntegrityId (the request's id plus its sequence
+number), which the emulator sends from gijzelaerr/s7commplus#288 on.
 
 The emulator still cannot legitimate over TLS: its ServerSessionVersion carries no
 device string, it answers the protection-level read with the session challenge, and it
@@ -86,9 +88,7 @@ def free_port() -> int:
 
 def cli(check: list[str], port: int, *args: str, options: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        # --emulator: the emulator's reply IntegrityIds are its own counter, not the
-        # request's id plus the sequence number a controller sends, and are not checked.
-        [str(CLI), "--emulator", *check, *options, "127.0.0.1", str(port), *args],
+        [str(CLI), *check, *options, "127.0.0.1", str(port), *args],
         capture_output=True,
         text=True,
         timeout=60,

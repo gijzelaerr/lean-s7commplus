@@ -32,9 +32,11 @@ PASSWORD = "secret"
 
 
 def cli(port: int, *args: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
-    # --emulator: the emulator places keyed write replies' IntegrityIds differently from
-    # a real controller of the same key family (LeanS7CommPlus.responseIntegrity), and its
-    # EXPLORE reply has no ExploreId before the objects, plain or keyed.
+    # --emulator: the emulator places keyed replies' IntegrityIds differently from a real
+    # controller of the same key family (LeanS7CommPlus.responseIntegrity and
+    # emulatorReplyIdFill), and its EXPLORE reply has no ExploreId before the objects, plain
+    # or keyed. The ids' values are checked as a controller's: the request's id plus its
+    # sequence number (gijzelaerr/s7commplus#288).
     prefix = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD] if KEYED else ["--emulator"]
     return subprocess.run(
         [str(CLI), *prefix, *flags, "127.0.0.1", str(port), *args], capture_output=True, text=True, timeout=60, check=False
@@ -133,9 +135,10 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"browse: {browse.stdout!r}")
 
         if sessionkey:
-            # Without --emulator the client expects a key-family-01 controller, whose reply
-            # IntegrityId is the request's id plus the sequence number. The emulator sends
-            # its own counter, so the session setup's challenge read is already refused.
+            # Without --emulator the client expects a key-family-01 controller, which ends
+            # its challenge-read reply with the IntegrityId (here 3: one plus the sequence
+            # number 2) and four zero bytes. The emulator sends the same id with no fill
+            # after it, so the session setup's challenge read is refused for its layout.
             controller = subprocess.run(
                 [str(CLI), "--test-key2", KEY2.hex(), "--password", PASSWORD, "127.0.0.1", str(port),
                  "read", "1", "0", "4"],
@@ -143,7 +146,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
             )
             expect(
                 controller.returncode != 0 and "reply does not end with IntegrityId 3" in controller.stderr,
-                f"a controller-profile session with the emulator refuses its reply IntegrityId: {controller.stderr.strip()!r}",
+                f"a controller-profile session with the emulator refuses its reply layout: {controller.stderr.strip()!r}",
             )
             # The emulator answers the renewal's SecurityKey write with a generic error
             # frame; the Lean client refuses it, keeps the old key and closes.

@@ -201,7 +201,10 @@ Implemented and proved so far:
   refuses a reply that carries another. `checkReplyIntegrityId_ends`: an accepted reply
   other than EXPLORE ends with exactly that id, in its shortest form, and four zero
   bytes; `checkReplyIntegrityId_explore` places it after an EXPLORE reply's return value
-  and ExploreId; `Keyed.openReplyTo_spec` ties the check to opening a keyed reply.
+  and ExploreId; `Keyed.openReplyTo_spec` ties the check to opening a keyed reply. The
+  s7commplus emulator sends the same values (gijzelaerr/s7commplus#288)
+  in its own places (`emulatorReplyIdFill`), so
+  `integration/run.py` and `tls/integration.py` check them too.
 - **Session payloads, characterised** (phase 8d). `decodeSecurityKey_canonical`: an
   accepted SecurityKey is struct 1800's header and exactly the members
   `SecurityKey.items` writes, each in an accepted form. The CreateObject reply and the
