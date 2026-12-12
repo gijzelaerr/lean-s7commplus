@@ -5,7 +5,7 @@ bytes 0..15, DB7 four zero bytes. With MAX_RESPONSE_PDU, the emulator splits eve
 reply after the session setup into fragments of at most that many bytes. With
 `--sessionkey`, it runs in V1 SessionKey mode (integration/sessionkey_emulator.py),
 reporting protection level 3 until a legitimation answer and 1 after it. `--level N`
-reports N instead of 3, `--level none` no level at all (the 0.3.0 emulator), and
+reports N instead of 3, `--level none` no level at all (the stock 0.9.0 emulator), and
 `--no-drop` keeps the level after an answer, as for a refused password.
 
 usage: emulator.py [--sessionkey [--level N|none] [--no-drop]] [MAX_RESPONSE_PDU]

@@ -5,7 +5,7 @@ real CPU 1214C writes a 4-byte word (`00 00 01 3a`, s7commplus#136). Python's cl
 reads past that, so the order string it should strip is never reached. This subclass
 writes the struct the way the real controller does (s7commplus#151).
 
-The 0.3.0 emulator has no protection level: it answers every GetVarSubStreamed with the
+The 0.9.0 emulator has no protection level: it answers a GetVarSubStreamed of 1842 with the
 session challenge. `ProtectedSessionKeyServer` is a test double that adds one, as a CPU
 1211C FW V4.5.2 with an access-level password reports it to TIA Portal (a UDInt, level 3
 before a legitimation; MMTEC capture of 2026-12-01). It cannot check a legitimation
@@ -77,7 +77,7 @@ class ProtectedSessionKeyServer(SessionKeyServer):
 
 
 def make_server(max_response_pdu: int | None = None, level: int | None = 3, drops: bool = True) -> SessionKeyServer:
-    """The SessionKey emulator; with `level=None`, the 0.3.0 one without a protection level."""
+    """The SessionKey emulator; with `level=None`, the stock one without a protection level."""
     arguments = dict(
         public_key_fingerprint=FINGERPRINT,
         session_challenge=CHALLENGE,

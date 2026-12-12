@@ -143,14 +143,15 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         if sessionkey:
             # Without --emulator the client expects a key-family-01 controller, whose reply
             # IntegrityId is the request's id plus the sequence number. The emulator sends
-            # its own counter, so the session setup's challenge read is already refused.
+            # its own counter, so the first keyed read, the protection level before the
+            # legitimation (read id 0 at sequence 2), is already refused.
             controller = subprocess.run(
                 [str(CLI), "--test-key2", KEY2.hex(), "--password", PASSWORD, "127.0.0.1", str(port),
                  "read", "1", "0", "4"],
                 capture_output=True, text=True, timeout=60, check=False,
             )
             expect(
-                controller.returncode != 0 and "reply does not end with IntegrityId 3" in controller.stderr,
+                controller.returncode != 0 and "reply does not end with IntegrityId 2" in controller.stderr,
                 f"a controller-profile session with the emulator refuses its reply IntegrityId: {controller.stderr.strip()!r}",
             )
             # The emulator answers the renewal's SecurityKey write with a generic error
@@ -189,7 +190,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 
 def run_legitimation_checks() -> None:
     """The protection-level checks around a SessionKey legitimation, against emulator
-    variants: no level reported (the 0.3.0 emulator), a level that does not drop after the
+    variants: no level reported (the stock 0.9.0 emulator), a level that does not drop after the
     answer, and a PLC that already grants full access."""
     global KEYED
     KEYED = True

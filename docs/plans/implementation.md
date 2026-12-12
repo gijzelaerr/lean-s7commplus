@@ -748,11 +748,21 @@ A password legitimation in a V1 SessionKey session is now checked as the TLS one
 - **Evidence.** `Tests.lean` checks the level read's payload against s7commplus, decodes
   the level in a recorded CPU 1214C reply (1) and in the CPU 1211C layout (3), and runs
   `legitimateKeyed` against scripted replies: a drop, no drop, a refused answer, no level
-  before or after, and full access. The 0.3.0 emulator reports no level (it answers every
-  GetVarSubstreamed with the challenge), so `integration/sessionkey_emulator.py` adds a
+  before or after, and full access. The 0.9.0 emulator reports no level (it answers a
+  GetVarSubstreamed of 1842 with the challenge), so `integration/sessionkey_emulator.py` adds a
   labelled test double that reports level 3 and drops it to 1 after any answer;
   `integration/run.py` checks the drop, and against variants the errors for no level and
   no drop, and the full-access case.
+- **Reply IntegrityIds** (`replyIntegrityId`, #64). The level read before follows the
+  rule (request id plus sequence number): TIA Portal's two reads of 1842 on the CPU 1211C
+  were answered so (ids 7 and 8 at sequence 12 and 13, reply ids 19 and 21). On family
+  01 the read before moves the S7-1200 challenge read (`getVarSubstreamedV1`) to read id
+  1. Its exception, one plus the sequence number, was captured only at read id 0, where
+  it cannot be told from the read id plus one plus the sequence number; TIA Portal reads
+  the challenge in the generic layout (id 10 at sequence 15, reply id 25), which does not
+  settle the S7-1200 layout. So that reply is checked only at read id 0, and is not
+  checked in a session with a password. The answer and the level read after follow the
+  rule as before.
 - **Not yet on hardware** (H1): see "What remains".
 
 ## What remains
@@ -794,7 +804,15 @@ CPU 1511-1 PN FW V2.9.9 without TLS), should:
   3. connect with the password to a CPU without protection (or one at full access): the
      CLI must print `not legitimated: the PLC grants full access`, and reads and writes
      must work with the IntegrityId skip of a session without a password.
-  4. capture each session, to record the level reply's layout on both families.
+  4. capture each session, to record the level reply's layout on both families, and
+     check the reply IntegrityIds. On family 01, starting at sequence 2 with both
+     counters at 0: the level read (read id 0, sequence 2) answered with 2; the challenge
+     read (read id 1, sequence 3) answered with 4 (one plus the sequence number) or 5 (the
+     read id plus one plus it), which settles `replyIntegrityId` for that read; the
+     answer (write id 0, sequence 4) with 4; the level read after (read id 3 after the
+     skip, sequence 5) with 8. On family 00 every one should be its request id plus its
+     sequence number, the legitimation answer included (no capture yet). A mismatch
+     ends the session with `reply does not end with IntegrityId N`: record the actual id.
 
 PLCSIM has not met hardware; for it the known-answer agreement with
 s7commplus is the evidence. [The completeness
