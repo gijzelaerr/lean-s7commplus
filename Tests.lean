@@ -2158,6 +2158,138 @@ def testArrayFlag80 : IO Unit := do
   check (decode ("200216" ++ label)).isNone "a dynamic array (0x20) is refused"
   check (decode ("b00216" ++ label)).isNone "flags 0xb0 are refused"
 
+/-- A comparable form of per-item read results. -/
+def keyList (results : List ItemResult) : Option (List (Option Value × Option UInt64)) :=
+  some (results.map fun | .ok value => (some value, none) | .error code => (none, some code))
+
+def keys (results : Except DecodeError (List ItemResult)) : Option (List (Option Value × Option UInt64)) :=
+  results.toOption.bind keyList
+
+def errorOf (result : Except String α) : Option String :=
+  match result with
+  | .ok _ => none
+  | .error message => some message
+
+/-- Several items per request, and batches split over several requests. Every payload
+    and every split equals s7commplus's (`_build_read_payload`, `_build_write_payload`,
+    `_build_multi_symbolic_read_payload`, `_build_multi_symbolic_write_payload`,
+    `_request_chunks` and `_request_frame_overhead`, computed with s7commplus 565329e); a
+    long batch is compared through the SHA-256 of its concatenated payloads. -/
+def testMultiItem : IO Unit := do
+  check (requestFrameOverhead false false == 22 && requestFrameOverhead true true == 60 &&
+    requestFrameOverhead true false == 27) "frame overheads: plain, SessionKey, TLS"
+  let payloads (requests : List ReadRequest) := requests.map (·.encode none)
+  let writePayloads (requests : List WriteRequest) := requests.map (·.encode none)
+  let digest (parts : List ByteArray) := toHex (Sha256.hash (parts.foldl (· ++ ·) ByteArray.empty))
+  let sizes (parts : List ByteArray) := parts.map (·.size)
+  let reads (ranges : List (UInt16 × UInt32 × UInt32)) :=
+    ranges.map fun (db, start, size) => ItemAddress.db db start size
+  -- one request with three items, the last for a missing DB
+  match planReads {} 22 .fixed (reads [(1, 0, 4), (7, 2, 2), (99, 0, 1)]) with
+  | .ok [request] =>
+    check (toHex (request.encode none) == "0000000003150088d0b880010493760300040088d0b8800704937603" ++
+      "02020088d0b88063049376030001000004e88969001200000000896a001300896b00040000000000000000")
+      "three DB reads in one request"
+  | _ => throw <| IO.userError "three DB reads: one request"
+  match planWrites {} 22 .fixed [(ItemAddress.db 1 0 2, .scalar (.blob 0 (hexBytes "aabb"))),
+      (ItemAddress.db 7 1 3, .scalar (.blob 0 (hexBytes "010203")))] with
+  | .ok [request] =>
+    check (toHex (request.encode none) == "00000000020e0088d0b880010493760300020088d0b88007049376030103" ++
+      "0100140002aabb020014000301020300000004e88969001200000000896a001300896b00040000000000000000")
+      "two DB writes in one request"
+  | _ => throw <| IO.userError "two DB writes: one request"
+  match planReads {} 22 .fixed [ItemAddress.symbolic 0x8A0E005A [0xA, 3], ItemAddress.symbolic 82 [3, 0, 4]] with
+  | .ok [request] =>
+    check (toHex (request.encode none) == "00000000020d0088d0b8805a0393760a030052049d18030004000004e889" ++
+      "69001200000000896a001300896b00040000000000000000") "two reads by LID path in one request"
+  | _ => throw <| IO.userError "two reads by LID path: one request"
+  match planWrites {} 22 .vlq [(ItemAddress.symbolic 0x8A0E0001 [3, 0, 2], .scalar (.blob 0 (hexBytes "aabb"))),
+      (ItemAddress.symbolic 0x8A0E005A [0xA], .scalar (.int 5))] with
+  | .ok [request] =>
+    check (toHex (request.encode none) == "00000000020c0088d0b880010493760300020088d0b8805a0293760a01" ++
+      "00140002aabb020007000500000004e88969001200000000896a001300896b0004000000000000")
+      "a BLOB and an INT written by LID path in one request"
+  | _ => throw <| IO.userError "two writes by LID path: one request"
+  match planReads {} 22 .fixed (reads [(1, 0, 4)]) with
+  | .ok [request] =>
+    check (toHex (request.encode none) == "0000000001070088d0b88001049376030004000004e889690012000000" ++
+      "00896a001300896b00040000000000000000") "a batch of one item is the one-item request"
+  | _ => throw <| IO.userError "a batch of one item: one request"
+  check ((planReads {} 22 .fixed []).toOption.map List.length == some 0) "an empty batch sends nothing"
+  -- splits
+  let reads120 := reads ((List.range 120).map fun i =>
+    (UInt16.ofNat (1 + i % 3), UInt32.ofNat i, UInt32.ofNat (1 + i % 5)))
+  let checkReads (label : String) (limits : BatchLimits) (overhead : Nat) (form : QualifierForm)
+      (addresses : List ItemAddress) (counts : List Nat) (bytes : List Nat) (sha : String) : IO Unit := do
+    match planReads limits overhead form addresses with
+    | .ok requests =>
+      check (requests.map (·.addresses.length) == counts) s!"{label}: items per request"
+      check (sizes (payloads requests) == bytes) s!"{label}: payload sizes"
+      check (digest (payloads requests) == sha) s!"{label}: payloads"
+    | .error message => throw <| IO.userError s!"{label}: {message}"
+  checkReads "120 reads, 50 items a request" {} 22 .fixed reads120 [50, 50, 20] [636, 636, 276]
+    "00817d5d95c5bd19178d2736a5e7b8b1a793e6e80c035f592426e2e4a77fad5d"
+  checkReads "120 reads, no limits" { maxItems := 0, maxRequestBytes := 0 } 22 .fixed reads120 [120] [1476]
+    "5fa7cc0043e67914ac77a03783e960b09ff128807a5fe83c082eca94014880fd"
+  checkReads "120 reads, 900 bytes" { maxItems := 0 } 22 .fixed reads120 [70, 50] [876, 636]
+    "0fe2aae3124ebfdfd21deacd3b6c52c434e4ce23b5a6ae35c82db1226b583889"
+  checkReads "120 reads, 7 items" { maxItems := 7, maxRequestBytes := 0 } 22 .fixed reads120
+    (List.replicate 17 7 ++ [1]) (List.replicate 17 119 ++ [47])
+    "511200244f0ba7e171de45bd8916584646b82817085c86c40c166841e95af631"
+  -- the estimate takes 19 items, but the field count grows to two bytes: trimmed to 18
+  checkReads "40 reads, 285 bytes" { maxItems := 0, maxRequestBytes := 285 } 22 .fixed
+    (reads ((List.range 40).map fun i => (1, UInt32.ofNat i, 1))) [18, 18, 4] [251, 251, 83]
+    "a8505fdc7387d60708ce7f0e10cca20c76ecfb3f3d2a347b9a6b12938d3d83be"
+  match planReads { maxRequestBytes := 72 } 22 .fixed (reads [(1, 0, 4), (7, 2, 2)]) with
+  | .ok requests => check (requests.map (·.addresses.length) == [1, 1]) "two items that fit only alone"
+  | .error message => throw <| IO.userError message
+  checkReads "100 reads by long LID paths" {} 22 .vlq
+    ((List.range 100).map fun i => ItemAddress.symbolic (UInt32.ofNat (0x8A0E0000 + i))
+      ((List.range 10).map (fun k => UInt32.ofNat (0xA + k)) ++ [UInt32.ofNat (i * 1000)]))
+    [39, 38, 23] [874, 870, 540] "944811302e26ba5d1c0008bb4b8783f479991456cd58d5dbb03ecc07c573cf8d"
+  let writes30 := (List.range 30).map fun i =>
+    (ItemAddress.db 7 (UInt32.ofNat (40 * i)) 40,
+      Value.scalar (.blob 0 ((List.range 40).map fun j => UInt8.ofNat ((i + j) % 256)).toByteArray))
+  match planWrites {} 60 .vlq writes30 with
+  | .ok requests =>
+    check (requests.map (·.addresses.length) == [13, 13, 4]) "30 writes of 40 bytes, SessionKey: items"
+    check (sizes (writePayloads requests) == [784, 788, 266]) "30 writes: payload sizes"
+    check (digest (writePayloads requests) ==
+      "9c087cdee81a4f1a055a87c2ed2128381cbeef5330d7d6ac4cdd18241daed786") "30 writes: payloads"
+  | .error message => throw <| IO.userError message
+  check (errorOf (planWrites {} 22 .fixed [(ItemAddress.db 7 0 10, .scalar (.blob 0 (ByteArray.mk (Array.replicate 10 0)))),
+      (ItemAddress.db 7 0 1000, .scalar (.blob 0 (ByteArray.mk (Array.replicate 1000 0))))]) ==
+    some ("item 2 alone needs a 1077-byte request, over max_request_bytes=900; " ++
+      "split the value or raise max_request_bytes")) "an item too large for any request is refused"
+  -- per-item results of a read
+  let blob (hex : String) : Value := .scalar (.blob 0 (hexBytes hex))
+  let readReply : ReadReply := { returnValue := 0, values := [(1, blob "01"), (3, blob "03")], errors := [(2, 7)] }
+  check (keys (readReply.itemResults 3) == keyList [.ok (blob "01"), .error 7, .ok (blob "03")]) "read results in item order"
+  let refused : ReadReply := { returnValue := 0xA027A6000054FFFC, values := [], errors := [] }
+  check (keys (refused.itemResults 2) == keyList [.error 0xA027A6000054FFFC, .error 0xA027A6000054FFFC])
+    "a read refused as a whole fails every item"
+  check (keys (batchReadResults [(3, readReply), (2, refused)]) ==
+    keyList [.ok (blob "01"), .error 7, .ok (blob "03"), .error 0xA027A6000054FFFC, .error 0xA027A6000054FFFC])
+    "a batch read's results, request by request"
+  check (({ readReply with errors := [(4, 7)] } : ReadReply).itemResults 3).toOption.isNone
+    "a read reply naming an item outside the request is refused"
+  -- per-item errors of a write
+  check ((({ returnValue := 0, errors := [(2, 7)] } : WriteReply).itemErrors 3).toOption == some [none, some 7, none])
+    "write errors in item order"
+  check ((({ returnValue := 0x202C800000E50013, errors := [(1, 9)] } : WriteReply).itemErrors 2).toOption == some [some 9, none])
+    "a partial error lists the refused items"
+  check ((({ returnValue := 0x202C800000E50013, errors := [] } : WriteReply).itemErrors 2).toOption ==
+    some [some 0x202C800000E50013, some 0x202C800000E50013]) "a partial error without items refuses all"
+  check ((({ returnValue := 0x8000, errors := [(1, 9)] } : WriteReply).itemErrors 2).toOption == some [some 0x8000, some 0x8000])
+    "any other return value refuses every item"
+  check (({ returnValue := 0, errors := [(1, 9), (1, 9)] } : WriteReply).itemErrors 2).toOption.isNone
+    "a write reply naming an item twice is refused"
+  check (({ returnValue := 0, errors := [(3, 9)] } : WriteReply).itemErrors 2).toOption.isNone
+    "a write reply naming an item outside the request is refused"
+  check (writeInterrupted 50 50 120 (IO.userError "timeout") == "Write interrupted after 50 of 120 items " ++
+    "were answered: items 51-100 may or may not have been written and items 101-120 were not sent (timeout)")
+    "the interrupted-write message"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -2202,4 +2334,5 @@ def main : IO Unit := do
   testS71200Controller
   testDataBlockList
   testTlsLegitimation
+  testMultiItem
   IO.println "All lean-s7commplus tests passed."
