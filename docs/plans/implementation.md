@@ -13,6 +13,44 @@ bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 
 decided (lean-s7 pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
+## Several items per request (2026-12-12)
+
+The client sent one item per GetMultiVariables or SetMultiVariables request, though the
+codecs took lists. `LeanS7CommPlus.Batch` and `LeanS7CommPlus.Multi` add the batch
+operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_multi`,
+`read_tags`, `write_tags`); no decoder changed.
+
+- **Planning** (`planRequests`): a literal port of s7commplus `_request_chunks`, with
+  its limits as a named parameter (`BatchLimits`: 50 items, from a CPU 1215C FW V4.2
+  that refuses a 51-item read, and 900 frame bytes, from PLCSIM Advanced V8) and its
+  frame overhead (`requestFrameOverhead`: 22 bytes plain, 60 in a SessionKey session,
+  27 over TLS). The estimate from the one-item sizes and the fixed part of the first
+  two items, the trim when a growing VLQ count makes the built request too large, and
+  the refusal of an item too large on its own before anything is sent are all kept,
+  so the requests split where s7commplus's do. `planRequests_spec`: the requests hold
+  the items in order, none is empty, and each is within both limits. The loop checks
+  both limits on every request, so the theorem does not rest on the estimate.
+- **Results**: `ReadReply.itemResults` (`ReadReply.results`, or every item failed with
+  the return value when the request was refused as a whole) and
+  `WriteReply.itemErrors` (s7commplus `_write_errors_or_refusal`: per item for a zero
+  return value or a partial error, code 19, with a non-empty list, otherwise refused as
+  a whole; an item named twice or outside the request is refused). `mergeParts`
+  concatenates the parts; `readBatch_one_per_item` and `writeBatch_one_per_item` give
+  one result per requested item, in request order.
+- **Client**: `Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
+  `writeSymbolicMulti`, `readTags` and `writeTags`, and `TlsClient.readDbMulti` and
+  `writeDbMulti`, through `readBatchWith` and `writeBatchWith`. A write over several
+  requests that fails after the first was answered names the items that may or may not
+  have been written and those never sent, as s7commplus's `S7WriteError` does.
+  `writeTags` takes the PValue type from the caller.
+- **Checks**: the payloads and eight splits equal s7commplus 565329e's byte for byte
+  (`testMultiItem`); `integration/run.py` runs `read-multi`, `write-multi` and
+  `read-lids-multi` over several requests in all three passes and compares with
+  s7commplus `db_read_multi`.
+- **Open**: no hardware run of a batch yet. A run should confirm that a CPU accepts
+  multi-item requests from this client at the default limits, answers a 51-item read
+  as s7commplus records for the CPU 1215C, and what an S7-1500's item cap is.
+
 ## VLQ lengths, minimality and exact acceptance (2026-12-04)
 
 lean-s7 briefly had its own S7CommPlus VLQ module (lean-s7 PR 93). What it proved beyond
@@ -652,6 +690,9 @@ browse, renewal, and on the CPU 1211C a legitimation):
 - The CPU 1512SP F-1 PN FW V1.8.4 answers the session activation (SetVariable to
   address 323) with a refusal-shaped return value (`d0 8b b1 80 80 83 e7 ff e0`); the
   session works afterwards, and the client does not check that reply.
+
+**Waiting for a hardware run:** batch reads and writes (2026-12-12): the default limits,
+a 51-item read on an S7-1200, and an S7-1500's item cap.
 
 **Waiting for captures:**
 
@@ -1454,7 +1495,8 @@ model, with the evidence that fixes its value:
   if it is sent (s7commplus#104, #136);
 - the IntegrityId position per key family and function code;
 - the legitimation mode per family and firmware;
-- the multi-item cap per request (50 on an S7-1200);
+- the multi-item cap per request (50 on an S7-1200) and the request-size limit
+  (`BatchLimits`);
 - frame and fragment sizes per firmware.
 
 A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.

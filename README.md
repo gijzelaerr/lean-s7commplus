@@ -129,6 +129,20 @@ Implemented and proved so far:
   turns a read reply into one value or error per requested item, and
   `ReadReply.results_spec` proves it sound: one result per item, a value only from the
   value list with no error for that item, an error only from the error list.
+- **Several items per request** (`LeanS7CommPlus.Batch`, `LeanS7CommPlus.Multi`): a
+  batch of reads or writes goes out in as few requests as s7commplus's limits allow (50
+  items and 900 frame bytes by default, `BatchLimits`), split as s7commplus
+  `_request_chunks` splits it, and an item too large for any request is refused before
+  anything is sent. `planRequests_spec`: the requests hold the items in order, none is
+  empty, and each stays within both limits. `readBatch_one_per_item` and
+  `writeBatch_one_per_item`: the merged replies give one result per requested item, in
+  request order, each the reply's own result for that item (`ReadReply.itemResults_spec`,
+  `WriteReply.itemErrors_spec`). A write reply is read as s7commplus reads it: per item
+  for a zero return value or an S7-1500 partial error, otherwise the request is refused
+  as a whole. `Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
+  `writeSymbolicMulti`, `readTags` and `writeTags` (with the PValue type given), and
+  `TlsClient.readDbMulti` and `writeDbMulti`, use them. The payloads and splits equal
+  s7commplus's byte for byte.
 - **Plain V1 sessions and a client** (`LeanS7CommPlus.Session`, `LeanS7CommPlus.Client`):
   the session requests (InitSSL, CreateObject, SetupSession, reads, writes, EXPLORE),
   byte for byte those of the Python client, and the state machine that orders them.
@@ -241,6 +255,8 @@ lake exe lean-s7commplus-cli 127.0.0.1 PORT read 1 0 4
 lake exe lean-s7commplus-cli --sessionkey HOST 102 read-lids 0x8A0E005A 11
 lake exe lean-s7commplus-cli --sessionkey HOST 102 type-info
 lake exe lean-s7commplus-cli --sessionkey HOST 102 read-tag GT_Scratch_Opt.Counter
+lake exe lean-s7commplus-cli 127.0.0.1 PORT read-multi 1:0:4 7:0:4 99:0:1
+lake exe lean-s7commplus-cli --sessionkey HOST 102 read-tags GT_Scratch_Opt.Counter GT_Scratch_Opt.Total
 ```
 
 `read-lids AREA LID...` reads one variable by its access area and LID path and prints its
@@ -259,6 +275,12 @@ and turns the name into a LID path (`LeanS7CommPlus.Symbols`), then reads it as
 `read-lids` does. Indices of a multi-dimensional element go in the order s7commplus's
 browse() labels them, `Grid[1,0]`. `symbols` prints every tag of every data block with its access
 sequence and software datatype, in the format of s7commplus's browse().
+
+`read-multi DB:START:SIZE...`, `write-multi DB:START:HEX...`, `read-lids-multi
+AREA:LID:LID...` and `read-tags BLOCK.TAG...` read or write several items in as few
+requests as the limits allow and print one line per item, in order: the value (as `read`,
+`read-lids` or `read-tag` print it) or `ok`, or `error CODE` with the PLC's error for that
+item. `--max-items N` and `--max-request-bytes N` change the limits; 0 turns one off.
 
 `--sessionkey` before the host opens a V1 SessionKey session (families 00 and 01).
 `--test-key2 HEX` does the same with a given key2 instead of a random one; it exists
