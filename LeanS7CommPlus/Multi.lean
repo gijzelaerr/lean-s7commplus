@@ -16,8 +16,8 @@ If a request fails (connection, timeout, a reply that cannot be read) after the 
 one was answered, the write stops with an error that names the items that may or may
 not have been written and the ones never sent, as s7commplus's `S7WriteError` does.
 
-`readBatchWith` and `writeBatchWith` take the exchange as a function, so the TLS client
-shares them.
+`readBatchWith` and `writeBatchWith` take the exchange as a function. The operations
+below run on any `PlcSession`, so the TLS client shares them.
 -/
 
 namespace LeanS7CommPlus
@@ -93,87 +93,73 @@ def writeBatchWith {σ : Type} (state : σ) (exchange : σ → WriteRequest → 
       throw <| IO.userError (writeInterrupted answered count items.length error)
   pure (state, ← orThrow "write results" (batchWriteErrors replies.toList))
 
-/-- Bytes this session's request frames add to a payload: no IntegrityId in a plain V1
-    session; an IntegrityId and the HMAC in a SessionKey session. -/
-def Client.frameOverhead (client : Client) : Nat :=
-  requestFrameOverhead client.keyed.isSome client.keyed.isSome
-
-def Client.readExchange (client : Client) (request : ReadRequest) : IO (Client × ReadReply) := do
-  let (client, payload) ← client.step (.read request)
-  let reply ← orThrow "read reply"
-    (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
-  pure (client, reply)
-
-def Client.writeExchange (client : Client) (request : WriteRequest) : IO (Client × WriteReply) := do
-  let (client, payload) ← client.step (.write request)
-  let reply ← orThrow "write reply"
-    (decodeWithIntegrity (client.responseIntegrity FunctionCode.setMultiVariables) decodeWriteReply payload)
-  pure (client, reply)
-
-/-- Read the items at `addresses`: one result per address, in order. -/
-def Client.readItems (client : Client) (addresses : List ItemAddress) (limits : BatchLimits := {}) :
-    IO (Client × List ItemResult) :=
-  readBatchWith client Client.readExchange limits client.frameOverhead client.qualifierForm addresses
-
-/-- Write values to items: for each, in order, `none` if the PLC accepted it, else its
-    PLC error. -/
-def Client.writeItems (client : Client) (items : List (ItemAddress × Value)) (limits : BatchLimits := {}) :
-    IO (Client × List (Option UInt64)) :=
-  writeBatchWith client Client.writeExchange limits client.frameOverhead client.qualifierForm items
-
 /-- The bytes of a read result, as s7commplus returns them (`decode_pvalue_to_bytes`). -/
 def ItemResult.bytes (result : ItemResult) : Except UInt64 ByteArray :=
   result.map Value.rawBytes
 
+namespace PlcSession
+
+variable {σ : Type} [PlcSession σ]
+
+/-- Read the items at `addresses`: one result per address, in order. -/
+def readItems (session : σ) (addresses : List ItemAddress) (limits : BatchLimits := {}) :
+    IO (σ × List ItemResult) :=
+  readBatchWith session readExchange limits (frameOverhead session) (qualifierForm session) addresses
+
+/-- Write values to items: for each, in order, `none` if the PLC accepted it, else its
+    PLC error. -/
+def writeItems (session : σ) (items : List (ItemAddress × Value)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) :=
+  writeBatchWith session writeExchange limits (frameOverhead session) (qualifierForm session) items
+
 /-- Read several data-block ranges `(db, start, size)`: per range, its bytes or its PLC
     error (s7commplus `db_read_multi`). -/
-def Client.readDbMulti (client : Client) (ranges : List (UInt16 × UInt32 × UInt32))
-    (limits : BatchLimits := {}) : IO (Client × List (Except UInt64 ByteArray)) := do
-  let (client, results) ← client.readItems
+def readDbMulti (session : σ) (ranges : List (UInt16 × UInt32 × UInt32)) (limits : BatchLimits := {}) :
+    IO (σ × List (Except UInt64 ByteArray)) := do
+  let (session, results) ← readItems session
     (ranges.map fun (db, start, size) => ItemAddress.db db start size) limits
-  pure (client, results.map ItemResult.bytes)
+  pure (session, results.map ItemResult.bytes)
 
 /-- Write bytes at several data-block offsets `(db, start, data)`, each as a BLOB
     (s7commplus `db_write_multi`): per item, `none` or its PLC error. -/
-def Client.writeDbMulti (client : Client) (items : List (UInt16 × UInt32 × ByteArray))
-    (limits : BatchLimits := {}) : IO (Client × List (Option UInt64)) :=
-  client.writeItems (items.map fun (db, start, data) =>
+def writeDbMulti (session : σ) (items : List (UInt16 × UInt32 × ByteArray)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) :=
+  writeItems session (items.map fun (db, start, data) =>
     (ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data))) limits
 
 /-- Read several variables by access area and LID path (s7commplus
     `read_symbolic_multi`): per variable, its value or its PLC error. -/
-def Client.readSymbolicMulti (client : Client) (variables : List (UInt32 × List UInt32))
-    (limits : BatchLimits := {}) : IO (Client × List ItemResult) :=
-  client.readItems (variables.map fun (area, lids) => ItemAddress.symbolic area lids) limits
+def readSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32))
+    (limits : BatchLimits := {}) : IO (σ × List ItemResult) :=
+  readItems session (variables.map fun (area, lids) => ItemAddress.symbolic area lids) limits
 
 /-- Write typed values to several variables by access area and LID path, as s7commplus
     `write_tags` sends them once it has the PValue type: per variable, `none` or its PLC
     error. -/
-def Client.writeSymbolicMulti (client : Client) (variables : List (UInt32 × List UInt32 × Value))
-    (limits : BatchLimits := {}) : IO (Client × List (Option UInt64)) :=
-  client.writeItems (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value))
+def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 × Value))
+    (limits : BatchLimits := {}) : IO (σ × List (Option UInt64)) :=
+  writeItems session (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value))
     limits
 
 /-- The access area and LID path of each tag name, `Block.Member[index]...`, in order.
     The data-block list and the type information are read once, and each block's
     type-info id once. An unknown block or name throws before anything is read. -/
-def Client.resolveTags (client : Client) (tags : List String) :
-    IO (Client × List (UInt32 × List UInt32)) := do
+def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × List UInt32)) := do
   let split (tag : String) : String × String := match tag.splitOn "." with
     | block :: rest => (block, ".".intercalate rest)
     | [] => ("", "")
-  let (client, blocks) ← client.listDataBlocks
-  let mut session := client
+  let (first, blocks) ← listDataBlocks session
+  let mut session := first
   let mut roots : Array (String × UInt32 × UInt32) := #[]
   for tag in tags do
     let (block, _) := split tag
     if roots.any (·.1 == block) then continue
     let some (area, _, _) := blocks.find? (·.2.1 == block)
       | throw <| IO.userError s!"no data block {block}"
-    let (next, typeId) ← session.typeInfoId area
+    let (next, typeId) ← typeInfoId session area
     session := next
     roots := roots.push (block, area, typeId)
-  let (client, types) ← session.typeInformation
+  let (last, types) ← typeInformation session
   let resolved ← tags.mapM fun tag => do
     let (block, name) := split tag
     let some (_, area, typeId) := roots.find? (·.1 == block)
@@ -181,22 +167,60 @@ def Client.resolveTags (client : Client) (tags : List String) :
     match resolveName types typeId name with
     | .ok lids => pure (area, lids)
     | .error message => throw <| IO.userError message
-  pure (client, resolved)
+  pure (last, resolved)
 
 /-- Read several tags by name in as few requests as `limits` allow (s7commplus
     `read_tags`): per tag, its value or its PLC error. -/
-def Client.readTags (client : Client) (tags : List String) (limits : BatchLimits := {}) :
-    IO (Client × List ItemResult) := do
-  let (client, variables) ← client.resolveTags tags
-  client.readSymbolicMulti variables limits
+def readTags (session : σ) (tags : List String) (limits : BatchLimits := {}) :
+    IO (σ × List ItemResult) := do
+  let (session, variables) ← resolveTags session tags
+  readSymbolicMulti session variables limits
 
 /-- Write typed values to several tags by name (s7commplus `write_tags`, with the PValue
     type given rather than taken from the tag's software datatype): per tag, `none` or
     its PLC error. -/
-def Client.writeTags (client : Client) (values : List (String × Value)) (limits : BatchLimits := {}) :
-    IO (Client × List (Option UInt64)) := do
-  let (client, variables) ← client.resolveTags (values.map (·.1))
-  client.writeSymbolicMulti ((variables.zip values).map fun ((area, lids), (_, value)) =>
+def writeTags (session : σ) (values : List (String × Value)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) := do
+  let (session, variables) ← resolveTags session (values.map (·.1))
+  writeSymbolicMulti session ((variables.zip values).map fun ((area, lids), (_, value)) =>
     (area, lids, value)) limits
+
+end PlcSession
+
+def Client.readItems (client : Client) (addresses : List ItemAddress) (limits : BatchLimits := {}) :
+    IO (Client × List ItemResult) :=
+  PlcSession.readItems client addresses limits
+
+def Client.writeItems (client : Client) (items : List (ItemAddress × Value)) (limits : BatchLimits := {}) :
+    IO (Client × List (Option UInt64)) :=
+  PlcSession.writeItems client items limits
+
+def Client.readDbMulti (client : Client) (ranges : List (UInt16 × UInt32 × UInt32))
+    (limits : BatchLimits := {}) : IO (Client × List (Except UInt64 ByteArray)) :=
+  PlcSession.readDbMulti client ranges limits
+
+def Client.writeDbMulti (client : Client) (items : List (UInt16 × UInt32 × ByteArray))
+    (limits : BatchLimits := {}) : IO (Client × List (Option UInt64)) :=
+  PlcSession.writeDbMulti client items limits
+
+def Client.readSymbolicMulti (client : Client) (variables : List (UInt32 × List UInt32))
+    (limits : BatchLimits := {}) : IO (Client × List ItemResult) :=
+  PlcSession.readSymbolicMulti client variables limits
+
+def Client.writeSymbolicMulti (client : Client) (variables : List (UInt32 × List UInt32 × Value))
+    (limits : BatchLimits := {}) : IO (Client × List (Option UInt64)) :=
+  PlcSession.writeSymbolicMulti client variables limits
+
+def Client.resolveTags (client : Client) (tags : List String) :
+    IO (Client × List (UInt32 × List UInt32)) :=
+  PlcSession.resolveTags client tags
+
+def Client.readTags (client : Client) (tags : List String) (limits : BatchLimits := {}) :
+    IO (Client × List ItemResult) :=
+  PlcSession.readTags client tags limits
+
+def Client.writeTags (client : Client) (values : List (String × Value)) (limits : BatchLimits := {}) :
+    IO (Client × List (Option UInt64)) :=
+  PlcSession.writeTags client values limits
 
 end LeanS7CommPlus

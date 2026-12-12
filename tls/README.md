@@ -45,13 +45,26 @@ tls13-lean's current `main`.
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write-multi 1:0:aabb 7:2:01
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW HOST 102 browse
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW --user NAME HOST 102 browse
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 symbols
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read-tag Motor.Speeds[3]
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --max-items 20 HOST 102 read-tags Motor.Speed Motor.State
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read-lids 0x8A0E005A 11
 ```
+
+The commands, their output and the `--max-items` and `--max-request-bytes` limits are
+those of `lean-s7commplus-cli` (see the main README): `read`, `write`, `browse`,
+`read-lids`, `type-of`, `type-info`, `symbols`, `read-tag`, `read-multi`, `write-multi`,
+`read-lids-multi`, `write-lids-multi` and `read-tags`. Both CLIs parse and run them in
+`LeanS7CommPlus.Cli`, on the library's `PlcSession` operations, which `TlsClient`
+implements with its TLS exchanges. `--emulator` says the peer is the s7commplus
+emulator, whose EXPLORE replies have no ExploreId and IntegrityId before the objects.
 
 `--pin` checks the SHA-256 fingerprint of the PLC certificate (the DER bytes); TIA Portal
 shows it, and `openssl x509 -fingerprint -sha256` prints it. `--insecure` accepts any
-certificate and warns. `read-multi` and `write-multi` take several `DB:START:SIZE` or
-`DB:START:HEX` items, send them in as few requests as s7commplus's limits allow (50
-items, 900 frame bytes) and print one line per item: the bytes or `ok`, or `error CODE`.
+certificate and warns. The multi-item commands send their items in as few requests as
+the limits allow (by default s7commplus's: 50 items, 900 frame bytes) and print one line
+per item: the value or `ok`, or `error 0xCODE`. Return values and PLC error codes print
+in hex.
 A read reply must carry the request's IntegrityId plus its sequence number, as a CPU
 1511-1 PN FW V2.9.9 sends. The s7commplus emulator sends the same value since
 gijzelaerr/s7commplus#288, so `integration.py` checks it too.
@@ -69,7 +82,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@7d23400a2a4618f9827129d894e82b919983e9ef" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@851c759922c10d19ddb31c07ac14ac0159ae6ae1" cryptography
 python integration.py
 ```
 
@@ -77,7 +90,11 @@ It makes a self-signed P-256 certificate, starts the emulator with TLS and proto
 and checks with the right pin and with `--insecure` that the session opens over TLS 1.3,
 browses, reads, writes and reads the write back, and reads and writes two items in one
 request (`read-multi`, `write-multi`); a read of a missing data block and a wrong pin
-must fail, the pin before the session opens. The read and write replies end with the
+must fail, the pin before the session opens. The emulator serves DB41 symbolically
+(`register_symbolic_db`) with the type information and bytes of a standard-access DB
+captured from a CPU 1512C-1 PN FW V2.9, so `symbols`, `type-of`, `type-info`,
+`read-tag`, `read-tags`, `read-lids`, `read-lids-multi` and `write-lids-multi` run
+against it too, some split over several requests with `--max-items`. The read and write replies end with the
 IntegrityId and four zero bytes, as a real PLC's over TLS do, so the client's decoding
 of them, one item or several, is checked here as well as on hardware. That layout needs
 the emulator from s7commplus#284 (merged, unreleased): up to 0.9.0 the V2 emulator sent

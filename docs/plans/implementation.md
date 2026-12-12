@@ -13,6 +13,28 @@ bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 
 decided (lean-s7 pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
+## One command set for both CLIs (2026-12-12)
+
+A read-only run on real PLCs on 2026-12-12 found that the TLS CLI could not read by
+name or LID path, nor set the batch limits, so on TLS-only PLCs (most current S7-1500s,
+S7-1200 from FW V4.3) those paths went untested. The client operations now run on any
+`PlcSession`: one GetMultiVariables and one SetMultiVariables exchange, an EXPLORE, the
+qualifier form and the frame overhead. `Client` and `TlsClient` are instances, the
+operations are written once (namespace `PlcSession` in `Client`, `Symbols` and `Multi`),
+and the commands live in `LeanS7CommPlus.Cli`, which both CLIs run. The TLS CLI's
+`--emulator` is back, for EXPLORE only: the emulator sends its EXPLORE replies without
+the ExploreId and IntegrityId, over TLS too, so `browse` over TLS printed nothing
+against it (the test checked only its exit code). `tls/integration.py` runs the
+symbolic commands against a DB the emulator serves with `register_symbolic_db` from a
+CPU 1512C-1 PN FW V2.9 capture; none of them has run over TLS on a controller yet.
+
+The same run showed an access-denied return value as 12678902887027113884, and a
+TLS-only PLC's refusal of a plain SessionKey session as "CreateObject reply carries no
+object id". Return values and PLC error codes now print in hex (`showCode`), and
+`createObjectRefusal` names SERVICE_TLS_ONLY (and SERVICE_TOO_MANY_SESSIONS) from the
+return value, as s7commplus `_create_object_without_session_message` does. The refusal
+value in the tests is s7commplus's (tests/test_s7_v2.py), not a capture.
+
 ## The current s7commplus emulator in CI (2026-12-12)
 
 CI ran the integration scripts against s7commplus 0.3.0. `integration/run.py` and

@@ -290,8 +290,17 @@ sequence and software datatype, in the format of s7commplus's browse().
 AREA:LID:LID...`, `write-lids-multi AREA:LID:LID=HEX...` (each value a BLOB) and
 `read-tags BLOCK.TAG...` read or write several items in as few
 requests as the limits allow and print one line per item, in order: the value (as `read`,
-`read-lids` or `read-tag` print it) or `ok`, or `error CODE` with the PLC's error for that
+`read-lids` or `read-tag` print it) or `ok`, or `error 0xCODE` with the PLC's error for that
 item. `--max-items N` and `--max-request-bytes N` change the limits; 0 turns one off.
+Return values and PLC error codes print as `0x` and upper-case hex, as s7commplus prints
+them (`showCode`).
+
+`lean-s7commplus-tls-cli` (in [`tls/`](tls/README.md)) runs the same commands over TLS,
+with the same output and limits: both CLIs parse and run them in `LeanS7CommPlus.Cli`,
+over the operations of a `PlcSession`, which the plain and the TLS client both are. A
+PLC that accepts only TLS sessions (most current S7-1500s, S7-1200 from FW V4.3)
+answers this CLI's CreateObject with SERVICE_TLS_ONLY and
+no session, and the error says so (`createObjectRefusal`).
 
 `--sessionkey` before the host opens a V1 SessionKey session (families 00 and 01).
 `--test-key2 HEX` does the same with a given key2 instead of a random one; it exists

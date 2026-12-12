@@ -34,6 +34,9 @@ structure TlsClient where
   /-- The TLS exporter secret for `EXPERIMENTAL_OMS`, rolled after each new-mode
       legitimation; `none` when the engine could not export it. -/
   omsSecret : Option ByteArray := none
+  /-- The s7commplus emulator sends its EXPLORE replies without the ExploreId and
+      IntegrityId a controller puts before the objects (`exploreItems`). -/
+  peer : PeerProfile := .controller
 
 private def orFail [Repr ε] (label : String) (result : Except ε α) : IO α :=
   match result with
@@ -162,7 +165,8 @@ inductive CertificateCheck where
     With a password, legitimate (`TlsClient.authenticate`) and close the connection if
     that fails. -/
 def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
-    (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "") :
+    (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "")
+    (peer : PeerProfile := .controller) :
     IO (TlsClient × String × Option LegitimationReport) := do
   let connection ← connectTransport host port timeoutMs
   let plain : Client := { connection, session := Session.initial, timeoutMs }
@@ -180,14 +184,14 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
   let omsSecret ← try
       pure (some (← engine.exportKeyingMaterial omsExporterLabel (UInt32.ofNat omsExporterLength)))
     catch _ => pure none
-  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret }
+  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret, peer }
   let (client, payload) ← client.plainStep .createObject fun payload =>
     match decodeCreateObjectReply payload with
     | .ok reply => some reply.sessionId
     | .error _ => none
-  let reply ← orFail "CreateObject reply" (decodeCreateObjectReply payload)
+  let reply ← createObjectReply payload
   if reply.returnValue &&& 0x8000 != 0 then
-    throw <| IO.userError s!"CreateObject failed with return value {reply.returnValue}"
+    throw <| IO.userError s!"CreateObject failed with return value {showCode reply.returnValue}"
   let (client, setupReply) ← client.plainStep (.setupSession reply.serverSessionVersion)
   Client.checkSetupReply setupReply
   let (client, levelReply) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
@@ -207,76 +211,68 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
       try Transport.disconnect connection timeoutMs catch _ => pure ()
       throw error
 
-/-- Read `size` bytes at `start` of data block `db`. The reply carries its IntegrityId
-    after the body and before four zero bytes (`… 00 00 05 00000000` from a CPU 1511-1
-    PN FW V2.9.9). -/
-def TlsClient.readDb (client : TlsClient) (db : UInt16) (start size : UInt32) :
-    IO (TlsClient × ByteArray) := do
-  let request : ReadRequest :=
-    { addresses := [ItemAddress.db db start size], form := .vlq, keyQualifier := 0 }
-  let (client, payload) ← client.step (.read request)
-  let reply ← orFail "read reply" (decodeWithIntegrity (.trailing 4) decodeReadReply payload)
-  let results ← orFail "read results" (reply.results 1)
-  match results with
-  | [.ok (.scalar (.blob _ data))] => pure (client, data)
-  | [.ok _] => throw <| IO.userError "read returned a value that is not a byte block"
-  | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
-  | _ => throw <| IO.userError "read returned no result"
-
-/-- Write `data` at `start` of data block `db`. The reply carries its IntegrityId after
-    the body and before four zero bytes (`00 00 06 00000000` from a CPU 1511-1 PN FW
-    V2.9.9, s7commplus's debug log of 2026-11-29). -/
-def TlsClient.writeDb (client : TlsClient) (db : UInt16) (start : UInt32) (data : ByteArray) :
-    IO TlsClient := do
-  let request : WriteRequest :=
-    { addresses := [ItemAddress.db db start (UInt32.ofNat data.size)],
-      values := [.scalar (.blob 0 data)], form := .vlq, keyQualifier := 0 }
-  let (client, payload) ← client.step (.write request)
-  let reply ← orFail "write reply" (decodeWithIntegrity (.trailing 4) decodeWriteReply payload)
-  if reply.returnValue != 0 then
-    throw <| IO.userError s!"write failed with return value {reply.returnValue}"
-  if let some (_, code) := reply.errors.head? then
-    throw <| IO.userError s!"write failed with PLC error {code}"
-  pure client
-
-/-- One GetMultiVariables request and its reply, the IntegrityId after the body as in
-    `TlsClient.readDb`; its value is checked in `TlsClient.stepReply`. -/
+/-- One GetMultiVariables request and its reply. The reply carries its IntegrityId after
+    the body and before four zero bytes (`… 00 00 05 00000000` from a CPU 1511-1 PN FW
+    V2.9.9); its value is checked in `TlsClient.stepReply`. -/
 def TlsClient.readExchange (client : TlsClient) (request : ReadRequest) : IO (TlsClient × ReadReply) := do
   let (client, payload) ← client.step (.read request)
   pure (client, ← orFail "read reply" (decodeWithIntegrity (.trailing 4) decodeReadReply payload))
 
-/-- One SetMultiVariables request and its reply, the IntegrityId after the body as in
-    `TlsClient.writeDb`. -/
+/-- One SetMultiVariables request and its reply, the IntegrityId after the body and
+    before four zero bytes (`00 00 06 00000000` from a CPU 1511-1 PN FW V2.9.9,
+    s7commplus's debug log of 2026-11-29). -/
 def TlsClient.writeExchange (client : TlsClient) (request : WriteRequest) : IO (TlsClient × WriteReply) := do
   let (client, payload) ← client.step (.write request)
   pure (client, ← orFail "write reply" (decodeWithIntegrity (.trailing 4) decodeWriteReply payload))
 
+/-- One EXPLORE: a controller sends the ExploreId and the IntegrityId before the
+    objects, the emulator neither. -/
+def TlsClient.exploreTrees (client : TlsClient) (exploreId : UInt32) (attributes : List UInt32) :
+    IO (TlsClient × List Item) := do
+  let (client, payload) ← client.step (.explore exploreId attributes)
+  let header := client.peer == .controller
+  match exploreItems payload header header with
+  | .ok items => pure (client, items)
+  | .error message => throw <| IO.userError message
+
 /-- Request frames over TLS carry an IntegrityId and no HMAC. -/
 def TlsClient.frameOverhead : Nat := requestFrameOverhead true false
 
-/-- Read several data-block ranges `(db, start, size)` in as few requests as `limits`
-    allow (`Client.readDbMulti`): per range, its bytes or its PLC error. -/
-def TlsClient.readDbMulti (client : TlsClient) (ranges : List (UInt16 × UInt32 × UInt32))
-    (limits : BatchLimits := {}) : IO (TlsClient × List (Except UInt64 ByteArray)) := do
-  let (client, results) ← readBatchWith client TlsClient.readExchange limits TlsClient.frameOverhead .vlq
-    (ranges.map fun (db, start, size) => ItemAddress.db db start size)
-  pure (client, results.map ItemResult.bytes)
+/-- The TLS client runs every operation of `PlcSession`: reads and writes by address or
+    by name, batches, browsing and type information, as the plain client does. Requests
+    use the VLQ object qualifier. -/
+instance : PlcSession TlsClient where
+  readExchange := TlsClient.readExchange
+  writeExchange := TlsClient.writeExchange
+  explore := TlsClient.exploreTrees
+  qualifierForm := fun _ => .vlq
+  frameOverhead := fun _ => TlsClient.frameOverhead
 
-/-- Write bytes at several data-block offsets `(db, start, data)` in as few requests as
-    `limits` allow (`Client.writeDbMulti`): per item, `none` or its PLC error. -/
+/-- Read `size` bytes at `start` of data block `db` (`PlcSession.readDb`). -/
+def TlsClient.readDb (client : TlsClient) (db : UInt16) (start size : UInt32) :
+    IO (TlsClient × ByteArray) :=
+  PlcSession.readDb client db start size
+
+/-- Write `data` at `start` of data block `db` (`PlcSession.writeDb`). -/
+def TlsClient.writeDb (client : TlsClient) (db : UInt16) (start : UInt32) (data : ByteArray) :
+    IO TlsClient :=
+  PlcSession.writeDb client db start data
+
+/-- Read several data-block ranges in as few requests as `limits` allow
+    (`PlcSession.readDbMulti`). -/
+def TlsClient.readDbMulti (client : TlsClient) (ranges : List (UInt16 × UInt32 × UInt32))
+    (limits : BatchLimits := {}) : IO (TlsClient × List (Except UInt64 ByteArray)) :=
+  PlcSession.readDbMulti client ranges limits
+
+/-- Write bytes at several data-block offsets in as few requests as `limits` allow
+    (`PlcSession.writeDbMulti`). -/
 def TlsClient.writeDbMulti (client : TlsClient) (items : List (UInt16 × UInt32 × ByteArray))
     (limits : BatchLimits := {}) : IO (TlsClient × List (Option UInt64)) :=
-  writeBatchWith client TlsClient.writeExchange limits TlsClient.frameOverhead .vlq
-    (items.map fun (db, start, data) =>
-      (ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data)))
+  PlcSession.writeDbMulti client items limits
 
-/-- The PLC's data blocks: relation id, name and number. -/
-def TlsClient.listDataBlocks (client : TlsClient) : IO (TlsClient × List (UInt32 × String × UInt32)) := do
-  let (client, payload) ← client.step
-    (.explore ObjectId.thePlcProgram [AttributeId.objectVariableTypeName, AttributeId.blockNumber])
-  match dataBlockList payload true true with
-  | .ok blocks => pure (client, blocks)
-  | .error message => throw <| IO.userError message
+/-- The PLC's data blocks: relation id, name and number (`PlcSession.listDataBlocks`). -/
+def TlsClient.listDataBlocks (client : TlsClient) : IO (TlsClient × List (UInt32 × String × UInt32)) :=
+  PlcSession.listDataBlocks client
 
 def TlsClient.close (client : TlsClient) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs

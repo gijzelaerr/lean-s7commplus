@@ -525,6 +525,43 @@ theorem decodeReturnValue_canonical (payload : ByteArray) (value : UInt64)
   obtain ⟨-, -, hform⟩ := Vlq.decodeUInt64_form _ _ _ he
   exact ⟨cursor.offset, hform⟩
 
+/-- A return value in upper-case hex, as Python's `{value:X}` prints it. -/
+def hexUpper (value : UInt64) : String :=
+  String.ofList ((Nat.toDigits 16 value.toNat).map Char.toUpper)
+
+/-- A return value or PLC error code as the clients print it: `0x` and upper-case hex. -/
+def showCode (value : UInt64) : String := s!"0x{hexUpper value}"
+
+/-- SERVICE_TLS_ONLY (-520) in the low 16 bits of a return value from source 0 (OMS):
+    the PLC refuses a session without TLS (s7commplus `ServiceResult.SERVICE_TLS_ONLY`). -/
+def serviceTlsOnly : UInt64 := 0xFDF8
+
+/-- SERVICE_TOO_MANY_SESSIONS (-113) in the low 16 bits of a return value from source 0. -/
+def serviceTooManySessions : UInt64 := 0xFF8F
+
+/-- An OMS return value with service result `code` (s7commplus `ReturnValue.from_int`):
+    source byte (bits 39..32) zero and `code` in the low 16 bits. -/
+def omsResult (value code : UInt64) : Bool :=
+  (value >>> 32) &&& 0xFF == 0 && value &&& 0xFFFF == code
+
+/-- `omsResult` with the failure flag (bit 63) set. -/
+def omsFailure (value code : UInt64) : Bool :=
+  value >>> 63 == 1 && omsResult value code
+
+/-- Why a CreateObject reply that `decodeCreateObjectReply` refuses opened no session,
+    when its return value says so (s7commplus `_create_object_without_session_message`
+    and `_refused_session_message`). An S7-1500 (CPU 1512C-1 PN, FW V2.9) set to allow
+    only secure PG/PC and HMI communication answers a non-TLS CreateObject with
+    SERVICE_TLS_ONLY and no object id (gijzelaerr/s7commplus#34). -/
+def createObjectRefusal (returnValue : UInt64) : Option String :=
+  let base := s!"the PLC opened no session: CreateObject returned {showCode returnValue}"
+  if omsFailure returnValue serviceTlsOnly then
+    some s!"{base} (SERVICE_TLS_ONLY): the PLC accepts only TLS sessions; use lean-s7commplus-tls-cli"
+  else if omsResult returnValue serviceTooManySessions then
+    some s!"{base} (SERVICE_TOO_MANY_SESSIONS): it has no free connection resources; close other sessions and retry"
+  else if returnValue >>> 63 == 1 then some base
+  else none
+
 /-- Consecutive object trees, each starting with `A1`, until the next byte is not `A1`.
     `fuel` bounds their number. s7commplus 0.3.0 sends the data blocks of an EXPLORE
     reply as consecutive top-level objects. -/

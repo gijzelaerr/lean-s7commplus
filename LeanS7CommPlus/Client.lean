@@ -6,6 +6,7 @@ import LeanS7CommPlus.KeyedSession
 import LeanS7CommPlus.KeyDerivation
 import LeanS7CommPlus.Blob
 import LeanS7CommPlus.Legitimation
+import LeanS7CommPlus.Batch
 
 /-!
 # A plain V1 client
@@ -191,6 +192,22 @@ def Client.step (client : Client) (request : Request) (sessionId : ByteArray →
     | throw <| IO.userError s!"reply function {reply.function} sequence {reply.sequence} does not answer request {header.function} sequence {header.sequence}"
   pure ({ client with session := next, keyed }, payload)
 
+/-- Decode a CreateObject reply; when it opened no session, say why if its return value
+    does (`createObjectRefusal`), such as a PLC that accepts only TLS sessions. Otherwise
+    the decoder's reason, with a non-zero return value in hex. -/
+def createObjectReply (payload : ByteArray) : IO CreateObjectReply :=
+  match decodeCreateObjectReply payload with
+  | .ok reply => pure reply
+  | .error error =>
+    match decodeReturnValue payload with
+    | .ok returnValue =>
+      match createObjectRefusal returnValue with
+      | some message => throw <| IO.userError message
+      | none =>
+        let value := if returnValue == 0 then "" else s!" (return value {showCode returnValue})"
+        throw <| IO.userError s!"CreateObject reply: {reprStr error}{value}"
+    | .error _ => throw <| IO.userError s!"CreateObject reply: {reprStr error}"
+
 /-- Connect, then CreateObject: the client and the CreateObject reply. No InitSSL: it
     announces TLS, and a CPU 1511-1 PN FW V2.9.9 ends a session that sent it without
     starting TLS (see `LeanS7CommPlus.Session`). -/
@@ -202,18 +219,18 @@ def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat)
     match decodeCreateObjectReply payload with
     | .ok reply => some reply.sessionId
     | .error _ => none
-  let reply ← orFail "CreateObject reply" (decodeCreateObjectReply payload)
+  let reply ← createObjectReply payload
   -- Only the sign bit of the low 16 bits marks a refusal, as for SetVariable
   -- (`setVariableAccepted`). A CPU 1512SP F-1 PN FW V2.6 answers a usable
   -- CreateObject with 0x4000800000000011; s7commplus logs it and goes on.
   if reply.returnValue &&& 0x8000 != 0 then
-    throw <| IO.userError s!"CreateObject failed with return value {reply.returnValue}"
+    throw <| IO.userError s!"CreateObject failed with return value {showCode reply.returnValue}"
   pure (client, reply)
 
 def Client.checkSetupReply (setupReply : ByteArray) : IO Unit := do
   let returnValue ← orFail "SetupSession reply" (decodeReturnValue setupReply)
   if returnValue != 0 then
-    throw <| IO.userError s!"SetupSession failed with return value {returnValue}"
+    throw <| IO.userError s!"SetupSession failed with return value {showCode returnValue}"
 
 /-- Connect and open a plain V1 session: CreateObject, SetupSession. -/
 def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := some 5000) : IO Client := do
@@ -263,7 +280,7 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
   let (client, reply) ← client.step (.legitimate answer)
   if legitimationRefused reply then
     let code := match decodeReturnValue reply with
-      | .ok value => s!": return_value=0x{String.ofList ((Nat.toDigits 16 value.toNat).map Char.toUpper)}"
+      | .ok value => s!": return_value={showCode value}"
       | .error _ => ""
     throw <| IO.userError s!"the controller refused the legitimation (wrong password?){code}"
   pure client
@@ -385,59 +402,24 @@ def Client.responseIntegrity (client : Client) (function : UInt16) : ResponseInt
   | some _, some (family, _) => LeanS7CommPlus.responseIntegrity client.peer family function
   | _, _ => .none
 
-/-- Read `size` bytes at `start` of data block `db`. -/
-def Client.readDb (client : Client) (db : UInt16) (start size : UInt32) : IO (Client × ByteArray) := do
-  let request : ReadRequest :=
-    { addresses := [ItemAddress.db db start size], form := client.qualifierForm, keyQualifier := 0 }
+/-- Bytes this session's request frames add to a payload: no IntegrityId in a plain V1
+    session; an IntegrityId and the HMAC in a SessionKey session. -/
+def Client.frameOverhead (client : Client) : Nat :=
+  requestFrameOverhead client.keyed.isSome client.keyed.isSome
+
+/-- One GetMultiVariables request and its decoded reply. -/
+def Client.readExchange (client : Client) (request : ReadRequest) : IO (Client × ReadReply) := do
   let (client, payload) ← client.step (.read request)
   let reply ← orFail "read reply"
     (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
-  let results ← orFail "read results" (reply.results 1)
-  match results with
-  | [.ok (.scalar (.blob _ data))] => pure (client, data)
-  | [.ok _] => throw <| IO.userError "read returned a value that is not a byte block"
-  | [.error code] => throw <| IO.userError s!"read failed with PLC error {code}"
-  | _ => throw <| IO.userError "read returned no result"
+  pure (client, reply)
 
-/-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
-    way to reach the members of an optimized data block, which refuse absolute reads.
-    A PLC error for the item comes back as a result, with the session moved on. The LIDs
-    come from the PLC's type information (`Client.typeInformation`). -/
-def Client.readSymbolicResult (client : Client) (accessArea : UInt32) (lids : List UInt32) :
-    IO (Client × Except String Value) := do
-  let request : ReadRequest :=
-    { addresses := [ItemAddress.symbolic accessArea lids], form := client.qualifierForm,
-      keyQualifier := 0 }
-  let (client, payload) ← client.step (.read request)
-  let reply ← orFail "read reply"
-    (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
-  let results ← orFail "read results" (reply.results 1)
-  match results with
-  | [.ok value] => pure (client, .ok value)
-  | [.error code] => pure (client, .error s!"read failed with PLC error {code}")
-  | _ => throw <| IO.userError "read returned no result"
-
-/-- `Client.readSymbolicResult`, a PLC error thrown. -/
-def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
-    IO (Client × Value) := do
-  let (client, result) ← client.readSymbolicResult accessArea lids
-  match result with
-  | .ok value => pure (client, value)
-  | .error message => throw <| IO.userError message
-
-/-- Write bytes at `start` of data block `db`. -/
-def Client.writeDb (client : Client) (db : UInt16) (start : UInt32) (data : ByteArray) : IO Client := do
-  let request : WriteRequest :=
-    { addresses := [ItemAddress.db db start (UInt32.ofNat data.size)],
-      values := [.scalar (.blob 0 data)], form := client.qualifierForm, keyQualifier := 0 }
+/-- One SetMultiVariables request and its decoded reply. -/
+def Client.writeExchange (client : Client) (request : WriteRequest) : IO (Client × WriteReply) := do
   let (client, payload) ← client.step (.write request)
   let reply ← orFail "write reply"
     (decodeWithIntegrity (client.responseIntegrity FunctionCode.setMultiVariables) decodeWriteReply payload)
-  if reply.returnValue != 0 then
-    throw <| IO.userError s!"write failed with return value {reply.returnValue}"
-  if let some (_, code) := reply.errors.head? then
-    throw <| IO.userError s!"write failed with PLC error {code}"
-  pure client
+  pure (client, reply)
 
 /-- A name attribute as text: UTF-16BE when it contains a zero byte (the emulator),
     one byte per character otherwise (an S7-1500), as the Python client decides. -/
@@ -486,7 +468,7 @@ def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
   let (returnValue, cursor) ← (Vlq.decodeUInt64 { data := payload }).mapError
     fun error => s!"EXPLORE reply: {reprStr error}"
   if returnValue != 0 then
-    throw s!"EXPLORE failed with return value {returnValue}"
+    throw s!"EXPLORE failed with return value {showCode returnValue}"
   let cursor ← if exploreHeader then do
       let (_, cursor) ← cursor.readUInt32BE.mapError fun error => s!"EXPLORE id: {reprStr error}"
       if integrityId then
@@ -545,36 +527,146 @@ def typeObjects (payload : ByteArray) (exploreHeader integrityId : Bool) :
     Except String (List TypeObject) := do
   pure (collectTypeObjects (← exploreItems payload exploreHeader integrityId))
 
-def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × String × UInt32)) := do
-  let (client, payload) ← client.step
-    (.explore ObjectId.thePlcProgram [AttributeId.objectVariableTypeName, AttributeId.blockNumber])
-  match dataBlockList payload (client.peer == .controller) client.keyed.isSome with
-  | .ok blocks => pure (client, blocks)
+/-! ## Operations shared by the plain and the TLS client -/
+
+/-- What the reads, writes and browsing below need from a session: one GetMultiVariables
+    and one SetMultiVariables exchange, an EXPLORE, and the request layout. `Client` is
+    an instance, and so is the TLS client (`LeanS7CommPlus.Tls.TlsClient`), so both run
+    the same operations. -/
+class PlcSession (σ : Type) where
+  /-- One GetMultiVariables request and its decoded reply. -/
+  readExchange : σ → ReadRequest → IO (σ × ReadReply)
+  /-- One SetMultiVariables request and its decoded reply. -/
+  writeExchange : σ → WriteRequest → IO (σ × WriteReply)
+  /-- One EXPLORE of an object with an attribute list: the items of the reply's trees. -/
+  explore : σ → UInt32 → List UInt32 → IO (σ × List Item)
+  /-- The object-qualifier form of this session's read and write requests. -/
+  qualifierForm : σ → QualifierForm
+  /-- Bytes this session's request frames add to a payload (`requestFrameOverhead`). -/
+  frameOverhead : σ → Nat
+
+/-- EXPLORE with this session's reply layout: a controller sends an ExploreId, and in a
+    session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
+def Client.exploreTrees (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    IO (Client × List Item) := do
+  let (client, payload) ← client.step (.explore exploreId attributes)
+  match exploreItems payload (client.peer == .controller) client.keyed.isSome with
+  | .ok items => pure (client, items)
   | .error message => throw <| IO.userError message
+
+instance : PlcSession Client where
+  readExchange := Client.readExchange
+  writeExchange := Client.writeExchange
+  explore := Client.exploreTrees
+  qualifierForm := Client.qualifierForm
+  frameOverhead := Client.frameOverhead
+
+namespace PlcSession
+
+variable {σ : Type} [PlcSession σ]
+
+/-- Read `size` bytes at `start` of data block `db`. -/
+def readDb (session : σ) (db : UInt16) (start size : UInt32) : IO (σ × ByteArray) := do
+  let request : ReadRequest :=
+    { addresses := [ItemAddress.db db start size], form := qualifierForm session, keyQualifier := 0 }
+  let (session, reply) ← readExchange session request
+  let results ← orFail "read results" (reply.results 1)
+  match results with
+  | [.ok (.scalar (.blob _ data))] => pure (session, data)
+  | [.ok _] => throw <| IO.userError "read returned a value that is not a byte block"
+  | [.error code] => throw <| IO.userError s!"read failed with PLC error {showCode code}"
+  | _ => throw <| IO.userError "read returned no result"
+
+/-- Write bytes at `start` of data block `db`. -/
+def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : IO σ := do
+  let request : WriteRequest :=
+    { addresses := [ItemAddress.db db start (UInt32.ofNat data.size)],
+      values := [.scalar (.blob 0 data)], form := qualifierForm session, keyQualifier := 0 }
+  let (session, reply) ← writeExchange session request
+  if reply.returnValue != 0 then
+    throw <| IO.userError s!"write failed with return value {showCode reply.returnValue}"
+  if let some (_, code) := reply.errors.head? then
+    throw <| IO.userError s!"write failed with PLC error {showCode code}"
+  pure session
+
+/-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
+    way to reach the members of an optimized data block, which refuse absolute reads.
+    A PLC error for the item comes back as a result, with the session moved on. The LIDs
+    come from the PLC's type information (`typeInformation`). -/
+def readSymbolicResult (session : σ) (accessArea : UInt32) (lids : List UInt32) :
+    IO (σ × Except String Value) := do
+  let request : ReadRequest :=
+    { addresses := [ItemAddress.symbolic accessArea lids], form := qualifierForm session,
+      keyQualifier := 0 }
+  let (session, reply) ← readExchange session request
+  let results ← orFail "read results" (reply.results 1)
+  match results with
+  | [.ok value] => pure (session, .ok value)
+  | [.error code] => pure (session, .error s!"read failed with PLC error {showCode code}")
+  | _ => throw <| IO.userError "read returned no result"
+
+/-- `readSymbolicResult`, a PLC error thrown. -/
+def readSymbolic (session : σ) (accessArea : UInt32) (lids : List UInt32) : IO (σ × Value) := do
+  let (session, result) ← readSymbolicResult session accessArea lids
+  match result with
+  | .ok value => pure (session, value)
+  | .error message => throw <| IO.userError message
+
+/-- The PLC's data blocks: relation id, name and number. -/
+def listDataBlocks (session : σ) : IO (σ × List (UInt32 × String × UInt32)) := do
+  let (session, items) ← explore session ObjectId.thePlcProgram
+    [AttributeId.objectVariableTypeName, AttributeId.blockNumber]
+  pure (session, collectDataBlocks items 0 none)
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
     sends it) and return its type objects. The reply spans many fragments. -/
-def Client.typeInformation (client : Client) : IO (Client × List TypeObject) := do
-  let (client, payload) ← client.step (.explore ObjectId.typeInfoContainer [])
-  match typeObjects payload (client.peer == .controller) client.keyed.isSome with
-  | .ok objects => pure (client, objects)
-  | .error message => throw <| IO.userError message
+def typeInformation (session : σ) : IO (σ × List TypeObject) := do
+  let (session, items) ← explore session ObjectId.typeInfoContainer []
+  pure (session, collectTypeObjects items)
 
 /-- The type-info id of a data block or other access area: the RID its LID 1 holds
     (s7commplus `_read_typeinfo_rid`), or an error, with the session moved on. -/
-def Client.typeInfoIdResult (client : Client) (accessArea : UInt32) :
-    IO (Client × Except String UInt32) := do
-  let (client, result) ← client.readSymbolicResult accessArea [1]
-  pure (client, result.bind fun
+def typeInfoIdResult (session : σ) (accessArea : UInt32) : IO (σ × Except String UInt32) := do
+  let (session, result) ← readSymbolicResult session accessArea [1]
+  pure (session, result.bind fun
     | .scalar (.rid id) => .ok id
     | _ => .error s!"LID 1 of access area {accessArea} is not a RID")
 
-/-- `Client.typeInfoIdResult`, an error thrown. -/
-def Client.typeInfoId (client : Client) (accessArea : UInt32) : IO (Client × UInt32) := do
-  let (client, result) ← client.typeInfoIdResult accessArea
+/-- `typeInfoIdResult`, an error thrown. -/
+def typeInfoId (session : σ) (accessArea : UInt32) : IO (σ × UInt32) := do
+  let (session, result) ← typeInfoIdResult session accessArea
   match result with
-  | .ok id => pure (client, id)
+  | .ok id => pure (session, id)
   | .error message => throw <| IO.userError message
+
+end PlcSession
+
+def Client.readDb (client : Client) (db : UInt16) (start size : UInt32) : IO (Client × ByteArray) :=
+  PlcSession.readDb client db start size
+
+def Client.writeDb (client : Client) (db : UInt16) (start : UInt32) (data : ByteArray) : IO Client :=
+  PlcSession.writeDb client db start data
+
+def Client.readSymbolicResult (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Except String Value) :=
+  PlcSession.readSymbolicResult client accessArea lids
+
+def Client.readSymbolic (client : Client) (accessArea : UInt32) (lids : List UInt32) :
+    IO (Client × Value) :=
+  PlcSession.readSymbolic client accessArea lids
+
+def Client.listDataBlocks (client : Client) : IO (Client × List (UInt32 × String × UInt32)) :=
+  PlcSession.listDataBlocks client
+
+def Client.typeInformation (client : Client) : IO (Client × List TypeObject) :=
+  PlcSession.typeInformation client
+
+def Client.typeInfoIdResult (client : Client) (accessArea : UInt32) :
+    IO (Client × Except String UInt32) :=
+  PlcSession.typeInfoIdResult client accessArea
+
+def Client.typeInfoId (client : Client) (accessArea : UInt32) : IO (Client × UInt32) :=
+  PlcSession.typeInfoId client accessArea
 
 def Client.close (client : Client) : IO Unit :=
   Transport.disconnect client.connection client.timeoutMs

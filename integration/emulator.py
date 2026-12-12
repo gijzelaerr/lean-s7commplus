@@ -9,17 +9,10 @@ a key of family 01, or of family 00 with `--family00` as well.
 usage: emulator.py [--sessionkey [--family00]] [MAX_RESPONSE_PDU]
 """
 
-import socket
 import sys
 
 from s7commplus.server import S7CommPlusServer
 from sessionkey_emulator import FAMILY_00_FINGERPRINT, FINGERPRINT, make_server
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def main() -> None:
@@ -31,9 +24,8 @@ def main() -> None:
     server = make_server(max_response_pdu, fingerprint) if sessionkey else S7CommPlusServer(max_response_pdu=max_response_pdu)
     server.register_raw_db(1, bytearray(range(16)))
     server.register_raw_db(7, bytearray(4))
-    port = free_port()
-    server.start(port=port)
-    print(port, flush=True)
+    server.start(port=0)  # the OS picks a free port; reserving one first races on macOS
+    print(server.port, flush=True)
     try:
         sys.stdin.read()
     finally:
