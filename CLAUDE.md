@@ -13,7 +13,8 @@ owner's decisions.
   `propext`, `Classical.choice` and `Quot.sound`, or if the README cites a theorem
   that does not exist (`lean-s7commplus-axioms`).
 - `CliMain.lean`, `DecodeMain.lean`: the command-line client and the decoder oracle used by
-  `integration/run.py` and `integration/fuzz.py`.
+  `integration/run.py` and `integration/fuzz.py`. The commands of both CLIs (this one and
+  `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
 - `fixtures/`: frames and replies from real controllers, each file with the
   device, firmware, source URL and who captured it.
 - Dependency: [lean-s7](https://github.com/gijzelaerr/lean-s7) for the byte cursor,

@@ -2499,8 +2499,10 @@ def testReturnValues : IO Unit := do
   | none => check false "SERVICE_TLS_ONLY explains the refusal"
   match createObjectRefusal 0x8000000000000001 with
   | some message => check ((message.splitOn "TLS").length == 1) s!"another refusal does not mention TLS: {message}"
-  | none => check false "a non-zero return value explains the refusal"
+  | none => check false "a failed return value explains the refusal"
   check (createObjectRefusal 0 == none) "a zero return value explains nothing"
+  -- a status, not a failure (a CPU 1512SP F-1 PN FW V2.6 answers a usable CreateObject so)
+  check (createObjectRefusal 0x4000800000000011 == none) "a status explains nothing"
   check ((createObjectRefusal 0x00000000FFFFFF8F).any fun message =>
     (message.splitOn "SERVICE_TOO_MANY_SESSIONS").length == 2) "too many sessions is named"
 

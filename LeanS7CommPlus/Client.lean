@@ -193,7 +193,8 @@ def Client.step (client : Client) (request : Request) (sessionId : ByteArray →
   pure ({ client with session := next, keyed }, payload)
 
 /-- Decode a CreateObject reply; when it opened no session, say why if its return value
-    does (`createObjectRefusal`), such as a PLC that accepts only TLS sessions. -/
+    does (`createObjectRefusal`), such as a PLC that accepts only TLS sessions. Otherwise
+    the decoder's reason, with a non-zero return value in hex. -/
 def createObjectReply (payload : ByteArray) : IO CreateObjectReply :=
   match decodeCreateObjectReply payload with
   | .ok reply => pure reply
@@ -202,7 +203,9 @@ def createObjectReply (payload : ByteArray) : IO CreateObjectReply :=
     | .ok returnValue =>
       match createObjectRefusal returnValue with
       | some message => throw <| IO.userError message
-      | none => throw <| IO.userError s!"CreateObject reply: {reprStr error}"
+      | none =>
+        let value := if returnValue == 0 then "" else s!" (return value {showCode returnValue})"
+        throw <| IO.userError s!"CreateObject reply: {reprStr error}{value}"
     | .error _ => throw <| IO.userError s!"CreateObject reply: {reprStr error}"
 
 /-- Connect, then CreateObject: the client and the CreateObject reply. No InitSSL: it
@@ -627,7 +630,7 @@ def typeInfoIdResult (session : σ) (accessArea : UInt32) : IO (σ × Except Str
   let (session, result) ← readSymbolicResult session accessArea [1]
   pure (session, result.bind fun
     | .scalar (.rid id) => .ok id
-    | _ => .error s!"LID 1 of access area {showCode accessArea.toUInt64} is not a RID")
+    | _ => .error s!"LID 1 of access area {accessArea} is not a RID")
 
 /-- `typeInfoIdResult`, an error thrown. -/
 def typeInfoId (session : σ) (accessArea : UInt32) : IO (σ × UInt32) := do

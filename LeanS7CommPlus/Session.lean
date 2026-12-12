@@ -554,14 +554,13 @@ def omsFailure (value code : UInt64) : Bool :=
     only secure PG/PC and HMI communication answers a non-TLS CreateObject with
     SERVICE_TLS_ONLY and no object id (gijzelaerr/s7commplus#34). -/
 def createObjectRefusal (returnValue : UInt64) : Option String :=
-  if returnValue == 0 then none
-  else
-    let base := s!"the PLC opened no session: CreateObject returned {showCode returnValue}"
-    if omsFailure returnValue serviceTlsOnly then
-      some s!"{base} (SERVICE_TLS_ONLY): the PLC accepts only TLS sessions; use lean-s7commplus-tls-cli"
-    else if omsResult returnValue serviceTooManySessions then
-      some s!"{base} (SERVICE_TOO_MANY_SESSIONS): it has no free connection resources; close other sessions and retry"
-    else some base
+  let base := s!"the PLC opened no session: CreateObject returned {showCode returnValue}"
+  if omsFailure returnValue serviceTlsOnly then
+    some s!"{base} (SERVICE_TLS_ONLY): the PLC accepts only TLS sessions; use lean-s7commplus-tls-cli"
+  else if omsResult returnValue serviceTooManySessions then
+    some s!"{base} (SERVICE_TOO_MANY_SESSIONS): it has no free connection resources; close other sessions and retry"
+  else if returnValue >>> 63 == 1 then some base
+  else none
 
 /-- Consecutive object trees, each starting with `A1`, until the next byte is not `A1`.
     `fuel` bounds their number. s7commplus 0.3.0 sends the data blocks of an EXPLORE
