@@ -139,8 +139,25 @@ def receiveReply (connection : Transport.Connection) (timeoutMs : Option Nat) : 
     throw <| IO.userError s!"more than {maxSystemEventsPerReply} SystemEvents before the reply"
   pure frame
 
+/-- The IntegrityId this session expects in the reply to `request`, sent with sequence
+    number `sequence` while the counters were those of `keyed`: a controller's
+    (`replyIntegrityId`); `none` for the emulator, which sends its own counter's value
+    (s7commplus 0.3.0 `S7CommPlusServer`), and outside a SessionKey session. -/
+def Client.expectedReplyId (client : Client) (keyed : Keyed) (request : Request) (sequence : UInt16) :
+    Option UInt32 :=
+  match client.peer, client.keyOwner with
+  | .controller, some (family, _) =>
+    replyIntegrityId family request (keyed.counters.next request.function).1 sequence
+  | _, _ => none
+
+private def orFailText (result : Except String α) : IO α :=
+  match result with
+  | .ok value => pure value
+  | .error message => throw <| IO.userError message
+
 /-- Send a request and receive its reply: the reply header and the payload after it.
-    In a keyed session the request is sealed and the reply checked under the key. -/
+    In a keyed session the request is sealed, and the reply checked under the key and,
+    from a controller, for the IntegrityId its request expects (`Keyed.openReplyTo`). -/
 def Client.exchange (client : Client) (request : Request) :
     IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed) := do
   let (frame, header, sent, keyed) ← match client.keyed with
@@ -154,10 +171,10 @@ def Client.exchange (client : Client) (request : Request) :
       | none => throw <| IO.userError s!"request {request.function} is not allowed in phase {repr client.session.phase}"
   Transport.sendData client.connection.socket frame client.timeoutMs
   let replyFrame ← receiveReply client.connection client.timeoutMs
-  let message ← match keyed with
-    | none => pure (← orFail "reply frame" (reassemble replyFrame)).2
-    | some keyed => orFail "keyed reply" (keyed.openReply replyFrame)
-  let (reply, payload) ← orFail "reply header" (splitResponse message)
+  let (reply, payload) ← match client.keyed with
+    | none => orFail "reply header" (splitResponse (← orFail "reply frame" (reassemble replyFrame)).2)
+    | some before =>
+      orFailText (before.openReplyTo request (client.expectedReplyId before request header.sequence) replyFrame)
   pure (reply, payload, header, sent, keyed)
 
 /-- Run one request through the session state machine. -/
@@ -171,10 +188,10 @@ def Client.step (client : Client) (request : Request) (sessionId : ByteArray →
 /-- Connect, then CreateObject: the client and the CreateObject reply. No InitSSL: it
     announces TLS, and a CPU 1511-1 PN FW V2.9.9 ends a session that sent it without
     starting TLS (see `LeanS7CommPlus.Session`). -/
-def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat) :
-    IO (Client × CreateObjectReply) := do
+def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat)
+    (peer : PeerProfile := .controller) : IO (Client × CreateObjectReply) := do
   let connection ← connectTransport host port timeoutMs
-  let client : Client := { connection, session := Session.initial, timeoutMs }
+  let client : Client := { connection, session := Session.initial, timeoutMs, peer }
   let (client, payload) ← client.step .createObject fun payload =>
     match decodeCreateObjectReply payload with
     | .ok reply => some reply.sessionId
@@ -280,7 +297,7 @@ def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challen
 /-- Open a session with each candidate key in turn, a fresh connection for every one
     after the first, until a controller accepts one. -/
 def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Option Nat)
-    (testKey2 : Option ByteArray) (password : Option String) :
+    (testKey2 : Option ByteArray) (password : Option String) (peer : PeerProfile) :
     Client → CreateObjectReply → List String → IO Client
   | _, _, [] => throw <| IO.userError "the controller refused every bundled S7-1500 key"
   | client, reply, fingerprint :: rest => do
@@ -293,12 +310,13 @@ def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Optio
       match rest with
       | [] => throw <| IO.userError "the controller refused every bundled S7-1500 key"
       | _ =>
-        let (client, reply) ← Client.create host port timeoutMs
-        Client.openWithCandidates host port timeoutMs testKey2 password client reply rest
+        let (client, reply) ← Client.create host port timeoutMs peer
+        Client.openWithCandidates host port timeoutMs testKey2 password peer client reply rest
 
 def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)
-    (password : Option String := none) (timeoutMs : Option Nat := some 5000) : IO Client := do
-  let (client, reply) ← Client.create host port timeoutMs
+    (password : Option String := none) (timeoutMs : Option Nat := some 5000)
+    (peer : PeerProfile := .controller) : IO Client := do
+  let (client, reply) ← Client.create host port timeoutMs peer
   let some challenge := reply.challenge
     | throw <| IO.userError "the controller sends no session challenge"
   if challenge.size < 18 then
@@ -311,7 +329,7 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
     -- `_unadvertised_key_family`, gijzelaerr/s7commplus#258). Try the bundled S7-1500
     -- keys on fresh sessions, as s7commplus does.
     if namesS71500 reply.serverSessionVersion then
-      Client.openWithCandidates host port timeoutMs testKey2 password client reply
+      Client.openWithCandidates host port timeoutMs testKey2 password peer client reply
         (familyFingerprints .s71500)
     else
       throw <| IO.userError "the controller advertises no public-key fingerprint"
@@ -333,14 +351,17 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
     throw <| IO.userError s!"renewal challenge of {challenge.size} bytes, expected 20"
   let (blob, newKey) ← drawBlob family publicKey challenge testKey2
   let securityKey := SecurityKey.ofKeys family publicKey newKey blob
-  let some keyed := client.keyed | throw <| IO.userError "renewal needs a SessionKey session"
+  let some before := client.keyed | throw <| IO.userError "renewal needs a SessionKey session"
   let request := Request.renewSessionKey securityKey.encode
-  let some (frame, header, sent, keyed) := client.session.sendKeyed keyed request
+  let some (frame, header, sent, keyed) := client.session.sendKeyed before request
     | throw <| IO.userError "renewal is not allowed in this phase"
   Transport.sendData client.connection.socket frame client.timeoutMs
   let replyFrame ← receiveReply client.connection client.timeoutMs
-  let message ← orFail "renewal reply" (keyed.openReply replyFrame)
-  let (reply, _) ← orFail "renewal reply header" (splitResponse message)
+  let (reply, _) ← match before.openReplyTo request (client.expectedReplyId before request header.sequence) replyFrame with
+    | .ok result => pure result
+    | .error message =>
+      Transport.disconnect client.connection client.timeoutMs
+      throw <| IO.userError s!"renewal reply: {message}; connection closed"
   match sent.receive request header reply none,
       keyed.finishRenewal newKey replyFrame
         (responseIntegrity client.peer family FunctionCode.setVariable) with

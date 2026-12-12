@@ -1,7 +1,7 @@
 import LeanS7CommPlusTls
 
 /-!
-    lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
+    lean-s7commplus-tls-cli [--emulator] (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
         HOST PORT (read DB START SIZE | write DB START HEX | browse |
                    read-multi DB:START:SIZE... | write-multi DB:START:HEX...)
 
@@ -12,7 +12,8 @@ bytes) and print one line per item: the bytes as hex or `ok`, or `error CODE`. `
 certificate's SHA-256 fingerprint; `--insecure` accepts any certificate and says so.
 `--password` legitimates the session after it opens, in the exchange the firmware
 expects; `--user` adds a user name (user management) to the new exchange, which the
-legacy one has no field for.
+legacy one has no field for. `--emulator` says the peer is the s7commplus emulator, whose
+reply IntegrityIds are its own counter's value and are not checked (`tlsReplyIntegrityId`).
 -/
 
 open LeanS7CommPlus LeanS7CommPlus.Tls
@@ -35,7 +36,7 @@ def toHex (data : ByteArray) : String :=
   String.join (data.toList.map fun b => String.ofList [digits[(b / 16).toNat]!, digits[(b % 16).toNat]!])
 
 def usage : String :=
-  "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]] " ++
+  "usage: lean-s7commplus-tls-cli [--emulator] (--pin SHA256HEX | --insecure) [--password PW [--user NAME]] " ++
     "HOST PORT (read DB START SIZE | write DB START HEX | browse | read-multi DB:START:SIZE... | " ++
     "write-multi DB:START:HEX...)"
 
@@ -75,10 +76,10 @@ def parseCredentials : List String → Option String → Option String →
   | rest, password, user => some (password, user, rest)
 
 def run (check : CertificateCheck) (password : Option String) (user : String) (host : String) (port : Nat)
-    (command : Command) : IO UInt32 := do
+    (command : Command) (peer : PeerProfile := .controller) : IO UInt32 := do
   try
     let (client, description, report) ← TlsClient.connect host (UInt16.ofNat port) check (password := password)
-      (user := user)
+      (user := user) (peer := peer)
     IO.eprintln s!"connected over {description}"
     if password.isSome then
       match report with
@@ -120,6 +121,8 @@ def run (check : CertificateCheck) (password : Option String) (user : String) (h
     return 1
 
 def main (args : List String) : IO UInt32 := do
+  let peer : PeerProfile := if args.contains "--emulator" then .emulator else .controller
+  let args := args.filter (· != "--emulator")
   let parsed : Option (CertificateCheck × List String) := match args with
     | "--pin" :: hex :: rest =>
       (parseHex hex).bind fun fingerprint =>
@@ -135,6 +138,6 @@ def main (args : List String) : IO UInt32 := do
   match rest with
   | host :: portText :: commandArgs =>
     match portText.toNat?, parseCommand commandArgs with
-    | some port, some command => run check password (user.getD "") host port command
+    | some port, some command => run check password (user.getD "") host port command peer
     | _, _ => do IO.eprintln usage; return 2
   | _ => do IO.eprintln usage; return 2

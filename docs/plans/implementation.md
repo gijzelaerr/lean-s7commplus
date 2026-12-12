@@ -89,6 +89,54 @@ operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_mult
   decodes to per-item errors; an S7-1500 partial-error write inside a batch; what an
   S7-1500's item cap is; and `read-tags` against s7commplus `read_tags`.
 
+## Reply IntegrityId values (2026-12-12)
+
+The client now checks the value of a controller's reply IntegrityId, not only its
+position. **This changes what the client accepts.**
+
+- **The rule** (`replyIntegrityId`): the reply id is the request's id plus the request's
+  sequence number. A script over the lab captures (s7-testlab, 2026-11-28 to 2026-12-07:
+  Lean, s7commplus and TIA Portal sessions with a CPU 1211C FW V4.5.2, a CPU 1512SP F-1
+  PN on FW V2.6.1 and V1.8.4 and a CPU 1511-1 PN FW V2.9.9) and the CPU 1214C fixture
+  found it on about 1,500 keyed replies: GetMultiVariables, SetMultiVariables,
+  SetVariable, GetVarSubstreamed and EXPLORE on both key families, the legitimation on
+  family 01, and TIA Portal's GetLink and DeleteObject (except the DeleteObject that
+  closes the session, which carries no id, and two refused ones). The largest pair was id 63 at sequence 66 (reply
+  id 129, two bytes). Two Lean requests carry the controller's notion of the id
+  elsewhere: the session activation, whose reply id is twice the sequence number (its
+  key qualifier is the sequence number), and the S7-1200 challenge read, whose reply id
+  is one plus the sequence number. Both are named in `replyIntegrityId`.
+- **Where it is read** (`checkReplyIntegrityId`): in an EXPLORE reply after the return
+  value and the four-byte ExploreId, also when the return value refuses the EXPLORE (a
+  TIA Portal capture); in every other reply, the payload must end with the id in its
+  shortest VLQ form and four zero bytes. `checkReplyIntegrityId_ends` and
+  `checkReplyIntegrityId_append` state exactly what that accepts;
+  `checkReplyIntegrityId_explore` the EXPLORE case. Reading backwards cannot tell a body
+  ending in `81` followed by id `01` from id `81 01`; the body decoders read forward, and
+  every captured body ends in a byte without the high bit except binary values such as the
+  challenge.
+- **Where it is checked**: `Keyed.openReplyTo` opens a keyed reply, splits it and checks
+  the id (`Keyed.openReplyTo_spec`); `Client.exchange` and `Client.renewSessionKey` use
+  it. Over TLS, `TlsClient.stepReply` checks read replies only (`tlsReplyIntegrityId`):
+  the one TLS capture, s7commplus's debug log of a CPU 1511-1 PN FW V2.9.9, shows a read
+  reply with id 5 for read id 1 at sequence 4, and a write reply whose sequence number it
+  does not record. A reply with the generic error function is not checked.
+- **The emulator** (s7commplus 0.3.0, measured in a keyed session; master has the same
+  code) answers with its own read or write counter, counted from 0 without the client's
+  skips and without the sequence number: the S7-1200 challenge read at sequence 2 gets
+  id 0 (a CPU 1211C sends 3), and a read with request id 3 at sequence 5 gets id 2 (a
+  controller sends 8). The emulator profile (`--emulator` for both CLIs, now applied
+  from the session setup on) does not check the value; `tls/integration.py` passes it.
+  The emulator is not changed here: to send a controller's value it would have to read
+  each request's id (a position that differs per request) and add the sequence number,
+  a design change in s7commplus for the owner.
+- **Not covered**: PLCSIM, the legitimation of an S7-1500, TLS replies other than reads,
+  generic error replies, and the ends of the counters: the sum is taken modulo 2³² as a
+  choice of the model, and no capture shows what a controller adds once the 16-bit
+  sequence number wraps after 65,536 requests (a mismatch now ends the session). The
+  check has not yet run against a controller; the captures it is built from are
+  Lean's own sessions of 2026-12-06 and earlier.
+
 ## VLQ lengths, minimality and exact acceptance (2026-12-04)
 
 lean-s7 briefly had its own S7CommPlus VLQ module (lean-s7 PR 93). What it proved beyond
@@ -715,8 +763,8 @@ browse, renewal, and on the CPU 1211C a legitimation):
   SetVariable and GetVarSubstreamed on both families. Before, it said leading for an
   S7-1200's SetVariable, so a renewal reply whose return value is a short error code
   (`82 82 04 05 00000000`) read as id `0x8104`, return value 5, and was accepted;
-  s7commplus already read that reply return value first. The client does not check the
-  id's value. An S7-1500's GetMultiVariables reply is now checked like an S7-1200's:
+  s7commplus already read that reply return value first. Since 2026-12-12 the client
+  checks the id's value (see "Reply IntegrityId values"). An S7-1500's GetMultiVariables reply is now checked like an S7-1200's:
   the id, then exactly four zero bytes. Reads of an optimized DB (DB9, DB90), which the
   three CPUs refuse with an error for the item, end the same way. The other after-body
   rows are not tightened to the fill. s7commplus still strips a leading value from
@@ -1524,6 +1572,9 @@ as a named parameter with evidence, and the parameter has to be chosen per peer.
 - **Checking the id's value.** In a keyed session, the HMAC and the sequence number
   already bind a reply to its request, so checking the value adds little. No capture
   shows how the value relates to the request's. *Recommended: check the shape only.*
+  *Superseded 2026-12-12: the captures of 2026-12-06 show the rule (the request's id
+  plus the sequence number), and the client checks the value where they fix it (see
+  "Reply IntegrityId values").*
 
 ## Evidence and hardware boundaries
 

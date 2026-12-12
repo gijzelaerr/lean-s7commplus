@@ -52,6 +52,9 @@ shows it, and `openssl x509 -fingerprint -sha256` prints it. `--insecure` accept
 certificate and warns. `read-multi` and `write-multi` take several `DB:START:SIZE` or
 `DB:START:HEX` items, send them in as few requests as s7commplus's limits allow (50
 items, 900 frame bytes) and print one line per item: the bytes or `ok`, or `error CODE`.
+A read reply must carry the request's IntegrityId plus its sequence number, as a CPU
+1511-1 PN FW V2.9.9 sends; `--emulator` (which `integration.py` passes) skips that check
+for the s7commplus emulator, which sends its own counter.
 
 `--password` legitimates the session after it opens, as s7commplus `authenticate()` does,
 and the CLI reports the exchange and the protection level before and after. The firmware

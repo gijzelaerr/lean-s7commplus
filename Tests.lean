@@ -1150,6 +1150,123 @@ def testResponseIntegrity : IO Unit := do
   check (match decodeReturnValue (hexBytes "00000004030300000000") with | .ok 0 => true | _ => false)
     "a protection-level reply starts with its return value"
 
+/-- The value of a controller's reply IntegrityId: the request's id plus its sequence
+    number (`replyIntegrityId`), on the CPU 1214C fixture and on replies of Lean keyed
+    sessions captured on 2026-12-06 (s7-testlab `lean-h3`), and a wrong id refused. -/
+def testReplyIntegrityIds : IO Unit := do
+  let read : Request := .read { addresses := [ItemAddress.db 1 0 1], form := .vlq, keyQualifier := 0 }
+  let write : Request := .write
+    { addresses := [ItemAddress.db 1 0 1], values := [.scalar (.blob 0 (bytes #[42]))], form := .vlq,
+      keyQualifier := 0 }
+  let accepts (request : Request) (expected : UInt32) (payload : ByteArray) : Bool :=
+    (checkReplyIntegrityId request.function expected payload).toBool
+  -- The CPU 1214C FW V4.2 fixture (s7commplus, key family 01): the activation at
+  -- sequence 3 (key qualifier 3), the protection-level read with read id 1 at sequence 4,
+  -- and the DB read with read id 2 at sequence 5.
+  for (label, request, requestId, sequence, expected) in
+      [("response function 0x04F2 (plc-to-client)", Request.activate, (0 : UInt32), (3 : UInt16), (6 : UInt32)),
+       ("response function 0x0586 (plc-to-client)", .getVarSubstreamed 1842, 1, 4, 5),
+       ("response function 0x054C (plc-to-client)", read, 2, 5, 7)] do
+    let message ← fixtureMessage label
+    let payload := message.extract 10 message.size
+    check (replyIntegrityId .s71200 request requestId sequence == some expected) s!"{label}: rule gives {expected}"
+    check (accepts request expected payload) s!"{label}: carries IntegrityId {expected}"
+    check (!accepts request (expected + 1) payload) s!"{label}: a wrong IntegrityId is refused"
+    check (!accepts request requestId payload) s!"{label}: the request's own id is refused"
+  -- Lean keyed sessions of 2026-12-06: (label, family, request, request id, sequence, reply payload).
+  let captured : List (String × KeyFamily × Request × UInt32 × UInt16 × String) := [
+    ("CPU 1211C read", .s71200, read, 2, 3, "0001001400040200000000000500000000"),
+    ("CPU 1211C challenge read", .s71200, .getVarSubstreamedV1 303, 0, 2,
+      "00001002142624ca79f831c10315161da129e382509eaafbaa0300000000"),
+    ("CPU 1211C legitimation", .s71200, .legitimate (bytes #[0]), 0, 3, "9381b08080998c80210300000000"),
+    ("CPU 1211C EXPLORE", .s71200, .explore 3 [], 2, 3, "000000000105a10000000393583000a38169"),
+    ("CPU 1512SP F-1 PN FW V1.8.4 activation", .s71500, .activate, 0, 2, "d08bb1808083e7ffe00400000000"),
+    ("CPU 1512SP F-1 PN FW V1.8.4 write", .s71500, write, 3, 4, "00000700000000"),
+    ("CPU 1512SP F-1 PN FW V1.8.4 renewal", .s71500, .renewSessionKey (bytes #[0]), 3, 5, "000800000000"),
+    ("CPU 1512SP F-1 PN FW V1.8.4 read", .s71500, read, 2, 6, "0001801400040200000000000800000000"),
+    ("CPU 1511-1 PN FW V2.9.9 read", .s71500, read, 1, 4, "0001001400040200000000000500000000")]
+  for (label, family, request, requestId, sequence, hex) in captured do
+    match replyIntegrityId family request requestId sequence with
+    | none => throw <| IO.userError s!"{label}: no rule"
+    | some expected =>
+      check (accepts request expected (hexBytes hex)) s!"{label}: carries IntegrityId {expected}"
+      check (!accepts request (expected + 1) (hexBytes hex)) s!"{label}: a wrong IntegrityId is refused"
+  -- Two-byte ids, and the arithmetic modulo 2³².
+  check (replyIntegrityId .s71500 read 63 66 == some 129) "id 63 at sequence 66 gives 129"
+  check (accepts read 129 (hexBytes "000100080000810100000000")) "a two-byte reply id (81 01)"
+  check (!accepts read 130 (hexBytes "000100080000810100000000")) "a two-byte id one off is refused"
+  -- The check reads the id backwards from the fill, in its shortest form, so it cannot
+  -- tell a body ending in 81 followed by id 01 from id 129 (`checkReplyIntegrityId_ends`).
+  check (accepts read 1 (hexBytes "000100080000810100000000")) "the shortest form of 1 also ends it"
+  check (replyIntegrityId .s71200 read 0xffffffff 2 == some 1) "the sum wraps modulo 2³²"
+  -- Not covered: PLCSIM, an S7-1500's legitimation and S7-1200-layout read, TLS writes.
+  check (replyIntegrityId .plcsim read 1 4 == none) "PLCSIM replies are not checked"
+  check (replyIntegrityId .s71500 (.legitimate (bytes #[0])) 0 3 == none) "an S7-1500 legitimation reply is not checked"
+  check (replyIntegrityId .s71500 (.getVarSubstreamedV1 303) 0 2 == none) "only an S7-1200 gets the V1 challenge read"
+  check (tlsReplyIntegrityId read 1 4 == some 5) "a TLS read reply (CPU 1511-1 PN FW V2.9.9: 05)"
+  check (tlsReplyIntegrityId write 0 6 == none) "a TLS write reply is not checked"
+  -- EXPLORE: the id after the return value and the ExploreId, also in a refusal (TIA Portal
+  -- and a CPU 1512SP F-1 PN FW V1.8.4: request id 23 at sequence 28).
+  check (!accepts (.explore 3 []) 6 (hexBytes "000000000105a1")) "a wrong EXPLORE IntegrityId is refused"
+  let refusal := hexBytes "c08895b080e6dffff4000000003300000000"
+  check (replyIntegrityId .s71500 (.explore 3 []) 23 28 == some 51) "the refused EXPLORE's id"
+  check (accepts (.explore 3 []) 51 refusal) "an EXPLORE refusal carries its IntegrityId"
+  check (!accepts (.explore 3 []) 50 refusal) "and a wrong one is refused"
+  check (!accepts (.explore 3 []) 5 (hexBytes "8104")) "an EXPLORE reply cut before its id is refused"
+  -- A generic error reply is not checked.
+  let errorReply : ResponseHeader := { opcode := 0x32, function := errorFunction, sequence := 3, transportFlags := 0x34 }
+  check (checkReplyTo read (some 5) errorReply (hexBytes "8104")).toBool "a generic error reply is not checked"
+  -- Opening a keyed reply: the HMAC, then the id.
+  let keyed := Keyed.install (seqBytes 24 3 1)
+  let reply := sealV3 keyed.mac (hexBytes "320000054c0000000334" ++ hexBytes "0001001400040200000000000500000000")
+  check (keyed.openReplyTo read (some 5) reply).toBool "a keyed read reply with IntegrityId 5 opens"
+  match keyed.openReplyTo read (some 4) reply with
+  | .ok _ => throw <| IO.userError "a keyed reply with the wrong IntegrityId was accepted"
+  | .error message =>
+    check (message.startsWith "reply does not end with IntegrityId 4") s!"a clear error: {message}"
+  check (keyed.openReplyTo read none reply).toBool "with nothing expected the id is not read"
+  check (keyed.openReplyTo read (some 5) (flipByte reply 40)).toBool.not "a changed byte is refused first"
+
+/-- The expected reply ids along the request sequences of the Lean keyed sessions captured
+    on 2026-12-06 (s7-testlab `lean-h3`), with the counters as `Client.openSessionKey` and
+    `Client.renewSessionKey` move them: each must equal the captured reply id. -/
+def testReplyIntegrityIdSessions : IO Unit := do
+  let read : Request := .read { addresses := [ItemAddress.db 91 0 4], form := .vlq, keyQualifier := 0 }
+  let write : Request := .write
+    { addresses := [ItemAddress.db 91 0 1], values := [.scalar (.blob 0 (bytes #[0]))], form := .vlq,
+      keyQualifier := 0 }
+  -- After CreateObject (sequence 0) and the SessionKey setup (sequence 1).
+  let start : Session := { phase := .ready, sessionId := 0x70400000, sequence := 2 }
+  let keyed := Keyed.install (seqBytes 24 3 1)
+  let run (family : KeyFamily) (label : String) (session : Session) (keyed : Keyed)
+      (steps : List (Request × UInt32)) : IO (Session × Keyed) := do
+    let mut state := (session, keyed)
+    for (request, captured) in steps do
+      let (session, keyed) := state
+      let some (_, header, next, keyed') := session.sendKeyed keyed request
+        | throw <| IO.userError s!"{label}: request not allowed"
+      let expected := replyIntegrityId family request (keyed.counters.next request.function).1 header.sequence
+      check (expected == some captured) s!"{label}: sequence {header.sequence} expects {expected}, captured {captured}"
+      state := (next, keyed')
+    pure state
+  -- CPU 1211C FW V4.5.2 (family 01), no password: no activation, both counters skip one.
+  let plain := keyed.skipAfterLegitimation .s71200 false
+  let _ ← run .s71200 "CPU 1211C read" start plain [(.getVarSubstreamed 1842, 3), (read, 5)]
+  let _ ← run .s71200 "CPU 1211C write" start plain [(.getVarSubstreamed 1842, 3), (write, 4)]
+  -- With a password: the challenge read and the answer, then only the read counter skips.
+  let (session, legitimated) ← run .s71200 "CPU 1211C legitimation" start keyed
+    [(.getVarSubstreamedV1 303, 3), (.legitimate (bytes #[0]), 3)]
+  let _ ← run .s71200 "CPU 1211C after legitimation" session (legitimated.skipAfterLegitimation .s71200 true)
+    [(.getVarSubstreamed 1842, 6), (read, 8)]
+  -- CPU 1512SP F-1 PN FW V1.8.4 (family 00): the activation, then the write counter
+  -- continues from the next sequence number; a renewal, then a read.
+  let (session, activated) ← run .s71500 "CPU 1512SP activation" start keyed [(.activate, 4)]
+  let activated := activated.continueAfterActivation .s71500 session.sequence
+  let _ ← run .s71500 "CPU 1512SP read" session activated [(.getVarSubstreamed 1842, 3), (read, 5)]
+  let _ ← run .s71500 "CPU 1512SP write" session activated [(.getVarSubstreamed 1842, 3), (write, 7)]
+  let _ ← run .s71500 "CPU 1512SP renewal" session activated
+    [(.getVarSubstreamed 1842, 3), (.getVarSubstreamed 303, 5), (.renewSessionKey (bytes #[0]), 8), (read, 8)]
+
 /-- A V2 session over TLS: the request frames s7commplus sent a CPU 1511-1 PN FW V2.9.9
     (its debug log of 2026-11-29), session 0x70000C88. -/
 def testV2Session : IO Unit := do
@@ -2334,6 +2451,8 @@ def main : IO Unit := do
   testLegitimation
   testChallengeMarker
   testResponseIntegrity
+  testReplyIntegrityIds
+  testReplyIntegrityIdSessions
   testSymbolicRead
   testArrayFlag80
   testTypeInfoLists

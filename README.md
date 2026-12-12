@@ -195,6 +195,13 @@ Implemented and proved so far:
   place it differently. `responseIntegrity` gives the position per peer, key family and
   function (`--emulator` selects the emulator's), and `decodeWithIntegrity_spec` says
   what the reply decoder then accepts.
+- **Reply IntegrityId values** (2026-12-12). On every captured controller reply the id
+  is the request's id plus the request's sequence number (`replyIntegrityId`, with the
+  session activation and the S7-1200 challenge read as named exceptions), and the client
+  refuses a reply that carries another. `checkReplyIntegrityId_ends`: an accepted reply
+  other than EXPLORE ends with exactly that id, in its shortest form, and four zero
+  bytes; `checkReplyIntegrityId_explore` places it after an EXPLORE reply's return value
+  and ExploreId; `Keyed.openReplyTo_spec` ties the check to opening a keyed reply.
 - **Session payloads, characterised** (phase 8d). `decodeSecurityKey_canonical`: an
   accepted SecurityKey is struct 1800's header and exactly the members
   `SecurityKey.items` writes, each in an accepted form. The CreateObject reply and the

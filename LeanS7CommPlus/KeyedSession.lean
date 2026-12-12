@@ -178,6 +178,134 @@ def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt
       .afterBody
     else .leading
 
+/-! ## The value of a reply's IntegrityId
+
+Captures fix what a controller's reply id is worth, not only where it sits. -/
+
+/-- The IntegrityId a controller's keyed reply to `request` carries, given the id the
+    request used (its counter's value, `IntegrityCounters.next`) and the request's
+    sequence number; `none` where no capture fixes it, and the reply is not checked.
+
+    The rule: the request's id plus its sequence number. It holds on about 1,500 keyed
+    replies in the lab captures (s7-testlab, 2026-11-28 to 2026-12-07): Lean, s7commplus
+    and TIA Portal sessions with a CPU 1211C FW V4.5.2
+    configured as V4.2 (key family 01) and a CPU 1512SP F-1 PN on FW V2.6.1 and V1.8.4
+    and a CPU 1511-1 PN FW V2.9.9 (key family 00), and the CPU 1214C FW V4.2 fixture. They cover
+    GetMultiVariables, SetMultiVariables, SetVariable, GetVarSubstreamed and EXPLORE on
+    both families, and the legitimation (SetVarSubstreamed) on family 01 only; the
+    largest pair is id 63 at sequence 66, reply id 129. Two requests do not carry their
+    counter's id where the controller reads it, and the reply follows what it reads:
+
+    - the session activation: its key qualifier is the sequence number, and the reply
+      id is twice the sequence number (S7-1500 FW V1.8.4 and V2.9.9 in Lean sessions,
+      reply id 4 at sequence 2; the CPU 1214C fixture, 6 at sequence 3);
+    - the S7-1200 legitimation challenge read (`getVarSubstreamedV1`): the reply id is
+      one plus the sequence number (CPU 1211C FW V4.5.2, reply id 3 at sequence 2). Lean
+      sends it only with read id 0, so the captures do not separate one plus the
+      sequence number from the read id plus one plus the sequence number.
+
+    PLCSIM (key family 03), the legitimation on an S7-1500, and the requests Lean never
+    sends keyed are not covered. Of those, TIA Portal's GetLink and DeleteObject replies
+    follow the rule, except the DeleteObject that closes the session (return value, the
+    session id, four zero bytes: no id) and two refused ones.
+
+    No capture comes near the ends of the counters: the sum is taken modulo 2³² as a
+    choice of the model, and the 16-bit sequence number wraps after 65,536 requests
+    without a capture of what the controller adds then. -/
+def replyIntegrityId (family : KeyFamily) (request : Request) (requestId : UInt32)
+    (sequence : UInt16) : Option UInt32 :=
+  if family = .plcsim then none
+  else
+    match request with
+    | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .renewSessionKey _ =>
+      some (requestId + sequence.toUInt32)
+    | .activate => some (sequence.toUInt32 + sequence.toUInt32)
+    | .getVarSubstreamedV1 _ => if family = .s71200 then some (1 + sequence.toUInt32) else none
+    | .legitimate _ => if family = .s71200 then some (requestId + sequence.toUInt32) else none
+    | _ => none
+
+/-- The IntegrityId of a reply over TLS (V2 frames with IntegrityIds, no SessionKey), as
+    for `replyIntegrityId`; only read replies are covered. The one capture is s7commplus's
+    debug log of a CPU 1511-1 PN FW V2.9.9 (2026-11-29): the DB read with read id 1 at
+    sequence 4 is answered `… 00 00 05 00000000`. Its write reply ends `00 06 00000000`,
+    but the log does not record that request's sequence number. -/
+def tlsReplyIntegrityId (request : Request) (requestId : UInt32) (sequence : UInt16) :
+    Option UInt32 :=
+  match request with
+  | .read _ => some (requestId + sequence.toUInt32)
+  | _ => none
+
+/-- Check the IntegrityId of the reply to `request` when one is `expected`
+    (`checkReplyIntegrityId`). A reply with the generic error function is not checked:
+    no capture shows one in a session with IntegrityIds. -/
+def checkReplyTo (request : Request) (expected : Option UInt32) (reply : ResponseHeader)
+    (payload : ByteArray) : Except String Unit :=
+  match expected with
+  | none => .ok ()
+  | some expected =>
+    if reply.function = request.function then checkReplyIntegrityId request.function expected payload
+    else .ok ()
+
+/-- Open a keyed reply to `request`, split it into header and payload, and check its
+    IntegrityId against `expected` (`checkReplyTo`). -/
+def Keyed.openReplyTo (keyed : Keyed) (request : Request) (expected : Option UInt32)
+    (reply : ByteArray) : Except String (ResponseHeader × ByteArray) :=
+  match keyed.openReply reply with
+  | .error error => .error s!"keyed reply: {reprStr error}"
+  | .ok message =>
+    match splitResponse message with
+    | .error error => .error s!"reply header: {reprStr error}"
+    | .ok (header, payload) =>
+      match checkReplyTo request expected header payload with
+      | .error message => .error message
+      | .ok () => .ok (header, payload)
+
+/-- A keyed reply accepted with an expected IntegrityId opens under the session key to a
+    response message, and unless it is a generic error or an EXPLORE reply, its payload
+    ends with exactly the expected id and the four zero bytes. -/
+theorem Keyed.openReplyTo_spec (keyed : Keyed) (request : Request) (expected : UInt32)
+    (reply : ByteArray) (header : ResponseHeader) (payload : ByteArray)
+    (h : keyed.openReplyTo request (some expected) reply = .ok (header, payload))
+    (hfunction : header.function = request.function)
+    (hexplore : request.function ≠ FunctionCode.explore) :
+    ∃ message, keyed.openReply reply = .ok message ∧
+      splitResponse message = .ok (header, payload) ∧
+      ∃ body, payload = body ++ (Vlq.encodeUInt32 expected ++ replyFill) := by
+  unfold Keyed.openReplyTo at h
+  split at h
+  · contradiction
+  · rename_i message hopen
+    split at h
+    · contradiction
+    · rename_i header' payload' hsplit
+      split at h
+      · contradiction
+      · rename_i hcheck
+        simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        refine ⟨message, hopen, hsplit, ?_⟩
+        unfold checkReplyTo at hcheck
+        simp only [hfunction, ite_true] at hcheck
+        exact checkReplyIntegrityId_ends _ _ _ hexplore hcheck
+
+/-- With nothing expected, `openReplyTo` is `openReply` and `splitResponse`. -/
+theorem Keyed.openReplyTo_none (keyed : Keyed) (request : Request) (reply : ByteArray)
+    (header : ResponseHeader) (payload : ByteArray)
+    (h : keyed.openReplyTo request none reply = .ok (header, payload)) :
+    ∃ message, keyed.openReply reply = .ok message ∧ splitResponse message = .ok (header, payload) := by
+  unfold Keyed.openReplyTo at h
+  split at h
+  · contradiction
+  · rename_i message hopen
+    split at h
+    · contradiction
+    · rename_i header' payload' hsplit
+      split at h
+      · contradiction
+      · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact ⟨message, hopen, hsplit⟩
+
 /-! ## Key renewal
 
 A SessionKey expires, so the client renews it: it reads a fresh challenge, builds a new
