@@ -37,7 +37,6 @@ import hashlib
 import hmac
 import os
 import re
-import socket
 import struct
 import subprocess
 import sys
@@ -136,12 +135,6 @@ def self_signed(directory: Path) -> tuple[Path, Path, bytes]:
     )
     cert_path.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
     return key_path, cert_path, certificate.public_bytes(serialization.Encoding.DER)
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def cli(check: list[str], port: int, *args: str, options: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
@@ -347,8 +340,8 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
     for label, device, password, user, level, options, code, message, responses in cases:
         server = LegitimatingServer(device, password, user, level)
         server.register_raw_db(1, bytearray(range(16)))
-        port = free_port()
-        server.start(port=port, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
+        server.start(port=0, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
+        port = server.port
         server.keylog = directory / f"keylog-{port}"
         server._ssl_context.keylog_filename = str(server.keylog)
         try:
@@ -362,8 +355,8 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
             server.stop()
 
     stock = S7CommPlusServer(protocol_version=ProtocolVersion.V2)
-    port = free_port()
-    stock.start(port=port, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
+    stock.start(port=0, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
+    port = stock.port
     try:
         result = cli(["--insecure"], port, "browse", options=("--password", "secret"))
         expect(result.returncode == 1, "stock emulator: --password exits 1", result)
@@ -445,8 +438,8 @@ def main() -> None:
         server.register_symbolic_db(
             SYMBOLIC_DB, bytearray(RAW_OFFSET) + bytearray(RAW), TYPE_INFO_RID, TYPE_INFO_REPLY, SYMBOLS
         )
-        port = free_port()
-        server.start(port=port, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
+        server.start(port=0, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
+        port = server.port
         try:
             for check in (["--pin", pin], ["--insecure"]):
                 label = check[0]
