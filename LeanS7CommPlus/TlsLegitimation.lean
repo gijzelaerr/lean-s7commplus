@@ -243,7 +243,7 @@ def levelHeader (flags datatype : UInt8) : Bool := datatype == 0x04 && flags &&&
 def decodeProtectionLevel (payload : ByteArray) : Except DecodeError UInt32 := do
   let (returnValue, cursor) ← Vlq.decodeUInt64 { data := payload }
   if returnValue ≠ 0 then
-    throw (.remoteFailure 0 s!"GetVarSubstreamed for the protection level failed with return value {returnValue}")
+    throw (.remoteFailure 0 s!"GetVarSubstreamed for the protection level failed with return value {showCode returnValue}")
   let cursor := valueStart levelHeader cursor
   let (flags, cursor) ← cursor.readUInt8
   let (datatype, cursor) ← cursor.readUInt8
@@ -275,10 +275,6 @@ inductive LegitimationVerdict where
   | wrongPassword (returnValue : UInt64)
   | refused (reason : String)
   deriving Repr, BEq
-
-/-- A return value in upper-case hex, as Python's `{value:X}` prints it. -/
-def hexUpper (value : UInt64) : String :=
-  String.ofList ((Nat.toDigits 16 value.toNat).map Char.toUpper)
 
 /-- The verdict on a legitimation reply with function `function` (s7commplus
     `_check_legitimation_response`, then `_check_set_variable_response`). -/

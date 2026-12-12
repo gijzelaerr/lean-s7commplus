@@ -210,16 +210,6 @@ def leaves (types : List TypeObject) (typeId : UInt32) : List Leaf :=
 
 /-! ## The client -/
 
-/-- The access area, type-info id and type objects for a data block's name. -/
-def Client.symbolTable (client : Client) (block : String) :
-    IO (Client × UInt32 × UInt32 × List TypeObject) := do
-  let (client, blocks) ← client.listDataBlocks
-  let some (area, _, _) := blocks.find? (·.2.1 == block)
-    | throw <| IO.userError s!"no data block {block}"
-  let (client, typeId) ← client.typeInfoId area
-  let (client, types) ← client.typeInformation
-  pure (client, area, typeId, types)
-
 /-- A number in upper-case hexadecimal, as s7commplus writes access sequences. -/
 def upperHex (value : Nat) : String :=
   String.ofList ((Nat.toDigits 16 value).map Char.toUpper)
@@ -228,32 +218,57 @@ def upperHex (value : Nat) : String :=
 def accessSequence (area : UInt32) (lids : List UInt32) : String :=
   ".".intercalate ((area :: lids).map fun value => upperHex value.toNat)
 
+namespace PlcSession
+
+variable {σ : Type} [PlcSession σ]
+
+/-- The access area, type-info id and type objects for a data block's name. -/
+def symbolTable (session : σ) (block : String) : IO (σ × UInt32 × UInt32 × List TypeObject) := do
+  let (session, blocks) ← listDataBlocks session
+  let some (area, _, _) := blocks.find? (·.2.1 == block)
+    | throw <| IO.userError s!"no data block {block}"
+  let (session, typeId) ← typeInfoId session area
+  let (session, types) ← typeInformation session
+  pure (session, area, typeId, types)
+
 /-- Every leaf of every data block, as s7commplus `browse()` lists them (data blocks
     only): block name and leaf, access area, LIDs, software datatype. A block whose LID 1
     the controller does not give is left out, as s7commplus does. -/
-def Client.allLeaves (client : Client) : IO (Client × List (String × UInt32 × Leaf)) := do
-  let (client, blocks) ← client.listDataBlocks
-  let mut session := client
+def allLeaves (session : σ) : IO (σ × List (String × UInt32 × Leaf)) := do
+  let (first, blocks) ← listDataBlocks session
+  let mut session := first
   let mut roots : Array (String × UInt32 × UInt32) := #[]
   for (area, name, number) in blocks do
     if number == 0 || area == 0 then continue
-    let (next, result) ← session.typeInfoIdResult area
+    let (next, result) ← typeInfoIdResult session area
     session := next
     if let .ok typeId := result then
       if typeId != 0 then roots := roots.push (name, area, typeId)
-  let (client, types) ← session.typeInformation
-  pure (client, roots.toList.flatMap fun (name, area, typeId) =>
+  let (last, types) ← typeInformation session
+  pure (last, roots.toList.flatMap fun (name, area, typeId) =>
     (leaves types typeId).map fun leaf => (name, area, { leaf with name := name ++ leaf.name }))
 
 /-- Read a tag by name, `Block.Member[index]...`: the block's type information gives the
     LID path (`resolveName`), then a symbolic read. -/
-def Client.readTag (client : Client) (tag : String) : IO (Client × Value) := do
+def readTag (session : σ) (tag : String) : IO (σ × Value) := do
   let (block, name) := match tag.splitOn "." with
     | block :: rest => (block, ".".intercalate rest)
     | [] => ("", "")
-  let (client, area, typeId, types) ← client.symbolTable block
+  let (session, area, typeId, types) ← symbolTable session block
   match resolveName types typeId name with
-  | .ok lids => client.readSymbolic area lids
+  | .ok lids => readSymbolic session area lids
   | .error message => throw <| IO.userError message
+
+end PlcSession
+
+def Client.symbolTable (client : Client) (block : String) :
+    IO (Client × UInt32 × UInt32 × List TypeObject) :=
+  PlcSession.symbolTable client block
+
+def Client.allLeaves (client : Client) : IO (Client × List (String × UInt32 × Leaf)) :=
+  PlcSession.allLeaves client
+
+def Client.readTag (client : Client) (tag : String) : IO (Client × Value) :=
+  PlcSession.readTag client tag
 
 end LeanS7CommPlus

@@ -1,0 +1,234 @@
+import LeanS7CommPlus.Multi
+
+/-!
+# The commands both command-line clients run
+
+`lean-s7commplus-cli` (plain and SessionKey sessions) and `lean-s7commplus-tls-cli` (TLS
+sessions) differ only in how they open the session. Both parse the same commands
+(`parseCommand`) and the same batch limits (`parseLimits`), and run them on any
+`PlcSession` (`runCommand`), so each command prints the same thing over either
+transport:
+
+    read DB START SIZE                 the bytes as hex
+    write DB START HEX
+    browse                             "number name" per data block
+    read-lids AREA LID...              the datatype and the value's bytes
+    type-of AREA                       the type-info id of an access area
+    type-info                          every type object and its members
+    symbols                            every tag of every data block
+    read-tag BLOCK.TAG                 a tag's datatype and bytes
+    read-multi DB:START:SIZE...        one line per range
+    write-multi DB:START:HEX...        one line per item
+    read-lids-multi AREA:LID:LID...    one line per variable
+    write-lids-multi AREA:LID:LID=HEX...  one line per variable
+    read-tags BLOCK.TAG...             one line per tag
+
+The multi-item commands read or write every item in as few requests as the limits allow
+and print, per item in order, the bytes as hex (`read-multi`), the datatype and bytes
+(`read-lids-multi`, `read-tags`), `ok` (`write-multi`, `write-lids-multi`, which writes
+each value as a BLOB), or `error 0xCODE` with the PLC's error for that item. They exit 0
+when some items fail. `--max-items N` and `--max-request-bytes N` set the limits
+(defaults 50 and 900, as in s7commplus; 0 turns a limit off).
+
+Areas and LIDs are decimal or `0x` hex, as s7commplus's `browse()` gives them in
+`access_sequence`: a data block's area is `0x8A0E0000` plus its number; I, Q and M are
+80, 81 and 82. Return values and PLC error codes print as `0x` and upper-case hex.
+-/
+
+namespace LeanS7CommPlus.Cli
+
+open LeanS7 LeanS7CommPlus
+
+def hexValue (c : Char) : Option Nat :=
+  if c.isDigit then some (c.toNat - '0'.toNat)
+  else if 'a' ≤ c.toLower ∧ c.toLower ≤ 'f' then some (c.toLower.toNat - 'a'.toNat + 10)
+  else none
+
+def parseHex (text : String) : Option ByteArray := do
+  let rec go : List Char → Option (List UInt8)
+    | [] => some []
+    | high :: low :: rest => do
+      let h ← hexValue high
+      let l ← hexValue low
+      pure (UInt8.ofNat (h * 16 + l) :: (← go rest))
+    | _ => none
+  pure (← go text.toList).toByteArray
+
+def toHex (data : ByteArray) : String :=
+  String.join (data.toList.map fun byte =>
+    let digits := Nat.toDigits 16 byte.toNat
+    String.ofList (if digits.length == 1 then '0' :: digits else digits))
+
+/-- A decimal or `0x`-prefixed hexadecimal number. -/
+def parseNumber (text : String) : Option Nat :=
+  if text.startsWith "0x" || text.startsWith "0X" then
+    match text.toList.drop 2 with
+    | [] => none
+    | digits => digits.foldlM (fun acc c => (acc * 16 + ·) <$> hexValue c) 0
+  else text.toNat?
+
+/-- The value of `--flag N` and the arguments without it. -/
+def takeOption (flag : String) : List String → Option (Option Nat) × List String
+  | [] => (none, [])
+  | first :: rest =>
+    if first == flag then
+      match rest with
+      | value :: more => (some value.toNat?, more)
+      | [] => (some none, [])
+    else
+      let (found, others) := takeOption flag rest
+      (found, first :: others)
+
+/-- `--max-items N` and `--max-request-bytes N`, anywhere in the arguments: the limits
+    (defaults 50 and 900) and the other arguments, or `none` for a value that is not a
+    number. -/
+def parseLimits (args : List String) : Option (BatchLimits × List String) :=
+  let (maxItems, args) := takeOption "--max-items" args
+  let (maxRequestBytes, args) := takeOption "--max-request-bytes" args
+  match maxItems.getD (some 50), maxRequestBytes.getD (some 900) with
+  | some maxItems, some maxRequestBytes => some ({ maxItems, maxRequestBytes }, args)
+  | _, _ => none
+
+/-- The limit options and the commands, for the usage lines. -/
+def commandUsage : String :=
+  "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
+    "browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
+    "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
+
+inductive Command where
+  | read (db : UInt16) (start size : UInt32)
+  | write (db : UInt16) (start : UInt32) (data : ByteArray)
+  | browse
+  | readLids (area : UInt32) (lids : List UInt32)
+  | typeOf (area : UInt32)
+  | typeInfo
+  | symbols
+  | readTag (tag : String)
+  | readMulti (ranges : List (UInt16 × UInt32 × UInt32))
+  | writeMulti (items : List (UInt16 × UInt32 × ByteArray))
+  | readLidsMulti (variables : List (UInt32 × List UInt32))
+  | writeLidsMulti (variables : List (UInt32 × List UInt32 × Value))
+  | readTags (tags : List String)
+
+/-- A number below `bound`. -/
+def parseBelow (bound : Nat) (parse : String → Option Nat) (text : String) : Option Nat :=
+  (parse text).bind fun value => if value < bound then some value else none
+
+def parseDb (text : String) : Option UInt16 := (parseBelow (2 ^ 16) String.toNat? text).map UInt16.ofNat
+def parseOffset (text : String) : Option UInt32 := (parseBelow (2 ^ 32) String.toNat? text).map UInt32.ofNat
+def parseId (text : String) : Option UInt32 := (parseBelow (2 ^ 32) parseNumber text).map UInt32.ofNat
+
+/-- `DB:START:REST` with REST parsed by `rest`. -/
+def parseItem (rest : String → Option α) (text : String) : Option (UInt16 × UInt32 × α) :=
+  match text.splitOn ":" with
+  | [db, start, tail] => do pure (← parseDb db, ← parseOffset start, ← rest tail)
+  | _ => none
+
+/-- `AREA:LID:LID...`. -/
+def parsePath (text : String) : Option (UInt32 × List UInt32) :=
+  match text.splitOn ":" with
+  | area :: lids@(_ :: _) => do pure (← parseId area, ← lids.mapM parseId)
+  | _ => none
+
+def parseCommand : List String → Option Command
+  | ["read", db, start, size] => do pure (.read (← parseDb db) (← parseOffset start) (← parseOffset size))
+  | ["write", db, start, hex] => do pure (.write (← parseDb db) (← parseOffset start) (← parseHex hex))
+  | ["browse"] => some .browse
+  | "read-lids" :: area :: lids@(_ :: _) => do pure (.readLids (← parseId area) (← lids.mapM parseId))
+  | ["type-of", area] => do pure (.typeOf (← parseId area))
+  | ["type-info"] => some .typeInfo
+  | ["symbols"] => some .symbols
+  | ["read-tag", tag] => some (.readTag tag)
+  | "read-multi" :: ranges@(_ :: _) => (ranges.mapM (parseItem parseOffset)).map .readMulti
+  | "write-multi" :: items@(_ :: _) => (items.mapM (parseItem parseHex)).map .writeMulti
+  | "read-lids-multi" :: variables@(_ :: _) => (variables.mapM parsePath).map .readLidsMulti
+  | "write-lids-multi" :: variables@(_ :: _) =>
+    (variables.mapM fun (entry : String) =>
+      match entry.splitOn "=" with
+      | [path, hex] => do
+        let (area, lids) ← parsePath path
+        pure (area, lids, Value.scalar (.blob 0 (← parseHex hex)))
+      | _ => none).map .writeLidsMulti
+  | "read-tags" :: tags@(_ :: _) => some (.readTags tags)
+  | _ => none
+
+/-- A value as its datatype and bytes. -/
+def valueLine (value : Value) : String :=
+  s!"0x{toHex (bytes #[value.datatype])} {toHex value.rawBytes}"
+
+/-- One line per read result: the datatype and bytes, or the item's PLC error. -/
+def resultLine (result : ItemResult) : String :=
+  match result with
+  | .ok value => valueLine value
+  | .error code => s!"error {showCode code}"
+
+/-- One line per written item: `ok`, or its PLC error. -/
+def writtenLine (error : Option UInt64) : String :=
+  match error with
+  | none => "ok"
+  | some code => s!"error {showCode code}"
+
+/-- Run a command on an open session and print its output. -/
+def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits) :
+    Command → IO σ
+  | .read db start size => do
+    let (session, data) ← PlcSession.readDb session db start size
+    IO.println (toHex data)
+    pure session
+  | .write db start data => PlcSession.writeDb session db start data
+  | .browse => do
+    let (session, blocks) ← PlcSession.listDataBlocks session
+    for (_, name, number) in blocks do
+      IO.println s!"{number} {name}"
+    pure session
+  | .readLids area lids => do
+    let (session, value) ← PlcSession.readSymbolic session area lids
+    IO.println (valueLine value)
+    pure session
+  | .typeOf area => do
+    let (session, id) ← PlcSession.typeInfoId session area
+    IO.println s!"{id}"
+    pure session
+  | .typeInfo => do
+    let (session, objects) ← PlcSession.typeInformation session
+    for object in objects do
+      IO.println s!"type {object.relationId}"
+      for (element, name) in object.vartypes.zip (object.varnames ++
+          List.replicate (object.vartypes.length - object.varnames.length) ByteArray.empty) do
+        IO.println s!"  {element.lid} {element.softdatatype} {element.kind} {nameText name}"
+    pure session
+  | .symbols => do
+    let (session, all) ← PlcSession.allLeaves session
+    for (_, area, leaf) in all do
+      IO.println s!"{leaf.name} {accessSequence area leaf.lids} {leaf.softdatatype}"
+    pure session
+  | .readTag tag => do
+    let (session, value) ← PlcSession.readTag session tag
+    IO.println (valueLine value)
+    pure session
+  | .readMulti ranges => do
+    let (session, results) ← PlcSession.readDbMulti session ranges limits
+    for result in results do
+      IO.println (match result with
+        | .ok data => toHex data
+        | .error code => s!"error {showCode code}")
+    pure session
+  | .writeMulti items => do
+    let (session, errors) ← PlcSession.writeDbMulti session items limits
+    for error in errors do IO.println (writtenLine error)
+    pure session
+  | .readLidsMulti variables => do
+    let (session, results) ← PlcSession.readSymbolicMulti session variables limits
+    for result in results do IO.println (resultLine result)
+    pure session
+  | .writeLidsMulti variables => do
+    let (session, errors) ← PlcSession.writeSymbolicMulti session variables limits
+    for error in errors do IO.println (writtenLine error)
+    pure session
+  | .readTags tags => do
+    let (session, results) ← PlcSession.readTags session tags limits
+    for result in results do IO.println (resultLine result)
+    pure session
+
+end LeanS7CommPlus.Cli

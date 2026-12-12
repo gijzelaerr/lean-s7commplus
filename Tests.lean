@@ -2478,6 +2478,56 @@ def testMultiItem : IO Unit := do
     "were answered: items 51-100 may or may not have been written and items 101-120 were not sent (timeout)")
     "the interrupted-write message"
 
+/-- Return values print in upper-case hex, and a CreateObject reply without an object id
+    says why when its return value does: SERVICE_TLS_ONLY from a PLC that accepts only
+    TLS sessions (s7commplus tests/test_s7_v2.py, gijzelaerr/s7commplus#34). -/
+def testReturnValues : IO Unit := do
+  -- the access-denied value a real PLC returned on 2026-12-12, printed in decimal before
+  check (showCode 12678902887027113884 == "0xAFF4830002ECFF9C") "a return value prints in hex"
+  check (showCode 0 == "0x0") "zero prints as 0x0"
+  let tlsOnly : UInt64 := 0x800000000000FDF8
+  check (omsFailure tlsOnly serviceTlsOnly) "SERVICE_TLS_ONLY is a failed OMS result"
+  check (!omsFailure 0x000000000000FDF8 serviceTlsOnly) "without the failure flag it is not"
+  check (!omsFailure 0x800000010000FDF8 serviceTlsOnly) "from another source it is not"
+  let refusal := Vlq.encodeUInt64 tlsOnly ++ bytes #[0]
+  check (decodeCreateObjectReply refusal).toBool.not "the refusal carries no object id"
+  check ((decodeReturnValue refusal).toOption == some tlsOnly) "the refusal's return value decodes"
+  match createObjectRefusal tlsOnly with
+  | some message =>
+    check ((message.splitOn "0x800000000000FDF8").length == 2) s!"the refusal names the value: {message}"
+    check ((message.splitOn "accepts only TLS sessions").length == 2) s!"the refusal says TLS only: {message}"
+  | none => check false "SERVICE_TLS_ONLY explains the refusal"
+  match createObjectRefusal 0x8000000000000001 with
+  | some message => check ((message.splitOn "TLS").length == 1) s!"another refusal does not mention TLS: {message}"
+  | none => check false "a non-zero return value explains the refusal"
+  check (createObjectRefusal 0 == none) "a zero return value explains nothing"
+  check ((createObjectRefusal 0x00000000FFFFFF8F).any fun message =>
+    (message.splitOn "SERVICE_TOO_MANY_SESSIONS").length == 2) "too many sessions is named"
+
+/-- The command line both CLIs share: commands and limits. -/
+def testCliCommands : IO Unit := do
+  let parses (args : List String) : Bool := (Cli.parseCommand args).isSome
+  check (parses ["read-tag", "DB1.a"]) "read-tag"
+  check (parses ["read-tags", "DB1.a", "DB1.b[2]"]) "read-tags"
+  check (parses ["symbols"] && parses ["type-info"] && parses ["type-of", "0x8A0E0001"]) "browsing commands"
+  check (parses ["read-lids", "0x8A0E0001", "3", "0", "4"]) "read-lids"
+  check (parses ["read-lids-multi", "0x8A0E0001:3:0:4", "0x8A0E0001:10"]) "read-lids-multi"
+  check (parses ["write-lids-multi", "0x8A0E0007:3:0:2=0a0b"]) "write-lids-multi"
+  check (parses ["read-multi", "1:0:4", "7:0:4"] && parses ["write-multi", "7:0:0102"]) "data-block batches"
+  check (!parses ["read", "65536", "0", "1"]) "a data block number past 16 bits"
+  check (!parses ["read-lids", "0x100000000", "1"]) "an area past 32 bits"
+  check (!parses ["write-lids-multi", "0x8A0E0007:3=0"]) "an odd hex value"
+  check (!parses ["read-tags"]) "read-tags needs a tag"
+  match Cli.parseLimits ["127.0.0.1", "--max-items", "2", "102", "--max-request-bytes", "0", "browse"] with
+  | some (limits, rest) =>
+    check (limits.maxItems == 2 && limits.maxRequestBytes == 0) "limits anywhere"
+    check (rest == ["127.0.0.1", "102", "browse"]) "limits removed"
+  | none => check false "limits parse"
+  check ((Cli.parseLimits ["browse"]).map (fun (limits, _) => (limits.maxItems, limits.maxRequestBytes)) ==
+    some (50, 900)) "default limits"
+  check (Cli.parseLimits ["--max-items", "x"]).isNone "a limit that is not a number"
+  check (Cli.resultLine (.error 0xAFF4830002ECFF9C) == "error 0xAFF4830002ECFF9C") "item errors print in hex"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -2525,4 +2575,6 @@ def main : IO Unit := do
   testDataBlockList
   testTlsLegitimation
   testMultiItem
+  testReturnValues
+  testCliCommands
   IO.println "All lean-s7commplus tests passed."

@@ -74,7 +74,7 @@ def challengeStart (cursor : Cursor) : Cursor := valueStart challengeHeader curs
 def decodeLegitimationChallenge (payload : ByteArray) : Except DecodeError ByteArray := do
   let (returnValue, cursor) ← Vlq.decodeUInt64 { data := payload }
   if returnValue ≠ 0 then
-    throw (.remoteFailure 0 s!"GetVarSubstreamed failed with return value {returnValue}")
+    throw (.remoteFailure 0 s!"GetVarSubstreamed failed with return value {showCode returnValue}")
   let cursor := challengeStart cursor
   let (flags, cursor) ← cursor.readUInt8
   let (datatype, cursor) ← cursor.readUInt8
