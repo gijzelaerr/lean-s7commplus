@@ -277,7 +277,8 @@ browse() labels them, `Grid[1,0]`. `symbols` prints every tag of every data bloc
 sequence and software datatype, in the format of s7commplus's browse().
 
 `read-multi DB:START:SIZE...`, `write-multi DB:START:HEX...`, `read-lids-multi
-AREA:LID:LID...` and `read-tags BLOCK.TAG...` read or write several items in as few
+AREA:LID:LID...`, `write-lids-multi AREA:LID:LID=HEX...` (each value a BLOB) and
+`read-tags BLOCK.TAG...` read or write several items in as few
 requests as the limits allow and print one line per item, in order: the value (as `read`,
 `read-lids` or `read-tag` print it) or `ok`, or `error CODE` with the PLC's error for that
 item. `--max-items N` and `--max-request-bytes N` change the limits; 0 turns one off.

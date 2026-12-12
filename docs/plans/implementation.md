@@ -30,8 +30,9 @@ operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_mult
   so the requests split where s7commplus's do. `planRequests_spec`: the requests hold
   the items in order, none is empty, and each is within both limits. The loop checks
   both limits on every request, so the theorem does not rest on the estimate.
-- **Results**: `ReadReply.itemResults` (`ReadReply.results`, or every item failed with
-  the return value when the request was refused as a whole) and
+- **Results**: `ReadReply.itemResults` (`ReadReply.results`, or, for a non-zero return
+  value with no failed item, which s7commplus `_parse_read_response` takes for a request
+  refused as a whole, every item failed with the return value) and
   `WriteReply.itemErrors` (s7commplus `_write_errors_or_refusal`: per item for a zero
   return value or a partial error, code 19, with a non-empty list, otherwise refused as
   a whole; an item named twice or outside the request is refused). `mergeParts`
@@ -44,12 +45,16 @@ operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_mult
   have been written and those never sent, as s7commplus's `S7WriteError` does.
   `writeTags` takes the PValue type from the caller.
 - **Checks**: the payloads and eight splits equal s7commplus 565329e's byte for byte
-  (`testMultiItem`); `integration/run.py` runs `read-multi`, `write-multi` and
-  `read-lids-multi` over several requests in all three passes and compares with
-  s7commplus `db_read_multi`.
+  (`testMultiItem`), and so do the pinned 0.3.0's; `integration/run.py` runs
+  `read-multi`, `write-multi`, `read-lids-multi` and `write-lids-multi` over several
+  requests in all three passes and compares with s7commplus `db_read_multi`. `readTags`
+  and `writeTags` have not run (the emulator has no type information), and no TLS
+  multi-item reply has been decoded.
 - **Open**: no hardware run of a batch yet. A run should confirm that a CPU accepts
-  multi-item requests from this client at the default limits, answers a 51-item read
-  as s7commplus records for the CPU 1215C, and what an S7-1500's item cap is.
+  multi-item requests from this client at the default limits, plain, keyed and over
+  TLS; what a refused 51-item read on an S7-1200 looks like on the wire and that it
+  decodes to per-item errors; an S7-1500 partial-error write inside a batch; what an
+  S7-1500's item cap is; and `read-tags` against s7commplus `read_tags`.
 
 ## VLQ lengths, minimality and exact acceptance (2026-12-04)
 

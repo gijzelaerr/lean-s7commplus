@@ -106,11 +106,19 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         )
         back = cli(port, "read", "7", "0", "4")
         expect(back.stdout.strip() == "01020304", f"read after write-multi: {back.stdout!r}")
-        lids_multi = cli(port, "--max-items", "2", "read-lids-multi", "0x8A0E0001:3:0:4", "0x8A0E0001:10", "0x8A0E0007:3:2:2")
+        lids_written = cli(port, "--max-items", "1", "write-lids-multi", "0x8A0E0007:3:0:2=0a0b", "0x8A0E0001:10=00")
+        lid_written = lids_written.stdout.splitlines()
+        expect(
+            lids_written.returncode == 0 and len(lid_written) == 2 and lid_written[0] == "ok" and lid_written[1].startswith("error "),
+            f"write-lids-multi: {lids_written.stdout!r} {lids_written.stderr!r}",
+        )
+        lid_back = cli(port, "read", "7", "0", "4")
+        expect(lid_back.stdout.strip() == "0a0b0304", f"read after write-lids-multi: {lid_back.stdout!r}")
+        lids_multi = cli(port, "--max-items", "2", "read-lids-multi", "0x8A0E0001:3:0:4", "0x8A0E0001:10", "0x8A0E0007:3:0:4")
         lid_lines = lids_multi.stdout.splitlines()
         expect(
             lids_multi.returncode == 0 and len(lid_lines) == 3 and lid_lines[0] == "0x14 aabb0203"
-            and lid_lines[1].startswith("error ") and lid_lines[2] == "0x14 0304",
+            and lid_lines[1].startswith("error ") and lid_lines[2] == "0x14 0a0b0304",
             f"read-lids-multi: {lids_multi.stdout!r} {lids_multi.stderr!r}",
         )
 
@@ -144,6 +152,8 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         missing = cli(port, "read", "99", "0", "1")
         expect(missing.returncode != 0, f"read of a missing DB fails: {missing.stderr.strip()!r}")
 
+        again = cli(port, "--max-items", "2", "read-multi", *multi_items)
+        lean_multi = [line.split()[0] for line in again.stdout.splitlines()]
         # Differential: the Python client sees the same data the Lean client wrote.
         client = Client()
         client.connect("127.0.0.1", port=port, password=PASSWORD if sessionkey else None)
@@ -158,8 +168,6 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
             client.disconnect()
         mine = cli(port, "read", "7", "0", "4")
         expect(mine.stdout.strip() == "01020304", f"Lean client reads the Python client's write: {mine.stdout!r}")
-        again = cli(port, "--max-items", "2", "read-multi", *multi_items)
-        lean_multi = [line.split()[0] for line in again.stdout.splitlines()]
         expect(python_multi == lean_multi, f"Python db_read_multi agrees with read-multi: {python_multi!r}")
     finally:
         if emulator.stdin is not None:

@@ -268,10 +268,11 @@ theorem mergeParts_length {γ β : Type} (part : γ → Except DecodeError (List
         subst h
         simp [hcount _ _ hfirst, ih more hmore]
 
-/-- A reply that answers no item and carries a non-zero return value: the request was
-    refused as a whole. -/
+/-- A reply with a non-zero return value and no failed item: the request was refused as
+    a whole, as s7commplus `_parse_read_response` reads it, even when values follow. With
+    failed items the return value only says that some failed (gijzelaerr/s7commplus#129). -/
 def ReadReply.refused (reply : ReadReply) : Bool :=
-  reply.returnValue != 0 && reply.values.isEmpty && reply.errors.isEmpty
+  reply.returnValue != 0 && reply.errors.isEmpty
 
 /-- One result per item of a GetMultiVariables reply for `count` items. A request
     refused as a whole gives every item the return value as its error, where s7commplus

@@ -2268,6 +2268,10 @@ def testMultiItem : IO Unit := do
   let refused : ReadReply := { returnValue := 0xA027A6000054FFFC, values := [], errors := [] }
   check (keys (refused.itemResults 2) == keyList [.error 0xA027A6000054FFFC, .error 0xA027A6000054FFFC])
     "a read refused as a whole fails every item"
+  check (keys (({ returnValue := 5, values := [(1, blob "01")], errors := [] } : ReadReply).itemResults 1) ==
+    keyList [.error 5]) "a non-zero return value without a failed item refuses the request"
+  check (keys (({ readReply with returnValue := 0x20278000009A0013 } : ReadReply).itemResults 3) ==
+    keyList [.ok (blob "01"), .error 7, .ok (blob "03")]) "with a failed item, the other values stand"
   check (keys (batchReadResults [(3, readReply), (2, refused)]) ==
     keyList [.ok (blob "01"), .error 7, .ok (blob "03"), .error 0xA027A6000054FFFC, .error 0xA027A6000054FFFC])
     "a batch read's results, request by request"

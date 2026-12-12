@@ -14,12 +14,14 @@ A command-line client for the integration tests:
     lean-s7commplus-cli HOST PORT read-multi DB:START:SIZE...      one line per range
     lean-s7commplus-cli HOST PORT write-multi DB:START:HEX...      one line per item
     lean-s7commplus-cli HOST PORT read-lids-multi AREA:LID:LID...  one line per variable
+    lean-s7commplus-cli HOST PORT write-lids-multi AREA:LID:LID=HEX...  one line per variable
     lean-s7commplus-cli HOST PORT read-tags BLOCK.TAG...           one line per tag
 
 The multi-item commands read or write every item in as few requests as the limits allow
 (`Client.readDbMulti`, `Client.writeDbMulti`, `Client.readSymbolicMulti`,
-`Client.readTags`) and print, per item in order, the bytes as hex (`read-multi`), the
-datatype and bytes (`read-lids-multi`, `read-tags`), `ok` (`write-multi`), or
+`Client.readTags`, `Client.writeSymbolicMulti`) and print, per item in order, the bytes as
+hex (`read-multi`), the datatype and bytes (`read-lids-multi`, `read-tags`), `ok`
+(`write-multi`, `write-lids-multi`, which writes each value as a BLOB), or
 `error CODE` with the PLC's error for that item. They exit 0 when some items fail.
 `--max-items N` and `--max-request-bytes N` set the limits (defaults 50 and 900, as in
 s7commplus; 0 turns a limit off).
@@ -61,7 +63,7 @@ def toHex (data : ByteArray) : String :=
     String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
 def usage : String :=
-  "usage: lean-s7commplus-cli [--emulator] [--max-items N] [--max-request-bytes N] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | read-tags BLOCK.TAG...)"
+  "usage: lean-s7commplus-cli [--emulator] [--max-items N] [--max-request-bytes N] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
 
 /-- A decimal or `0x`-prefixed hexadecimal number. -/
 def parseNumber (text : String) : Option Nat :=
@@ -204,6 +206,27 @@ def run (args : List String) : IO UInt32 := do
       let (client, results) ← client.readSymbolicMulti variables limits
       for result in results do
         IO.println (resultLine result)
+      client.close
+    | "write-lids-multi" :: variables@(_ :: _) =>
+      let some variables := variables.mapM (fun entry =>
+          match entry.splitOn "=" with
+          | [path, hex] =>
+            match path.splitOn ":" with
+            | area :: lids@(_ :: _) => do
+              let area ← parseNumber area
+              let lids ← lids.mapM parseNumber
+              let data ← parseHex hex
+              if area < 2 ^ 32 && lids.all (· < 2 ^ 32) then
+                some (UInt32.ofNat area, lids.map UInt32.ofNat, Value.scalar (.blob 0 data))
+              else none
+            | _ => none
+          | _ => none)
+        | IO.eprintln usage; return 2
+      let (client, errors) ← client.writeSymbolicMulti variables limits
+      for error in errors do
+        IO.println (match error with
+          | none => "ok"
+          | some code => s!"error {code}")
       client.close
     | "read-tags" :: tags@(_ :: _) =>
       let (client, results) ← client.readTags tags limits
