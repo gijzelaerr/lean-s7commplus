@@ -720,6 +720,41 @@ part is in the library (`LeanS7CommPlus.TlsLegitimation`), the IO in `tls/`:
   exporter secret from the emulator's side of the TLS session: a byte-exact new response
   also confirms tls13-lean's exporter.
 
+## Confirming a SessionKey legitimation (2026-12-12)
+
+A password legitimation in a V1 SessionKey session is now checked as the TLS one is
+(`LeanS7CommPlus.KeyedLegitimation`, closing the readback half of gate H1):
+
+- **The flow** (`legitimateKeyed`, over any monad and a send function): read the
+  effective protection level (address 1842); no level is an error, and a level of 1 or
+  lower (full access) sends no challenge or answer. Otherwise read the challenge, send
+  the answer, refuse a reply `legitimationRefused` flags, skip the IntegrityIds as after a
+  legitimation, read the level again, and require that it dropped. The verdict is
+  `keyedLegitimationOutcome`, and `keyedLegitimationOutcome_ok_iff` (from
+  `legitimationOutcome_ok_iff`) states it: not refused and a lower level after. The
+  result carries its justification: `.legitimated before after` holds a proof that
+  `after < before`, and `.notNeeded level` one that `level ≤ 1`. An empty password
+  legitimates nothing, as in s7commplus. The client closes the connection on any failure;
+  when it tries several unadvertised S7-1500 keys, only the setup and the activation are
+  retried, so a password is tried once. The CLI prints the levels to stderr.
+- **Departure from s7commplus.** s7commplus legitimates a keyed session without reading
+  the level first (`connection.py`: activation, `_post_auth_legitimation`, the skip, one
+  level read), and does not compare levels. The read before is TIA Portal's: going online
+  with a CPU 1211C FW V4.5.2 configured as V4.2 with an access-level password (MMTEC
+  capture of 2026-12-01), TIA Portal reads address 1842 with the generic GetVarSubstreamed
+  layout before the challenge read, and the CPU answers a UDInt 3. The request is the one
+  s7commplus builds for its own level read (`_protection_level_payload`, IntegrityId before
+  four fill bytes), byte for byte. Without a password the session's frames are unchanged.
+- **Evidence.** `Tests.lean` checks the level read's payload against s7commplus, decodes
+  the level in a recorded CPU 1214C reply (1) and in the CPU 1211C layout (3), and runs
+  `legitimateKeyed` against scripted replies: a drop, no drop, a refused answer, no level
+  before or after, and full access. The 0.3.0 emulator reports no level (it answers every
+  GetVarSubstreamed with the challenge), so `integration/sessionkey_emulator.py` adds a
+  labelled test double that reports level 3 and drops it to 1 after any answer;
+  `integration/run.py` checks the drop, and against variants the errors for no level and
+  no drop, and the full-access case.
+- **Not yet on hardware** (H1): see "What remains".
+
 ## What remains
 
 The phases are done as far as the decisions allow. What is left, and what it waits for:
@@ -743,7 +778,25 @@ done for families 00 and 01.
 (family 00, phase 10) and a CPU 1211C FW V4.5.2 (family 01, phase 11) have accepted a
 Lean-built blob and key, and the CPU 1512SP and the CPU 1211C a renewal as well. The
 CPU 1211C accepted a Lean-built legitimation answer and refused a wrong password
-(2026-12-06). PLCSIM has not met hardware; for it the known-answer agreement with
+(2026-12-06). The protection-level readback around a keyed legitimation (2026-12-12) has
+not met a controller. The next run, on that CPU 1211C (family 01, access-level password)
+and on a family 00 CPU with an access-level password (a CPU 1512SP F-1 PN FW V2.6.1 or a
+CPU 1511-1 PN FW V2.9.9 without TLS), should:
+
+  1. connect with the right password and read and write a scratch DB: the CLI must print
+     `legitimated, protection level N -> M` with M < N (expected 3 -> 1 or lower), and the
+     first read and write after the legitimation must be accepted. On family 01 the read
+     before the challenge moves the challenge read to the next read IntegrityId and
+     sequence number; a reset or a refusal there means the CPU wants it elsewhere (for
+     example in the S7-1200 layout, or after the skip).
+  2. connect with a wrong password: the CPU's refusal (`0x2605990006990016` on the 1211C)
+     or an unchanged level must end the session with an error; note which comes first.
+  3. connect with the password to a CPU without protection (or one at full access): the
+     CLI must print `not legitimated: the PLC grants full access`, and reads and writes
+     must work with the IntegrityId skip of a session without a password.
+  4. capture each session, to record the level reply's layout on both families.
+
+PLCSIM has not met hardware; for it the known-answer agreement with
 s7commplus is the evidence. [The completeness
 contract](../COMPLETENESS.md) lists what is left as gates.
 

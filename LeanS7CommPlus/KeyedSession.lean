@@ -200,9 +200,14 @@ Captures fix what a controller's reply id is worth, not only where it sits. -/
       id is twice the sequence number (S7-1500 FW V1.8.4 and V2.9.9 in Lean sessions,
       reply id 4 at sequence 2; the CPU 1214C fixture, 6 at sequence 3);
     - the S7-1200 legitimation challenge read (`getVarSubstreamedV1`): the reply id is
-      one plus the sequence number (CPU 1211C FW V4.5.2, reply id 3 at sequence 2). Lean
-      sends it only with read id 0, so the captures do not separate one plus the
-      sequence number from the read id plus one plus the sequence number.
+      one plus the sequence number (CPU 1211C FW V4.5.2, reply id 3 at sequence 2). Every
+      capture has it at read id 0, so they do not separate one plus the sequence number
+      from the read id plus one plus the sequence number. Since the client reads the
+      protection level before a legitimation (`LeanS7CommPlus.KeyedLegitimation`), it
+      sends this read with read id 1, where no capture fixes the reply id: it is checked
+      only at read id 0. TIA Portal's challenge read on that CPU uses the generic layout,
+      and its reply follows the rule (request id 10 at sequence 15, reply id 25;
+      MMTEC capture of 2026-12-01), which says nothing about this layout.
 
     PLCSIM (key family 03), the legitimation on an S7-1500, and the requests Lean never
     sends keyed are not covered. Of those, TIA Portal's GetLink and DeleteObject replies
@@ -220,7 +225,8 @@ def replyIntegrityId (family : KeyFamily) (request : Request) (requestId : UInt3
     | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .renewSessionKey _ =>
       some (requestId + sequence.toUInt32)
     | .activate => some (sequence.toUInt32 + sequence.toUInt32)
-    | .getVarSubstreamedV1 _ => if family = .s71200 then some (1 + sequence.toUInt32) else none
+    | .getVarSubstreamedV1 _ =>
+      if family = .s71200 && requestId = 0 then some (1 + sequence.toUInt32) else none
     | .legitimate _ => if family = .s71200 then some (requestId + sequence.toUInt32) else none
     | _ => none
 
