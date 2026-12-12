@@ -178,7 +178,10 @@ Implemented and proved so far:
   `SHA-1(password) ‖ challenge`, and its request messages. In a recorded s7commplus
   session with the password `secret`, the Lean setup (with a Lean-built blob),
   challenge read and answer frames equal Python's byte for byte. `--password PW`
-  legitimates a session.
+  legitimates a session, and `LeanS7CommPlus.KeyedLegitimation` confirms it as over TLS:
+  the protection level is read before (a PLC at full access is not legitimated) and
+  after, and the session ends unless it dropped (`keyedLegitimationOutcome_ok_iff`). The
+  CLI prints both levels to stderr. This readback has not met a controller yet.
 - **Legitimation over TLS** (`LeanS7CommPlus.TlsLegitimation`, AES-256-CBC in
   `LeanS7CommPlus.Aes`): the legacy (SHA-1 XOR) and new (AES-256-CBC under the TLS
   exporter secret, with an optional user name) exchanges, picked from the firmware, and the

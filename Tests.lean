@@ -1258,6 +1258,21 @@ def testReplyIntegrityIdSessions : IO Unit := do
     [(.getVarSubstreamedV1 303, 3), (.legitimate (bytes #[0]), 3)]
   let _ ← run .s71200 "CPU 1211C after legitimation" session (legitimated.skipAfterLegitimation .s71200 true)
     [(.getVarSubstreamed 1842, 6), (read, 8)]
+  -- With the protection level read first (`legitimateKeyed`): the level read follows the
+  -- rule, as TIA Portal's reads of 1842 on the CPU 1211C do (request ids 7 and 8 at
+  -- sequence 12 and 13, reply ids 19 and 21; MMTEC capture of 2026-12-01). The challenge
+  -- read then goes with read id 1, where no capture fixes its reply id: not checked.
+  let (session, beforeRead) ← run .s71200 "CPU 1211C level before" start keyed [(.getVarSubstreamed 1842, 2)]
+  let some (_, header, session, afterChallenge) := session.sendKeyed beforeRead (.getVarSubstreamedV1 303)
+    | throw <| IO.userError "challenge read after the level read"
+  check (header.sequence == 3 && (beforeRead.counters.next FunctionCode.getVarSubstreamed).1 == 1)
+    "the challenge read after the level read goes with read id 1 at sequence 3"
+  check (replyIntegrityId .s71200 (.getVarSubstreamedV1 303) 1 3 == none)
+    "a challenge read with read id 1 is not checked"
+  let (session, answered) ← run .s71200 "CPU 1211C answer after the level read" session afterChallenge
+    [(.legitimate (bytes #[0]), 4)]
+  let _ ← run .s71200 "CPU 1211C level after" session (answered.skipAfterLegitimation .s71200 true)
+    [(.getVarSubstreamed 1842, 8), (read, 10)]
   -- CPU 1512SP F-1 PN FW V1.8.4 (family 00): the activation, then the write counter
   -- continues from the next sequence number; a renewal, then a read.
   let (session, activated) ← run .s71500 "CPU 1512SP activation" start keyed [(.activate, 4)]
@@ -2419,6 +2434,95 @@ def testMultiItem : IO Unit := do
     "were answered: items 51-100 may or may not have been written and items 101-120 were not sent (timeout)")
     "the interrupted-write message"
 
+/-- A scripted peer for `legitimateKeyed`: the replies still to give, what was sent, and
+    the IntegrityId skips asked for. -/
+structure KeyedScript where
+  replies : List ByteArray
+  sent : List String := []
+  skips : List Bool := []
+
+def keyedRequestLabel : Request → String
+  | .getVarSubstreamed address => s!"read {address}"
+  | .getVarSubstreamedV1 address => s!"read-v1 {address}"
+  | .legitimate answer => s!"answer {answer.size}"
+  | _ => "other"
+
+def runKeyedScript (replies : List ByteArray) :
+    Except LegitimationError KeyedLegitimation × KeyedScript :=
+  let send (request : Request) : StateM KeyedScript ByteArray := modifyGet fun script =>
+    let script := { script with sent := script.sent ++ [keyedRequestLabel request] }
+    match script.replies with
+    | reply :: rest => (reply, { script with replies := rest })
+    | [] => (ByteArray.empty, script)
+  let answer (_ : ByteArray) : StateM KeyedScript ByteArray := pure (ByteArray.mk (Array.replicate 248 0xaa))
+  let skip (legitimated : Bool) : StateM KeyedScript Unit :=
+    modify fun script => { script with skips := script.skips ++ [legitimated] }
+  (legitimateKeyed send (.getVarSubstreamedV1 AttributeId.serverSessionRequest) answer skip).run { replies }
+
+/-- A GetVarSubstreamed reply with a protection level, in the layout a CPU 1211C FW V4.5.2
+    sent TIA Portal before a legitimation (2026-12-01): a zero return value, a zero
+    marker, flags `00`, UDInt, the level. -/
+def levelReply (level : UInt32) : ByteArray := bytes #[0x00, 0x00, 0x00, 0x04] ++ Vlq.encodeUInt32 level
+
+/-- The s7commplus emulator's answer to any GetVarSubstreamed: the session challenge as a
+    USINT array, which carries no protection level. -/
+def challengeReply : ByteArray := bytes #[0x00, 0x00, 0x10, 0x02, 0x14] ++ seqBytes 20 1 0
+
+def testKeyedLegitimation : IO Unit := do
+  -- The level read is s7commplus's `_build_get_var_substreamed_payload(session, 1842)`.
+  let session : Session := { phase := .ready, sessionId := 0x70000F8F, sequence := 9 }
+  check (toHex (protectionLevelRead.payload session) ==
+      "70000f8f2004018e32000004e88969001200000000896a001300896b00040000000100000000")
+    "protection-level read payload equals s7commplus's"
+  check (Request.integrityTail protectionLevelRead == 4) "protection-level read: IntegrityId before four bytes"
+  -- Recorded and constructed level replies.
+  let realReply ← fixtureMessage "response function 0x0586 (plc-to-client)"
+  check ((decodeProtectionLevel (realReply.extract 10 realReply.size)).toOption == some 1)
+    "a CPU 1214C FW V4.2 without a password reports level 1"
+  check ((decodeProtectionLevel (levelReply 3)).toOption == some 3) "a level-3 reply in the CPU 1211C layout"
+  check (decodeProtectionLevel challengeReply).toOption.isNone "the emulator's reply carries no level"
+  -- The verdict.
+  let accepted := Vlq.encodeUInt64 0 ++ uint32BE 0
+  let refused := Vlq.encodeUInt64 0x2605990006990016
+  check (keyedLegitimationOutcome 3 accepted (some 1)).toBool "accepted, 3 -> 1"
+  check (keyedLegitimationOutcome 3 (Vlq.encodeUInt64 0x2605800006530019) (some 0)).toBool
+    "the CPU 1512C acceptance value, 3 -> 0"
+  check (match keyedLegitimationOutcome 3 accepted (some 3) with
+    | .error (.wrongPassword _) => true | _ => false) "accepted but level unchanged: wrong password"
+  check (match keyedLegitimationOutcome 3 accepted (some 4) with
+    | .error (.wrongPassword _) => true | _ => false) "accepted but level rose: wrong password"
+  check (match keyedLegitimationOutcome 3 accepted none with
+    | .error (.failed _) => true | _ => false) "no level after: unverifiable"
+  check (match keyedLegitimationOutcome 3 refused (some 1) with
+    | .error (.wrongPassword message) => message.endsWith "0x2605990006990016" | _ => false)
+    "the CPU 1211C refusal wins over a drop"
+  -- The flow against a scripted peer.
+  let (result, script) := runKeyedScript [levelReply 3, challengeReply, accepted, levelReply 1]
+  check (match result with | .ok (.legitimated 3 1 _) => true | _ => false) "legitimated, 3 -> 1"
+  check (script.sent == ["read 1842", "read-v1 303", "answer 248", "read 1842"])
+    "level, challenge, answer, level"
+  check (script.skips == [true]) "the IntegrityIds skip as after a legitimation"
+  let (result, script) := runKeyedScript [levelReply 3, challengeReply, accepted, levelReply 3]
+  check (match result with | .error (.wrongPassword _) => true | _ => false) "level did not drop: refused"
+  check (script.sent.length == 4) "the level is read back before the verdict"
+  let (result, script) := runKeyedScript [levelReply 3, challengeReply, refused]
+  check (match result with | .error (.wrongPassword _) => true | _ => false) "answer refused"
+  check (script.sent == ["read 1842", "read-v1 303", "answer 248"] && script.skips.isEmpty)
+    "nothing more is sent after a refusal"
+  let (result, _) := runKeyedScript [levelReply 3, challengeReply, accepted, challengeReply]
+  check (match result with | .error (.failed _) => true | _ => false) "no level after: unverifiable"
+  let (result, script) := runKeyedScript [levelReply 1, levelReply 1]
+  check (match result with | .ok (.notNeeded 1 _) => true | _ => false) "full access: not legitimated"
+  check (script.sent == ["read 1842", "read 1842"] && script.skips == [false])
+    "full access: no challenge or answer, the skip of a session without a password"
+  let (result, _) := runKeyedScript [levelReply 0, levelReply 0]
+  check (match result with | .ok (.notNeeded 0 _) => true | _ => false) "no protection: not legitimated"
+  let (result, script) := runKeyedScript [challengeReply]
+  check (match result with | .error (.failed _) => true | _ => false) "no level before: refused"
+  check (script.sent == ["read 1842"]) "nothing is sent without a level"
+  let (result, _) := runKeyedScript [levelReply 3, levelReply 3]
+  check (match result with | .error (.failed _) => true | _ => false) "a reply without a challenge"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -2466,4 +2570,5 @@ def main : IO Unit := do
   testDataBlockList
   testTlsLegitimation
   testMultiItem
+  testKeyedLegitimation
   IO.println "All lean-s7commplus tests passed."

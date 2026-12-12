@@ -8,7 +8,10 @@ instead of drawing it, so that the session key they derive from key2 and the emu
 challenge is the one the emulator holds. Each builds a real blob from the other random
 draws and legitimates with a password, but the emulator cannot decrypt a blob, checks
 only its key ids and flags, and accepts any legitimation answer; the blob and the
-answer are checked by the known-answer tests.
+answer are checked by the known-answer tests. The emulator reports a protection level
+only through the test double in `sessionkey_emulator.py`, which drops it after any
+answer; the last checks run the Lean client against its variants (no level, no drop,
+full access).
 
 usage: run.py
 """
@@ -76,6 +79,11 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 
         read = cli(port, "read", "1", "2", "4")
         expect(read.returncode == 0 and read.stdout.strip() == "02030405", f"read DB1.2..6: {read.stdout!r} {read.stderr!r}")
+        if sessionkey:
+            expect(
+                "legitimated, protection level 3 -> 1" in read.stderr,
+                f"the legitimation is confirmed by the level read back: {read.stderr.strip()!r}",
+            )
         whole = cli(port, "read", "1", "0", "16")
         expect(whole.stdout.strip() == bytes(range(16)).hex(), f"read DB1.0..16: {whole.stdout!r} {whole.stderr!r}")
 
@@ -135,14 +143,15 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         if sessionkey:
             # Without --emulator the client expects a key-family-01 controller, whose reply
             # IntegrityId is the request's id plus the sequence number. The emulator sends
-            # its own counter, so the session setup's challenge read is already refused.
+            # its own counter, so the first keyed read, the protection level before the
+            # legitimation (read id 0 at sequence 2), is already refused.
             controller = subprocess.run(
                 [str(CLI), "--test-key2", KEY2.hex(), "--password", PASSWORD, "127.0.0.1", str(port),
                  "read", "1", "0", "4"],
                 capture_output=True, text=True, timeout=60, check=False,
             )
             expect(
-                controller.returncode != 0 and "reply does not end with IntegrityId 3" in controller.stderr,
+                controller.returncode != 0 and "reply does not end with IntegrityId 2" in controller.stderr,
                 f"a controller-profile session with the emulator refuses its reply IntegrityId: {controller.stderr.strip()!r}",
             )
             # The emulator answers the renewal's SecurityKey write with a generic error
@@ -179,11 +188,47 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         emulator.wait(timeout=30)
 
 
+def run_legitimation_checks() -> None:
+    """The protection-level checks around a SessionKey legitimation, against emulator
+    variants: no level reported (the stock 0.9.0 emulator), a level that does not drop after the
+    answer, and a PLC that already grants full access."""
+    global KEYED
+    KEYED = True
+    cases = [
+        (["--level", "none"], 1, "does not report a protection level"),
+        (["--no-drop"], 1, "protection level unchanged at 3"),
+        (["--level", "1"], 0, "not legitimated: the PLC grants full access (protection level 1)"),
+    ]
+    for options, code, message in cases:
+        print(f"emulator sessionkey {' '.join(options)}")
+        emulator = subprocess.Popen(
+            [sys.executable, str(ROOT / "integration" / "emulator.py"), "--sessionkey", *options],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert emulator.stdout is not None
+            port = int(emulator.stdout.readline())
+            result = cli(port, "read", "1", "0", "4")
+            expect(
+                result.returncode == code and message in result.stderr,
+                f"{' '.join(options)}: exit {result.returncode}, {result.stderr.strip()!r}",
+            )
+            if code == 0:
+                expect(result.stdout.strip() == bytes(range(4)).hex(), f"{' '.join(options)}: the read works")
+        finally:
+            if emulator.stdin is not None:
+                emulator.stdin.close()
+            emulator.wait(timeout=30)
+
+
 def main() -> None:
     run_checks(None)
     run_checks(8)
     patch_python_authenticator()
     run_checks(8, sessionkey=True)
+    run_legitimation_checks()
     print("integration: all checks passed")
 
 

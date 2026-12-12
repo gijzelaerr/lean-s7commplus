@@ -35,6 +35,9 @@ With `--sessionkey` first, the client opens a V1 SessionKey session. With
 so that the session key matches the one the emulator is configured with; everything
 else in the blob is drawn at random. `--password PW` after either legitimates the
 session with that password, and `--renew` renews the session key once after connecting.
+The legitimation reads the protection level before and after it and fails unless the level
+dropped; it prints both levels to stderr, or that the PLC already grants full access and
+nothing was sent.
 `--emulator` says the peer is the s7commplus emulator: its keyed replies carry their
 IntegrityIds where `responseIntegrity .emulator` says, not where a controller of the same
 key family puts them, and their values are not checked: the emulator sends its own
@@ -122,6 +125,15 @@ def run (args : List String) : IO UInt32 := do
           (peer := if emulator then .emulator else .controller)
       | none => Client.connect host (UInt16.ofNat port)
     let client := if emulator then { client with peer := .emulator } else client
+    -- The legitimation report goes to stderr; stdout carries only the command's result.
+    if let some password := password then
+      match client.legitimation with
+      | some (.legitimated before after _) =>
+        IO.eprintln s!"legitimated, protection level {before} -> {after}"
+      | some (.notNeeded level _) =>
+        IO.eprintln s!"not legitimated: the PLC grants full access (protection level {level})"
+      | none =>
+        if password.isEmpty then IO.eprintln "warning: the password is empty; not legitimated"
     let client ← if renew then client.renewSessionKey (mode.bind id) else pure client
     match command with
     | ["read", db, start, size] =>
