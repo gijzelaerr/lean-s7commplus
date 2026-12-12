@@ -37,7 +37,8 @@ else in the blob is drawn at random. `--password PW` after either legitimates th
 session with that password, and `--renew` renews the session key once after connecting.
 `--emulator` says the peer is the s7commplus emulator: its keyed replies carry their
 IntegrityIds where `responseIntegrity .emulator` says, not where a controller of the same
-key family puts them.
+key family puts them, and their values are not checked: the emulator sends its own
+counter's value, not the request's id plus the sequence number (`replyIntegrityId`).
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -93,7 +94,8 @@ def resultLine (result : ItemResult) : String :=
 
 def run (args : List String) : IO UInt32 := do
   -- `--emulator`: the peer is the s7commplus emulator, which places keyed write replies'
-  -- IntegrityIds differently from a real controller (see `responseIntegrity`).
+  -- IntegrityIds differently from a real controller (see `responseIntegrity`) and sends
+  -- other values (`Client.expectedReplyId`); it applies from the session setup on.
   let emulator := args.contains "--emulator"
   let args := args.filter (· != "--emulator")
   let (maxItems, args) := takeOption "--max-items" args
@@ -115,7 +117,9 @@ def run (args : List String) : IO UInt32 := do
   | host :: portText :: command => do
     let some port := portText.toNat? | IO.eprintln usage; return 2
     let client ← match mode with
-      | some testKey2 => Client.connectSessionKey host (UInt16.ofNat port) testKey2 password
+      | some testKey2 =>
+        Client.connectSessionKey host (UInt16.ofNat port) testKey2 password
+          (peer := if emulator then .emulator else .controller)
       | none => Client.connect host (UInt16.ofNat port)
     let client := if emulator then { client with peer := .emulator } else client
     let client ← if renew then client.renewSessionKey (mode.bind id) else pure client

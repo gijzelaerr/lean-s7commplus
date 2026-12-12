@@ -279,13 +279,114 @@ theorem decodeTrailingIntegrityId_canonical (tail : Nat) (cursor : Cursor) (id :
       exact ⟨_, by rw [← hzeros, ByteArray.extract_append_extract_of_le _ hle hsize], hform⟩
     · contradiction
 
+/-! ## The value of a reply's IntegrityId
+
+A controller's reply carries an IntegrityId of its own: on every captured reply it is
+the request's id plus the request's sequence number (`replyIntegrityId` in
+`LeanS7CommPlus.KeyedSession` says for which requests and peers). Where it sits: in an
+EXPLORE reply after the return value and the four-byte ExploreId, in every other reply
+right before the four zero bytes that end the payload. -/
+
+/-- The four zero bytes that end a controller's reply. -/
+def replyFill : ByteArray := ByteArray.mk (Array.replicate 4 0)
+
+/-- Check that a reply payload carries `expected` as its IntegrityId where a controller
+    puts it. An EXPLORE reply: the return value, the ExploreId (four bytes), then the id
+    in any 32-bit VLQ form, also when the return value refuses the EXPLORE (TIA Portal
+    capture of a CPU 1512SP F-1 PN FW V1.8.4, 2026-11-30: a nine-byte return value, an
+    ExploreId of zero, id 51 at sequence 28 for request id 23). Every other reply: the payload ends with the id in its shortest VLQ form and four zero
+    bytes, which is how every captured reply encodes it. The body before the id is not
+    read: a body whose last byte has its high bit set would, for a forward VLQ read,
+    belong to the id (see `checkReplyIntegrityId_ends`). -/
+def checkReplyIntegrityId (function : UInt16) (expected : UInt32) (payload : ByteArray) :
+    Except String Unit :=
+  if function = FunctionCode.explore then
+    match Vlq.decodeUInt64 { data := payload } with
+    | .error error => .error s!"EXPLORE reply: {reprStr error}"
+    | .ok (_, cursor) =>
+      if cursor.offset + 4 ≤ payload.size then
+        match Vlq.decodeUInt32 { data := payload, offset := cursor.offset + 4 } with
+        | .error error => .error s!"EXPLORE reply IntegrityId: {reprStr error}"
+        | .ok (id, _) =>
+          if id = expected then .ok ()
+          else .error s!"reply IntegrityId {id}, expected {expected} (the request's id plus its sequence number)"
+      else .error "EXPLORE reply ends before its IntegrityId"
+  else
+    let tail := Vlq.encodeUInt32 expected ++ replyFill
+    if tail.size ≤ payload.size ∧ payload.extract (payload.size - tail.size) payload.size = tail then .ok ()
+    else .error (s!"reply does not end with IntegrityId {expected} (the request's id plus its " ++
+      s!"sequence number) and four zero bytes; its last bytes are " ++
+      reprStr (payload.extract (payload.size - 9) payload.size).toList)
+
+/-- An accepted reply other than EXPLORE ends with exactly the expected IntegrityId, in
+    its shortest VLQ form, and the four zero bytes. -/
+theorem checkReplyIntegrityId_ends (function : UInt16) (expected : UInt32) (payload : ByteArray)
+    (hfunction : function ≠ FunctionCode.explore)
+    (h : checkReplyIntegrityId function expected payload = .ok ()) :
+    ∃ body, payload = body ++ (Vlq.encodeUInt32 expected ++ replyFill) := by
+  unfold checkReplyIntegrityId at h
+  split at h
+  · exact absurd ‹_› hfunction
+  · simp only at h
+    split at h
+    · rename_i hcheck
+      obtain ⟨-, htail⟩ := hcheck
+      have hsplit := ByteArray.eq_extract_append_extract payload
+        (payload.size - (Vlq.encodeUInt32 expected ++ replyFill).size) (Nat.sub_le _ _)
+      rw [htail] at hsplit
+      exact ⟨_, hsplit⟩
+    · contradiction
+
+/-- Conversely, a reply other than EXPLORE that ends with the expected IntegrityId and the
+    four zero bytes is accepted, whatever its body. -/
+theorem checkReplyIntegrityId_append (function : UInt16) (expected : UInt32) (body : ByteArray)
+    (hfunction : function ≠ FunctionCode.explore) :
+    checkReplyIntegrityId function expected (body ++ (Vlq.encodeUInt32 expected ++ replyFill)) =
+      .ok () := by
+  unfold checkReplyIntegrityId
+  split
+  · exact absurd ‹_› hfunction
+  · simp only
+    split
+    · rfl
+    · rename_i hnot
+      exact absurd ⟨by simp [ByteArray.size_append],
+        ByteArray.extract_append_eq_right (by simp [ByteArray.size_append])
+          (by simp [ByteArray.size_append])⟩ hnot
+
+/-- An accepted EXPLORE reply starts with a return value in any accepted form, then the
+    four bytes of the ExploreId, then the expected IntegrityId in any 32-bit VLQ form. -/
+theorem checkReplyIntegrityId_explore (expected : UInt32) (payload : ByteArray)
+    (h : checkReplyIntegrityId FunctionCode.explore expected payload = .ok ()) :
+    ∃ returnValue consumed, Vlq.UInt64Form returnValue (payload.extract 0 consumed) ∧
+      ∃ stop, consumed + 4 ≤ stop ∧ stop ≤ payload.size ∧
+        Vlq.UInt32Form expected (payload.extract (consumed + 4) stop) := by
+  unfold checkReplyIntegrityId at h
+  split at h
+  · split at h
+    · contradiction
+    · rename_i returnValue cursor hreturn
+      obtain ⟨-, -, hform⟩ := Vlq.decodeUInt64_form _ _ _ hreturn
+      refine ⟨returnValue, cursor.offset, hform, ?_⟩
+      split at h
+      · split at h
+        · contradiction
+        · rename_i id next hid
+          split at h
+          · rename_i hsame
+            subst hsame
+            obtain ⟨-, hle, hidform⟩ := Vlq.decodeUInt32_form _ _ _ hid
+            exact ⟨next.offset, hle, decodeUInt32_le_size _ _ _ hid, hidform⟩
+          · contradiction
+      · contradiction
+  · exact absurd rfl ‹_›
+
 /-! ## Decoding a keyed reply body around its IntegrityId -/
 
 /-- Decode a reply body with the IntegrityId where `integrity` puts it. A leading id is
     removed first; a trailing id must follow the body, with exactly `tail` zero bytes
     after it; with `none` or `afterBody`, what follows the body is not read. The id's
-    value is not checked: the HMAC and the sequence number already bind a keyed reply to
-    its request. -/
+    value is checked when the reply is opened (`checkReplyIntegrityId`), not here. -/
 def decodeWithIntegrity {α : Type} (integrity : ResponseIntegrity)
     (decodeBody : Cursor → Except DecodeError (α × Cursor)) (payload : ByteArray) :
     Except DecodeError α :=
