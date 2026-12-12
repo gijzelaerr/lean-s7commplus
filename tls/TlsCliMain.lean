@@ -2,10 +2,13 @@ import LeanS7CommPlusTls
 
 /-!
     lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
-        HOST PORT (read DB START SIZE | write DB START HEX | browse)
+        HOST PORT (read DB START SIZE | write DB START HEX | browse |
+                   read-multi DB:START:SIZE... | write-multi DB:START:HEX...)
 
 Opens an S7CommPlus session over TLS. `read` prints the bytes as hex, `write` writes hex
-bytes, `browse` prints "number name" per data block. `--pin` checks the PLC
+bytes, `browse` prints "number name" per data block. `read-multi` and `write-multi` read
+or write several ranges in as few requests as s7commplus's limits allow (50 items, 900
+bytes) and print one line per item: the bytes as hex or `ok`, or `error CODE`. `--pin` checks the PLC
 certificate's SHA-256 fingerprint; `--insecure` accepts any certificate and says so.
 `--password` legitimates the session after it opens, in the exchange the firmware
 expects; `--user` adds a user name (user management) to the new exchange, which the
@@ -33,17 +36,32 @@ def toHex (data : ByteArray) : String :=
 
 def usage : String :=
   "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]] " ++
-    "HOST PORT (read DB START SIZE | write DB START HEX | browse)"
+    "HOST PORT (read DB START SIZE | write DB START HEX | browse | read-multi DB:START:SIZE... | " ++
+    "write-multi DB:START:HEX...)"
 
 inductive Command where
   | read (db start size : Nat)
   | write (db start : Nat) (data : ByteArray)
   | browse
+  | readMulti (ranges : List (UInt16 × UInt32 × UInt32))
+  | writeMulti (items : List (UInt16 × UInt32 × ByteArray))
+
+/-- `DB:START:REST` with REST parsed by `rest`. -/
+def parseItem (rest : String → Option α) (text : String) : Option (UInt16 × UInt32 × α) :=
+  match text.splitOn ":" with
+  | [db, start, tail] => do
+    let (db, start, tail) ← (← db.toNat?, ← start.toNat?, ← rest tail)
+    if db < 2 ^ 16 && start < 2 ^ 32 then some (UInt16.ofNat db, UInt32.ofNat start, tail) else none
+  | _ => none
 
 def parseCommand : List String → Option Command
   | ["read", db, start, size] => do pure (.read (← db.toNat?) (← start.toNat?) (← size.toNat?))
   | ["write", db, start, hex] => do pure (.write (← db.toNat?) (← start.toNat?) (← parseHex hex))
   | ["browse"] => some .browse
+  | "read-multi" :: ranges@(_ :: _) =>
+    (ranges.mapM (parseItem fun size => size.toNat?.bind fun size =>
+      if size < 2 ^ 32 then some (UInt32.ofNat size) else none)).map .readMulti
+  | "write-multi" :: items@(_ :: _) => (items.mapM (parseItem parseHex)).map .writeMulti
   | _ => none
 
 /-- The credentials after the certificate check: `--password PW` and `--user NAME`, in
@@ -77,6 +95,20 @@ def run (check : CertificateCheck) (password : Option String) (user : String) (h
         IO.println (toHex data)
         pure client
       | .write db start data => client.writeDb (UInt16.ofNat db) (UInt32.ofNat start) data
+      | .readMulti ranges => do
+        let (client, results) ← client.readDbMulti ranges
+        for result in results do
+          IO.println (match result with
+            | .ok data => toHex data
+            | .error code => s!"error {code}")
+        pure client
+      | .writeMulti items => do
+        let (client, errors) ← client.writeDbMulti items
+        for error in errors do
+          IO.println (match error with
+            | none => "ok"
+            | some code => s!"error {code}")
+        pure client
       | .browse => do
         let (client, blocks) ← client.listDataBlocks
         for (_, name, number) in blocks do IO.println s!"{number} {name}"

@@ -41,13 +41,17 @@ tls13-lean's current `main`.
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read DB START SIZE
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write DB START HEX
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 browse
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read-multi 1:0:4 7:2:2
+.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write-multi 1:0:aabb 7:2:01
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW HOST 102 browse
 .lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW --user NAME HOST 102 browse
 ```
 
 `--pin` checks the SHA-256 fingerprint of the PLC certificate (the DER bytes); TIA Portal
 shows it, and `openssl x509 -fingerprint -sha256` prints it. `--insecure` accepts any
-certificate and warns.
+certificate and warns. `read-multi` and `write-multi` take several `DB:START:SIZE` or
+`DB:START:HEX` items, send them in as few requests as s7commplus's limits allow (50
+items, 900 frame bytes) and print one line per item: the bytes or `ok`, or `error CODE`.
 
 `--password` legitimates the session after it opens, as s7commplus `authenticate()` does,
 and the CLI reports the exchange and the protection level before and after. The firmware
@@ -68,7 +72,7 @@ python integration.py
 
 It makes a self-signed P-256 certificate, starts the emulator with TLS, and checks with the
 right pin and with `--insecure` that the session opens over TLS 1.3, browses, and that a
-write reaches the emulator; a wrong pin must fail before the session opens. The emulator
+write and a two-item `write-multi` reach the emulator; a wrong pin must fail before the session opens. The emulator
 lays out its read and write replies differently from a real PLC over TLS, so decoding
 those replies is checked on hardware only.
 

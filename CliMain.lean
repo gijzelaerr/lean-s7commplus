@@ -11,6 +11,20 @@ A command-line client for the integration tests:
     lean-s7commplus-cli HOST PORT type-info             prints every type object and its members
     lean-s7commplus-cli HOST PORT symbols               prints every tag of every data block
     lean-s7commplus-cli HOST PORT read-tag BLOCK.TAG    prints a tag's datatype and bytes
+    lean-s7commplus-cli HOST PORT read-multi DB:START:SIZE...      one line per range
+    lean-s7commplus-cli HOST PORT write-multi DB:START:HEX...      one line per item
+    lean-s7commplus-cli HOST PORT read-lids-multi AREA:LID:LID...  one line per variable
+    lean-s7commplus-cli HOST PORT write-lids-multi AREA:LID:LID=HEX...  one line per variable
+    lean-s7commplus-cli HOST PORT read-tags BLOCK.TAG...           one line per tag
+
+The multi-item commands read or write every item in as few requests as the limits allow
+(`Client.readDbMulti`, `Client.writeDbMulti`, `Client.readSymbolicMulti`,
+`Client.readTags`, `Client.writeSymbolicMulti`) and print, per item in order, the bytes as
+hex (`read-multi`), the datatype and bytes (`read-lids-multi`, `read-tags`), `ok`
+(`write-multi`, `write-lids-multi`, which writes each value as a BLOB), or
+`error CODE` with the PLC's error for that item. They exit 0 when some items fail.
+`--max-items N` and `--max-request-bytes N` set the limits (defaults 50 and 900, as in
+s7commplus; 0 turns a limit off).
 
 `read-lids` reads one variable by its access area and LID path (decimal or `0x` hex), as
 s7commplus's `browse()` gives them in `access_sequence`: a data block's area is
@@ -49,7 +63,7 @@ def toHex (data : ByteArray) : String :=
     String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
 def usage : String :=
-  "usage: lean-s7commplus-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG)"
+  "usage: lean-s7commplus-cli [--emulator] [--max-items N] [--max-request-bytes N] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT (read DB START SIZE | write DB START HEX | browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
 
 /-- A decimal or `0x`-prefixed hexadecimal number. -/
 def parseNumber (text : String) : Option Nat :=
@@ -59,11 +73,34 @@ def parseNumber (text : String) : Option Nat :=
     | digits => digits.foldlM (fun acc c => (acc * 16 + ·) <$> hexValue c) 0
   else text.toNat?
 
+/-- The value of `--flag N` and the arguments without it. -/
+def takeOption (flag : String) : List String → Option (Option Nat) × List String
+  | [] => (none, [])
+  | first :: rest =>
+    if first == flag then
+      match rest with
+      | value :: more => (some value.toNat?, more)
+      | [] => (some none, [])
+    else
+      let (found, others) := takeOption flag rest
+      (found, first :: others)
+
+/-- One line per read result: the datatype and bytes, or the item's PLC error. -/
+def resultLine (result : ItemResult) : String :=
+  match result with
+  | .ok value => s!"0x{toHex (bytes #[value.datatype])} {toHex value.rawBytes}"
+  | .error code => s!"error {code}"
+
 def run (args : List String) : IO UInt32 := do
   -- `--emulator`: the peer is the s7commplus emulator, which places keyed write replies'
   -- IntegrityIds differently from a real controller (see `responseIntegrity`).
   let emulator := args.contains "--emulator"
   let args := args.filter (· != "--emulator")
+  let (maxItems, args) := takeOption "--max-items" args
+  let (maxRequestBytes, args) := takeOption "--max-request-bytes" args
+  let (some maxItems, some maxRequestBytes) := (maxItems.getD (some 50), maxRequestBytes.getD (some 900))
+    | IO.eprintln usage; return 2
+  let limits : BatchLimits := { maxItems, maxRequestBytes }
   let (mode, args) : Option (Option ByteArray) × List String := match args with
     | "--sessionkey" :: rest => (some none, rest)
     | "--test-key2" :: hex :: rest => (some (parseHex hex), rest)
@@ -123,6 +160,78 @@ def run (args : List String) : IO UInt32 := do
     | ["read-tag", tag] =>
       let (client, value) ← client.readTag tag
       IO.println s!"0x{toHex (bytes #[value.datatype])} {toHex value.rawBytes}"
+      client.close
+    | "read-multi" :: ranges@(_ :: _) =>
+      let some ranges := ranges.mapM (fun range =>
+          match range.splitOn ":" with
+          | [db, start, size] => do
+            let (db, start, size) ← (← db.toNat?, ← start.toNat?, ← size.toNat?)
+            if db < 2 ^ 16 && start < 2 ^ 32 && size < 2 ^ 32 then
+              some (UInt16.ofNat db, UInt32.ofNat start, UInt32.ofNat size)
+            else none
+          | _ => none)
+        | IO.eprintln usage; return 2
+      let (client, results) ← client.readDbMulti ranges limits
+      for result in results do
+        IO.println (match result with
+          | .ok data => toHex data
+          | .error code => s!"error {code}")
+      client.close
+    | "write-multi" :: items@(_ :: _) =>
+      let some items := items.mapM (fun item =>
+          match item.splitOn ":" with
+          | [db, start, hex] => do
+            let (db, start, data) ← (← db.toNat?, ← start.toNat?, ← parseHex hex)
+            if db < 2 ^ 16 && start < 2 ^ 32 then some (UInt16.ofNat db, UInt32.ofNat start, data)
+            else none
+          | _ => none)
+        | IO.eprintln usage; return 2
+      let (client, errors) ← client.writeDbMulti items limits
+      for error in errors do
+        IO.println (match error with
+          | none => "ok"
+          | some code => s!"error {code}")
+      client.close
+    | "read-lids-multi" :: variables@(_ :: _) =>
+      let some variables := variables.mapM (fun entry =>
+          match entry.splitOn ":" with
+          | area :: lids@(_ :: _) => do
+            let area ← parseNumber area
+            let lids ← lids.mapM parseNumber
+            if area < 2 ^ 32 && lids.all (· < 2 ^ 32) then
+              some (UInt32.ofNat area, lids.map UInt32.ofNat)
+            else none
+          | _ => none)
+        | IO.eprintln usage; return 2
+      let (client, results) ← client.readSymbolicMulti variables limits
+      for result in results do
+        IO.println (resultLine result)
+      client.close
+    | "write-lids-multi" :: variables@(_ :: _) =>
+      let some variables := variables.mapM (fun entry =>
+          match entry.splitOn "=" with
+          | [path, hex] =>
+            match path.splitOn ":" with
+            | area :: lids@(_ :: _) => do
+              let area ← parseNumber area
+              let lids ← lids.mapM parseNumber
+              let data ← parseHex hex
+              if area < 2 ^ 32 && lids.all (· < 2 ^ 32) then
+                some (UInt32.ofNat area, lids.map UInt32.ofNat, Value.scalar (.blob 0 data))
+              else none
+            | _ => none
+          | _ => none)
+        | IO.eprintln usage; return 2
+      let (client, errors) ← client.writeSymbolicMulti variables limits
+      for error in errors do
+        IO.println (match error with
+          | none => "ok"
+          | some code => s!"error {code}")
+      client.close
+    | "read-tags" :: tags@(_ :: _) =>
+      let (client, results) ← client.readTags tags limits
+      for result in results do
+        IO.println (resultLine result)
       client.close
     | ["browse"] =>
       let (client, blocks) ← client.listDataBlocks

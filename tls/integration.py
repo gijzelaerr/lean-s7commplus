@@ -350,6 +350,14 @@ def main() -> None:
                 expect("connected over TLSv1.3" in write.stderr, f"{label}: write connects over TLS 1.3", write)
                 data = bytes(server.get_db(7).data)
                 expect(data.hex() == value, f"{label}: the emulator's DB7 holds {value}", write)
+                # Two items in one SetMultiVariables request: both reach the emulator.
+                multi = cli(check, port, "write-multi", f"7:0:{value[4:]}", f"1:14:{value[:4]}")
+                expect("connected over TLSv1.3" in multi.stderr, f"{label}: write-multi connects over TLS 1.3", multi)
+                expect(
+                    bytes(server.get_db(7).data)[:2].hex() == value[4:] and bytes(server.get_db(1).data)[14:].hex() == value[:4],
+                    f"{label}: write-multi wrote both items",
+                    multi,
+                )
             wrong = cli(["--pin", "00" * 32], port, "browse")
             expect(wrong.returncode == 1, "a wrong pin exits 1", wrong)
             expect("does not match the pinned fingerprint" in wrong.stderr, "a wrong pin is reported", wrong)
