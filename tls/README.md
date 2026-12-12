@@ -66,7 +66,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@53dd2e0d7f8f377663941a8d84f0975ed0385814" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@7d23400a2a4618f9827129d894e82b919983e9ef" cryptography
 python integration.py
 ```
 
