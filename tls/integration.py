@@ -31,13 +31,12 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
-from s7commplus.codec import decode_header
 from s7commplus.legitimation import build_legacy_response, build_new_response
 from s7commplus.protocol import DataType, FunctionCode
 from s7commplus.server import S7CommPlusServer
@@ -133,11 +132,6 @@ class LegitimatingServer(S7CommPlusServer):  # type: ignore[misc]
         self.keylog: Optional[Path] = None
         self.challenge: Optional[bytes] = None
         self.responses: list[tuple[int, bool]] = []
-        self._request = b""
-
-    def _process_request(self, data: bytes, *args: Any, **kwargs: Any) -> Any:
-        self._request = bytes(data)
-        return super()._process_request(data, *args, **kwargs)
 
     def _handle_create_object(self, seq_num: int, request_data: bytes) -> bytes:
         response = super()._handle_create_object(seq_num, request_data)
@@ -170,25 +164,23 @@ class LegitimatingServer(S7CommPlusServer):  # type: ignore[misc]
         secrets = [line.split() for line in self.keylog.read_text().splitlines() if line.startswith("EXPORTER_SECRET ")]
         return oms_secret(bytes.fromhex(secrets[-1][2]))
 
-    def _build_error_response(self, seq_num: int, session_id: int, function_code: int) -> bytes:
-        if function_code != SET_VARIABLE:
-            return bytes(super()._build_error_response(seq_num, session_id, function_code))
-        _, length, consumed = decode_header(self._request)
-        data = self._request[consumed : consumed + length][14:]
+    def _handle_set_variable(self, seq_num: int, session_id: int, request_data: bytes) -> bytes:
         # [object id][count][address][value]
-        _, used = decode_uint32_vlq(data, 4)
-        address, more = decode_uint32_vlq(data, 4 + used)
+        _, used = decode_uint32_vlq(request_data, 4)
+        address, more = decode_uint32_vlq(request_data, 4 + used)
+        if address not in (SERVER_SESSION_RESPONSE, LEGITIMATE):
+            return bytes(super()._handle_set_variable(seq_num, session_id, request_data))
         offset = 4 + used + more
-        if address == SERVER_SESSION_RESPONSE and data[offset : offset + 2] == bytes([0x10, DataType.USINT]):
+        if address == SERVER_SESSION_RESPONSE and request_data[offset : offset + 2] == bytes([0x10, DataType.USINT]):
             offset += 2
             expected = build_legacy_response(self.password, self.challenge or b"")
-        elif address == LEGITIMATE and data[offset : offset + 3] == bytes([0x00, DataType.BLOB, 0x00]):
+        elif address == LEGITIMATE and request_data[offset : offset + 3] == bytes([0x00, DataType.BLOB, 0x00]):
             offset += 3
             expected = build_new_response(self.password, self.challenge or b"", self.oms_secret(), self.user)
         else:
             expected = None
-        size, used = decode_uint32_vlq(data, offset)
-        accepted = expected is not None and data[offset + used : offset + used + size] == expected
+        size, used = decode_uint32_vlq(request_data, offset)
+        accepted = expected is not None and request_data[offset + used : offset + used + size] == expected
         self.responses.append((address, accepted))
         if accepted:
             self.level = 1

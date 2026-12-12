@@ -26,7 +26,7 @@ owner's decisions.
 lake build LeanS7CommPlus lean-s7commplus-tests lean-s7commplus-axioms lean-s7commplus-cli lean-s7commplus-decode
 lake exe lean-s7commplus-tests
 lake exe lean-s7commplus-axioms
-python -m pip install "s7commplus==0.3.0"
+python -m pip install "s7commplus==0.9.0"
 python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
 ```

@@ -1059,8 +1059,8 @@ def testResponseIntegrity : IO Unit := do
   -- the table
   check (responseIntegrity .controller .s71200 FunctionCode.setMultiVariables == .afterBody)
     "an S7-1200's write reply carries its IntegrityId after the body"
-  check (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables == .leading)
-    "the emulator's write reply leads with its IntegrityId"
+  check (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables == .trailing 0)
+    "the emulator's family-01 write reply: IntegrityId after the body, no fill"
   check (responseIntegrity .controller .s71200 FunctionCode.getMultiVariables == .trailing 4)
     "a CPU 1214C's read reply: IntegrityId, then four fill bytes"
   check (responseIntegrity .emulator .s71200 FunctionCode.getMultiVariables == .trailing 0)
@@ -1075,10 +1075,10 @@ def testResponseIntegrity : IO Unit := do
     "an S7-1200's SetVariable reply carries its IntegrityId after the body"
   check (responseIntegrity .controller .s71200 FunctionCode.getVarSubstreamed == .afterBody)
     "an S7-1200's GetVarSubstreamed reply carries its IntegrityId after the body"
-  check (responseIntegrity .emulator .s71200 FunctionCode.setVariable == .leading)
-    "the emulator's SetVariable reply still leads with its IntegrityId"
+  check (responseIntegrity .emulator .s71200 FunctionCode.setVariable == .afterBody)
+    "the emulator's family-01 SetVariable reply reads its return value first"
   check (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables == .leading)
-    "the emulator keeps its own layout"
+    "the emulator's family-00 write reply leads with its IntegrityId"
   check (responseIntegrity .controller .plcsim FunctionCode.setMultiVariables == .afterBody)
     "PLCSIM's replies carry their IntegrityId after the body"
   check (responseIntegrity .controller .s71500 FunctionCode.getMultiVariables == .trailing 4)
@@ -1097,6 +1097,14 @@ def testResponseIntegrity : IO Unit := do
   check (readOk (.trailing 4) (readBody ++ "02" ++ "00000000")) "a CPU 1214C read reply"
   check (!readOk (.trailing 4) (readBody ++ "02" ++ "00000001")) "the fill must be zero"
   check (!readOk (.trailing 0) (readBody ++ "02" ++ "00000000")) "nothing may follow the id"
+  -- the s7commplus 0.9.0 emulator's family-01 write reply: return value, error-list end, id
+  let writeOk (integrity : ResponseIntegrity) (hex : String) : Bool :=
+    match decodeWithIntegrity integrity decodeWriteReply (hexBytes hex) with
+    | .ok reply => reply.returnValue == 0 && reply.errors.isEmpty
+    | .error _ => false
+  check (writeOk (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables) "000002")
+    "the emulator's family-01 write reply"
+  check (!writeOk .leading "000002") "the emulator's family-01 write reply does not lead with its id"
   -- Read replies captured on 2026-12-06 (payload after the response header). A CPU
   -- 1511-1 PN FW V2.9.9 reading 4 bytes of a standard DB: one BLOB value, the id 05,
   -- four fill bytes.
