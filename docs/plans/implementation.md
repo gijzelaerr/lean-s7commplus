@@ -95,12 +95,13 @@ The client now checks the value of a controller's reply IntegrityId, not only it
 position. **This changes what the client accepts.**
 
 - **The rule** (`replyIntegrityId`): the reply id is the request's id plus the request's
-  sequence number, modulo 2³². A script over the lab captures (s7-testlab, 2026-11-28 to
-  2026-12-07: Lean, s7commplus and TIA Portal sessions with a CPU 1211C FW V4.5.2, a CPU
-  1512SP F-1 PN FW V1.8.4 and a CPU 1511-1 PN FW V2.9.9) and the CPU 1214C fixture
+  sequence number. A script over the lab captures (s7-testlab, 2026-11-28 to 2026-12-07:
+  Lean, s7commplus and TIA Portal sessions with a CPU 1211C FW V4.5.2, a CPU 1512SP F-1
+  PN on FW V2.6.1 and V1.8.4 and a CPU 1511-1 PN FW V2.9.9) and the CPU 1214C fixture
   found it on about 1,500 keyed replies: GetMultiVariables, SetMultiVariables,
   SetVariable, GetVarSubstreamed and EXPLORE on both key families, the legitimation on
-  family 01, and TIA Portal's GetLink. The largest pair was id 63 at sequence 66 (reply
+  family 01, and TIA Portal's GetLink and DeleteObject (except the DeleteObject that
+  closes the session, which carries no id, and two refused ones). The largest pair was id 63 at sequence 66 (reply
   id 129, two bytes). Two Lean requests carry the controller's notion of the id
   elsewhere: the session activation, whose reply id is twice the sequence number (its
   key qualifier is the sequence number), and the S7-1200 challenge read, whose reply id
@@ -120,15 +121,21 @@ position. **This changes what the client accepts.**
   the one TLS capture, s7commplus's debug log of a CPU 1511-1 PN FW V2.9.9, shows a read
   reply with id 5 for read id 1 at sequence 4, and a write reply whose sequence number it
   does not record. A reply with the generic error function is not checked.
-- **The emulator** (s7commplus 0.3.0 and current master) sends its own read or write
-  counter's value, without the sequence number, and its counters also count the session
-  setup write: the S7-1200 challenge read is answered with id 0 where a CPU 1211C sends
-  3. The emulator profile (`--emulator`, now applied from the session setup on) does not
-  check the value. The Python client never reads it, so the emulator was left as is.
+- **The emulator** (s7commplus 0.3.0, measured in a keyed session; master has the same
+  code) answers with its own read or write counter, counted from 0 without the client's
+  skips and without the sequence number: the S7-1200 challenge read at sequence 2 gets
+  id 0 (a CPU 1211C sends 3), and a read with request id 3 at sequence 5 gets id 2 (a
+  controller sends 8). The emulator profile (`--emulator` for both CLIs, now applied
+  from the session setup on) does not check the value; `tls/integration.py` passes it.
+  The emulator is not changed here: to send a controller's value it would have to read
+  each request's id (a position that differs per request) and add the sequence number,
+  a design change in s7commplus for the owner.
 - **Not covered**: PLCSIM, the legitimation of an S7-1500, TLS replies other than reads,
-  generic error replies, and ids near 2³² (no capture comes close). TIA Portal's
-  DeleteObject replies do not end with an id and the fill; Lean sends no keyed
-  DeleteObject.
+  generic error replies, and the ends of the counters: the sum is taken modulo 2³² as a
+  choice of the model, and no capture shows what a controller adds once the 16-bit
+  sequence number wraps after 65,536 requests (a mismatch now ends the session). The
+  check has not yet run against a controller; the captures it is built from are
+  Lean's own sessions of 2026-12-06 and earlier.
 
 ## VLQ lengths, minimality and exact acceptance (2026-12-04)
 

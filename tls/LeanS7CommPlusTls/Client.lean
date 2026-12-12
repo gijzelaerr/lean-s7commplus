@@ -34,6 +34,10 @@ structure TlsClient where
   /-- The TLS exporter secret for `EXPERIMENTAL_OMS`, rolled after each new-mode
       legitimation; `none` when the engine could not export it. -/
   omsSecret : Option ByteArray := none
+  /-- The kind of peer: a controller's read replies carry the request's id plus the
+      sequence number (`tlsReplyIntegrityId`); the s7commplus emulator sends its own
+      counter's value, which is not checked. -/
+  peer : PeerProfile := .controller
 
 private def orFail [Repr ε] (label : String) (result : Except ε α) : IO α :=
   match result with
@@ -102,14 +106,16 @@ def TlsClient.plainStep (client : TlsClient) (request : Request)
   pure ({ client with session }, payload)
 
 /-- One request with an IntegrityId in a V2 frame (`Session.sendV2`): the reply's
-    function (the request's, or the generic error) and payload. A read reply must carry
-    the request's id plus its sequence number (`tlsReplyIntegrityId`). -/
+    function (the request's, or the generic error) and payload. From a controller, a read
+    reply must carry the request's id plus its sequence number (`tlsReplyIntegrityId`). -/
 def TlsClient.stepReply (client : TlsClient) (request : Request) : IO (TlsClient × UInt16 × ByteArray) := do
   let some (frame, header, sent, counters) := client.session.sendV2 client.counters request
     | throw <| IO.userError s!"request {request.function} is not allowed in this phase"
   let (_, message) ← orFail "reply frame" (reassemble (← client.roundTrip frame))
   let (reply, payload) ← orFail "reply header" (splitResponse message)
-  let expected := tlsReplyIntegrityId request (client.counters.next request.function).1 header.sequence
+  let expected := match client.peer with
+    | .controller => tlsReplyIntegrityId request (client.counters.next request.function).1 header.sequence
+    | .emulator => none
   if let .error message := checkReplyTo request expected reply payload then
     throw <| IO.userError message
   let some session := sent.receive request header reply none
@@ -161,8 +167,8 @@ inductive CertificateCheck where
     With a password, legitimate (`TlsClient.authenticate`) and close the connection if
     that fails. -/
 def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
-    (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "") :
-    IO (TlsClient × String × Option LegitimationReport) := do
+    (timeoutMs : Option Nat := some 5000) (password : Option String := none) (user : String := "")
+    (peer : PeerProfile := .controller) : IO (TlsClient × String × Option LegitimationReport) := do
   let connection ← connectTransport host port timeoutMs
   let plain : Client := { connection, session := Session.initial, timeoutMs }
   let (plain, _) ← plain.step .initSsl
@@ -179,7 +185,7 @@ def TlsClient.connect (host : String) (port : UInt16) (check : CertificateCheck)
   let omsSecret ← try
       pure (some (← engine.exportKeyingMaterial omsExporterLabel (UInt32.ofNat omsExporterLength)))
     catch _ => pure none
-  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret }
+  let client : TlsClient := { connection, engine, session := plain.session, timeoutMs, omsSecret, peer }
   let (client, payload) ← client.plainStep .createObject fun payload =>
     match decodeCreateObjectReply payload with
     | .ok reply => some reply.sessionId
@@ -239,7 +245,7 @@ def TlsClient.writeDb (client : TlsClient) (db : UInt16) (start : UInt32) (data 
   pure client
 
 /-- One GetMultiVariables request and its reply, the IntegrityId after the body as in
-    `TlsClient.readDb`. -/
+    `TlsClient.readDb`; from a controller its value is checked in `TlsClient.stepReply`. -/
 def TlsClient.readExchange (client : TlsClient) (request : ReadRequest) : IO (TlsClient × ReadReply) := do
   let (client, payload) ← client.step (.read request)
   pure (client, ← orFail "read reply" (decodeWithIntegrity (.trailing 4) decodeReadReply payload))

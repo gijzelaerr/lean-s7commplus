@@ -1227,6 +1227,46 @@ def testReplyIntegrityIds : IO Unit := do
   check (keyed.openReplyTo read none reply).toBool "with nothing expected the id is not read"
   check (keyed.openReplyTo read (some 5) (flipByte reply 40)).toBool.not "a changed byte is refused first"
 
+/-- The expected reply ids along the request sequences of the Lean keyed sessions captured
+    on 2026-12-06 (s7-testlab `lean-h3`), with the counters as `Client.openSessionKey` and
+    `Client.renewSessionKey` move them: each must equal the captured reply id. -/
+def testReplyIntegrityIdSessions : IO Unit := do
+  let read : Request := .read { addresses := [ItemAddress.db 91 0 4], form := .vlq, keyQualifier := 0 }
+  let write : Request := .write
+    { addresses := [ItemAddress.db 91 0 1], values := [.scalar (.blob 0 (bytes #[0]))], form := .vlq,
+      keyQualifier := 0 }
+  -- After CreateObject (sequence 0) and the SessionKey setup (sequence 1).
+  let start : Session := { phase := .ready, sessionId := 0x70400000, sequence := 2 }
+  let keyed := Keyed.install (seqBytes 24 3 1)
+  let run (family : KeyFamily) (label : String) (session : Session) (keyed : Keyed)
+      (steps : List (Request × UInt32)) : IO (Session × Keyed) := do
+    let mut state := (session, keyed)
+    for (request, captured) in steps do
+      let (session, keyed) := state
+      let some (_, header, next, keyed') := session.sendKeyed keyed request
+        | throw <| IO.userError s!"{label}: request not allowed"
+      let expected := replyIntegrityId family request (keyed.counters.next request.function).1 header.sequence
+      check (expected == some captured) s!"{label}: sequence {header.sequence} expects {expected}, captured {captured}"
+      state := (next, keyed')
+    pure state
+  -- CPU 1211C FW V4.5.2 (family 01), no password: no activation, both counters skip one.
+  let plain := keyed.skipAfterLegitimation .s71200 false
+  let _ ← run .s71200 "CPU 1211C read" start plain [(.getVarSubstreamed 1842, 3), (read, 5)]
+  let _ ← run .s71200 "CPU 1211C write" start plain [(.getVarSubstreamed 1842, 3), (write, 4)]
+  -- With a password: the challenge read and the answer, then only the read counter skips.
+  let (session, legitimated) ← run .s71200 "CPU 1211C legitimation" start keyed
+    [(.getVarSubstreamedV1 303, 3), (.legitimate (bytes #[0]), 3)]
+  let _ ← run .s71200 "CPU 1211C after legitimation" session (legitimated.skipAfterLegitimation .s71200 true)
+    [(.getVarSubstreamed 1842, 6), (read, 8)]
+  -- CPU 1512SP F-1 PN FW V1.8.4 (family 00): the activation, then the write counter
+  -- continues from the next sequence number; a renewal, then a read.
+  let (session, activated) ← run .s71500 "CPU 1512SP activation" start keyed [(.activate, 4)]
+  let activated := activated.continueAfterActivation .s71500 session.sequence
+  let _ ← run .s71500 "CPU 1512SP read" session activated [(.getVarSubstreamed 1842, 3), (read, 5)]
+  let _ ← run .s71500 "CPU 1512SP write" session activated [(.getVarSubstreamed 1842, 3), (write, 7)]
+  let _ ← run .s71500 "CPU 1512SP renewal" session activated
+    [(.getVarSubstreamed 1842, 3), (.getVarSubstreamed 303, 5), (.renewSessionKey (bytes #[0]), 8), (read, 8)]
+
 /-- A V2 session over TLS: the request frames s7commplus sent a CPU 1511-1 PN FW V2.9.9
     (its debug log of 2026-11-29), session 0x70000C88. -/
 def testV2Session : IO Unit := do
@@ -2412,6 +2452,7 @@ def main : IO Unit := do
   testChallengeMarker
   testResponseIntegrity
   testReplyIntegrityIds
+  testReplyIntegrityIdSessions
   testSymbolicRead
   testArrayFlag80
   testTypeInfoLists

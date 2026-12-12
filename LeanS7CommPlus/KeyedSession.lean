@@ -186,11 +186,11 @@ Captures fix what a controller's reply id is worth, not only where it sits. -/
     request used (its counter's value, `IntegrityCounters.next`) and the request's
     sequence number; `none` where no capture fixes it, and the reply is not checked.
 
-    The rule: the request's id plus its sequence number, modulo 2³². It holds on about
-    1,500 keyed replies in the lab captures (s7-testlab, 2026-11-28 to 2026-12-07):
-    Lean, s7commplus and TIA Portal sessions with a CPU 1211C FW V4.5.2
-    configured as V4.2 (key family 01) and a CPU 1512SP F-1 PN FW V1.8.4 and a CPU
-    1511-1 PN FW V2.9.9 (key family 00), and the CPU 1214C FW V4.2 fixture. They cover
+    The rule: the request's id plus its sequence number. It holds on about 1,500 keyed
+    replies in the lab captures (s7-testlab, 2026-11-28 to 2026-12-07): Lean, s7commplus
+    and TIA Portal sessions with a CPU 1211C FW V4.5.2
+    configured as V4.2 (key family 01) and a CPU 1512SP F-1 PN on FW V2.6.1 and V1.8.4
+    and a CPU 1511-1 PN FW V2.9.9 (key family 00), and the CPU 1214C FW V4.2 fixture. They cover
     GetMultiVariables, SetMultiVariables, SetVariable, GetVarSubstreamed and EXPLORE on
     both families, and the legitimation (SetVarSubstreamed) on family 01 only; the
     largest pair is id 63 at sequence 66, reply id 129. Two requests do not carry their
@@ -205,8 +205,13 @@ Captures fix what a controller's reply id is worth, not only where it sits. -/
       sequence number from the read id plus one plus the sequence number.
 
     PLCSIM (key family 03), the legitimation on an S7-1500, and the requests Lean never
-    sends keyed are not covered. Of those, TIA Portal's GetLink replies follow the rule,
-    and its DeleteObject replies do not end with an id and the fill. -/
+    sends keyed are not covered. Of those, TIA Portal's GetLink and DeleteObject replies
+    follow the rule, except the DeleteObject that closes the session (return value, the
+    session id, four zero bytes: no id) and two refused ones.
+
+    No capture comes near the ends of the counters: the sum is taken modulo 2³² as a
+    choice of the model, and the 16-bit sequence number wraps after 65,536 requests
+    without a capture of what the controller adds then. -/
 def replyIntegrityId (family : KeyFamily) (request : Request) (requestId : UInt32)
     (sequence : UInt16) : Option UInt32 :=
   if family = .plcsim then none

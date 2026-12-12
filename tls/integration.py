@@ -86,7 +86,9 @@ def free_port() -> int:
 
 def cli(check: list[str], port: int, *args: str, options: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [str(CLI), *check, *options, "127.0.0.1", str(port), *args],
+        # --emulator: the emulator's reply IntegrityIds are its own counter, not the
+        # request's id plus the sequence number a controller sends, and are not checked.
+        [str(CLI), "--emulator", *check, *options, "127.0.0.1", str(port), *args],
         capture_output=True,
         text=True,
         timeout=60,
