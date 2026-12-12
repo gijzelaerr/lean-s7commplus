@@ -116,13 +116,14 @@ def Keyed.openReply (keyed : Keyed) (reply : ByteArray) : Except OpenError ByteA
 /-! ## Where a keyed reply carries its IntegrityId
 
 A peer fact the session cannot detect: the emulator and a CPU 1214C share key family 01
-but place the SetMultiVariables reply's IntegrityId differently. -/
+but end the SetMultiVariables reply differently (the controller sends four fill bytes
+after the IntegrityId). -/
 
 /-- The kind of peer, for the facts the session cannot detect. -/
 inductive PeerProfile where
   /-- A real controller (or PLCSIM), following s7commplus's hardware rules. -/
   | controller
-  /-- The s7commplus 0.3.0 emulator (`SessionKeyServer`), as `integration/run.py` runs it. -/
+  /-- The s7commplus emulator (`SessionKeyServer`), as `integration/run.py` runs it. -/
   | emulator
   deriving Repr, BEq, DecidableEq
 
@@ -145,16 +146,21 @@ inductive PeerProfile where
       id's value settles the layout: on every captured reply it is the request's id plus
       the sequence number, so in a CPU 1211C renewal reply `00 05 00000000` the `00` is
       the return value and `05` the id. Every other reply leads with it.
-    - **The emulator**, probed with the Python client on 2026-11-11: a GetMultiVariables
-      reply carries the id after the body with no fill (`… 00 00 02`), a
-      SetMultiVariables reply leads with it (`02 00 00 00`), and an EXPLORE reply
-      starts with its return value. -/
+    - **The emulator** of s7commplus 0.9.0 (`server.py`, the V1 branch of
+      `_handle_client`): a GetMultiVariables reply carries the id after the body with no
+      fill (`… 00 00 02`), and an EXPLORE reply starts with its return value. With a key
+      of family 01 its SetMultiVariables reply carries the id after the body with no
+      fill (`00 00 02`, s7commplus#136) and its SetVariable reply the return value, the
+      id and four fill bytes (s7commplus#265); with another key both lead with the id. In
+      0.3.0 (probed 2026-11-11) every write reply led with it. -/
 def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt16) :
     ResponseIntegrity :=
   match peer with
   | .emulator =>
     if function = FunctionCode.getMultiVariables then .trailing 0
     else if function = FunctionCode.explore then .afterBody
+    else if family = .s71200 ∧ function = FunctionCode.setMultiVariables then .trailing 0
+    else if family = .s71200 ∧ function = FunctionCode.setVariable then .afterBody
     else .leading
   | .controller =>
     if function = FunctionCode.getMultiVariables then

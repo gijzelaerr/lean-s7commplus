@@ -66,19 +66,25 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus==0.3.0" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@7d23400a2a4618f9827129d894e82b919983e9ef" cryptography
 python integration.py
 ```
 
-It makes a self-signed P-256 certificate, starts the emulator with TLS, and checks with the
-right pin and with `--insecure` that the session opens over TLS 1.3, browses, and that a
-write and a two-item `write-multi` reach the emulator; a wrong pin must fail before the session opens. The emulator
-lays out its read and write replies differently from a real PLC over TLS, so decoding
-those replies is checked on hardware only.
+It makes a self-signed P-256 certificate, starts the emulator with TLS and protocol V2,
+and checks with the right pin and with `--insecure` that the session opens over TLS 1.3,
+browses, reads, writes and reads the write back, and reads and writes two items in one
+request (`read-multi`, `write-multi`); a read of a missing data block and a wrong pin
+must fail, the pin before the session opens. The read and write replies end with the
+IntegrityId and four zero bytes, as a real PLC's over TLS do, so the client's decoding
+of them, one item or several, is checked here as well as on hardware. That layout needs
+the emulator from s7commplus#284 (merged, unreleased): up to 0.9.0 the V2 emulator sent
+the IntegrityId last, and the client refuses such a reply.
 
-The 0.3.0 emulator cannot legitimate over TLS (no device string, no protection-level
-read, no SetVariable), so `--password` against it must fail cleanly. A subclass of it in
-`integration.py` adds those three and checks the legacy and new responses, with and without
-a user name, a wrong password, full access and unsupported firmware; it compares each
-response with s7commplus's own, using the exporter secret from its side of the session.
-Legitimation over TLS has not met a PLC yet.
+The emulator cannot legitimate over TLS: its ServerSessionVersion has no device string,
+it answers the protection-level read with the session challenge, and it accepts any
+SetVariable. So `--password` against it must fail cleanly. A subclass of it in
+`integration.py` adds the device string and the level read, checks the legitimation
+write, and covers the legacy and new responses, with and without a user name, a wrong
+password, full access and unsupported firmware. It compares each response with
+s7commplus's own, using the exporter secret from its side of the session. Legitimation
+over TLS has met one PLC, in the legacy exchange (see the plan).
