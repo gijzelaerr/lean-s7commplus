@@ -196,7 +196,7 @@ theorem responseIntegrity_emulator_s71500 (function : UInt16)
     (h : function = FunctionCode.getMultiVariables ∨ function = FunctionCode.setMultiVariables ∨
       function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed) :
     responseIntegrity .emulator .s71500 function = responseIntegrity .controller .s71500 function := by
-  rcases h with rfl | rfl | rfl | rfl <;> decide
+  rcases h with rfl | rfl | rfl | rfl <;> rfl
 
 /-! ## The value of a reply's IntegrityId
 
