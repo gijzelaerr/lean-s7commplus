@@ -108,6 +108,24 @@ its EXPLORE replies without an ExploreId. The TLS CLI's `--emulator` is gone: ov
 the emulator's read replies end with the id and four zero bytes, as a controller's do,
 so nothing else told the peers apart. CI pins the emulator by commit, in both jobs.
 
+**Family 00** (gijzelaerr/s7commplus#292, which fixes s7commplus#289). With a key of
+family 00 the emulator led its SetMultiVariables and SetVariable replies with the id, so
+s7commplus's own client, which reads an S7-1500's write reply return value first, took
+the id for the return value and `db_write` failed; Lean's `.emulator` rows followed that
+layout, and Lean's controller profile refused it. The emulator now ends its family-00
+GetMultiVariables, SetMultiVariables, SetVariable and GetVarSubstreamed replies with the
+id and four zero bytes, after a body that starts with the return value, as the captures
+of 2026-12-06 show for a CPU 1512SP F-1 PN FW V1.8.4 and a CPU 1511-1 PN FW V2.9.9. For
+those four functions `responseIntegrity .emulator .s71500` now equals
+`.controller .s71500` (`responseIntegrity_emulator_s71500`), and `emulatorReplyIdFill`
+gives 4. What still separates the profiles on family 00: the EXPLORE reply has no
+ExploreId, and CreateObject and DeleteObject replies still lead with the id (no
+family-00 capture of them in a keyed session; Lean sends neither keyed). The
+legitimation reply already ended with the id and four zero bytes. `integration/run.py`
+now has a family-00 pass: read, write, `read-multi`, `write-multi` and `browse` with
+`--emulator`, the same reads and writes with the controller profile, which refuses only
+the EXPLORE reply, and the Python client on the same session.
+
 ## Reply IntegrityId values (2026-12-12)
 
 The client now checks the value of a controller's reply IntegrityId, not only its

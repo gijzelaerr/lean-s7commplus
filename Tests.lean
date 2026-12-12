@@ -1077,8 +1077,14 @@ def testResponseIntegrity : IO Unit := do
     "an S7-1200's GetVarSubstreamed reply carries its IntegrityId after the body"
   check (responseIntegrity .emulator .s71200 FunctionCode.setVariable == .afterBody)
     "the emulator's family-01 SetVariable reply reads its return value first"
-  check (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables == .leading)
-    "the emulator's family-00 write reply leads with its IntegrityId"
+  check (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables == .afterBody)
+    "the emulator's family-00 write reply reads its return value first (s7commplus#292)"
+  for function in [FunctionCode.getMultiVariables, FunctionCode.setMultiVariables,
+      FunctionCode.setVariable, FunctionCode.getVarSubstreamed] do
+    check (responseIntegrity .emulator .s71500 function == responseIntegrity .controller .s71500 function)
+      s!"the emulator's family-00 row for function {function} is an S7-1500's"
+  check (responseIntegrity .emulator .s71500 FunctionCode.deleteObject == .leading)
+    "the emulator's family-00 DeleteObject reply still leads with its IntegrityId"
   check (responseIntegrity .controller .plcsim FunctionCode.setMultiVariables == .afterBody)
     "PLCSIM's replies carry their IntegrityId after the body"
   check (responseIntegrity .controller .s71500 FunctionCode.getMultiVariables == .trailing 4)
@@ -1108,6 +1114,13 @@ def testResponseIntegrity : IO Unit := do
   check (!writeOk (responseIntegrity .emulator .s71200 FunctionCode.setMultiVariables) "000002")
     "the emulator's family-01 write reply without its fill is refused"
   check (!writeOk .leading "00000200000000") "the emulator's family-01 write reply does not lead with its id"
+  -- the emulator's family-00 replies (s7commplus#292): an S7-1500's layout
+  check (writeOk (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables) "00000700000000")
+    "the emulator's family-00 write reply decodes as accepted"
+  check (readOk (responseIntegrity .emulator .s71500 FunctionCode.getMultiVariables) (readBody ++ "08" ++ "00000000"))
+    "the emulator's family-00 read reply decodes"
+  check (!readOk (responseIntegrity .emulator .s71500 FunctionCode.getMultiVariables) (readBody ++ "08"))
+    "the emulator's family-00 read reply must have its fill"
   -- Read replies captured on 2026-12-06 (payload after the response header). A CPU
   -- 1511-1 PN FW V2.9.9 reading 4 bytes of a standard DB: one BLOB value, the id 05,
   -- four fill bytes.
@@ -1245,6 +1258,26 @@ def testReplyIntegrityIds : IO Unit := do
     check (!emulatorAccepts function (expected + 1) hex) s!"emulator {label}: a wrong IntegrityId is refused"
   check (emulatorAccepts FunctionCode.getMultiVariables 129 "00018101")
     "an emulator reply with a two-byte id (81 01)"
+  -- With a key of family 00 (s7commplus#292) the emulator ends these replies with the id
+  -- and four zero bytes, as a CPU 1512SP F-1 PN FW V1.8.4 does; the bytes are the
+  -- emulator's (s7commplus tests/test_emulator_reply_integrity_id.py), the ids that
+  -- CPU's captured pairs. A controller-profile check accepts them too.
+  for (label, function, expected, hex) in [
+      ("read", FunctionCode.getMultiVariables, (8 : UInt32), "0001001400040203040500000800000000"),
+      ("write", FunctionCode.setMultiVariables, 7, "00000700000000"),
+      ("write, a two-byte id", FunctionCode.setMultiVariables, 129, "0000810100000000"),
+      ("session activation", FunctionCode.setVariable, 4, "000400000000"),
+      ("GetVarSubstreamed", FunctionCode.getVarSubstreamed, 5, "00001002000500000000")] do
+    for peer in [PeerProfile.emulator, PeerProfile.controller] do
+      check (checkPeerReplyIntegrityId peer .s71500 function expected (hexBytes hex)).toBool
+        s!"emulator family-00 {label}: carries IntegrityId {expected} ({repr peer})"
+      check (!(checkPeerReplyIntegrityId peer .s71500 function (expected + 1) (hexBytes hex)).toBool)
+        s!"emulator family-00 {label}: a wrong IntegrityId is refused ({repr peer})"
+  check (!(checkPeerReplyIntegrityId .emulator .s71500 FunctionCode.setMultiVariables 7 (hexBytes "07000000")).toBool)
+    "the emulator's earlier family-00 write reply, led by its id, is refused"
+  check (!(checkPeerReplyIntegrityId .emulator .s71500 FunctionCode.getMultiVariables 8
+      (hexBytes "00010014000402030405000008")).toBool)
+    "the emulator's earlier family-00 read reply, without its fill, is refused"
   let emulatorRead := sealV3 keyed.mac (hexBytes "320000054c0000000334" ++ hexBytes "000100140004000102030005")
   check (keyed.openReplyTo read (some 5) emulatorRead .emulator .s71200).toBool
     "an emulator read reply opens with IntegrityId 5"

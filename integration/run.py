@@ -2,8 +2,8 @@
 
 Starts integration/emulator.py, runs lean-s7commplus-cli against it, and checks each
 result against the emulator's data and against the Python client. The checks run
-against whole replies, against replies split into 8-byte fragments, and in a V1
-SessionKey session with split replies. In the SessionKey pass both clients get key2
+against whole replies, against replies split into 8-byte fragments, and in V1
+SessionKey sessions with split replies and a key of family 01, then of family 00. In the SessionKey pass both clients get key2
 instead of drawing it, so that the session key they derive from key2 and the emulator's
 challenge is the one the emulator holds. Each builds a real blob from the other random
 draws and legitimates with a password, but the emulator cannot decrypt a blob, checks
@@ -34,8 +34,9 @@ PASSWORD = "secret"
 def cli(port: int, *args: str, flags: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     # --emulator: the emulator places keyed replies' IntegrityIds differently from a real
     # controller of the same key family (LeanS7CommPlus.responseIntegrity and
-    # emulatorReplyIdFill), and its EXPLORE reply has no ExploreId before the objects, plain
-    # or keyed. The ids' values are checked as a controller's: the request's id plus its
+    # emulatorReplyIdFill; on family 00 only for EXPLORE, CreateObject and DeleteObject since
+    # gijzelaerr/s7commplus#292), and its EXPLORE reply has no ExploreId before the objects,
+    # plain or keyed. The ids' values are checked as a controller's: the request's id plus its
     # sequence number (gijzelaerr/s7commplus#288).
     prefix = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD] if KEYED else ["--emulator"]
     return subprocess.run(
@@ -182,11 +183,83 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         emulator.wait(timeout=30)
 
 
+def run_family00_checks() -> None:
+    """A SessionKey session with a key of family 00 (S7-1500), split replies.
+
+    Since gijzelaerr/s7commplus#292 the emulator ends its family-00 read, write and
+    SetVariable replies with the IntegrityId and four zero bytes, as a CPU 1512SP F-1 PN
+    FW V1.8.4 does, so the controller profile reads and writes too; only its EXPLORE
+    reply, without an ExploreId, still needs --emulator.
+    """
+    global KEYED
+    KEYED = True
+    print("emulator max_response_pdu=8 sessionkey=True family=00")
+    emulator = subprocess.Popen(
+        [sys.executable, str(ROOT / "integration" / "emulator.py"), "8", "--sessionkey", "--family00"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert emulator.stdout is not None
+        port = int(emulator.stdout.readline())
+        read = cli(port, "read", "1", "2", "4")
+        expect(read.returncode == 0 and read.stdout.strip() == "02030405", f"family 00: read DB1.2..6: {read.stdout!r} {read.stderr!r}")
+        write = cli(port, "write", "1", "0", "aabb")
+        expect(write.returncode == 0, f"family 00: write DB1.0..2: {write.stderr!r}")
+        after = cli(port, "read", "1", "0", "4")
+        expect(after.stdout.strip() == "aabb0203", f"family 00: read after write: {after.stdout!r}")
+        multi = cli(port, "--max-items", "1", "read-multi", "1:0:2", "99:0:1", "7:0:4")
+        lines = multi.stdout.splitlines()
+        expect(
+            multi.returncode == 0 and len(lines) == 3 and lines[0] == "aabb" and lines[1].startswith("error ") and lines[2] == "00000000",
+            f"family 00: read-multi: {multi.stdout!r} {multi.stderr!r}",
+        )
+        written = cli(port, "--max-items", "1", "write-multi", "7:0:0102", "7:2:0304")
+        expect(written.returncode == 0 and written.stdout.split() == ["ok", "ok"], f"family 00: write-multi: {written.stdout!r} {written.stderr!r}")
+        browse = cli(port, "browse")
+        expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"family 00: browse: {browse.stdout!r}")
+
+        def controller(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                [str(CLI), "--test-key2", KEY2.hex(), "--password", PASSWORD, "127.0.0.1", str(port), *args],
+                capture_output=True, text=True, timeout=60, check=False,
+            )
+
+        # The controller profile: the read, write and SetVariable replies end as an
+        # S7-1500's; the EXPLORE reply has no ExploreId, so the id is not where it reads it.
+        read = controller("read", "7", "0", "4")
+        expect(read.returncode == 0 and read.stdout.strip() == "01020304", f"family 00, controller profile: read: {read.stdout!r} {read.stderr!r}")
+        write = controller("write", "7", "0", "0a0b")
+        expect(write.returncode == 0, f"family 00, controller profile: write: {write.stderr!r}")
+        refused = controller("browse")
+        expect(
+            refused.returncode != 0 and "reply IntegrityId" in refused.stderr,
+            f"family 00, controller profile: the EXPLORE reply is refused: {refused.stderr.strip()!r}",
+        )
+
+        client = Client()
+        client.connect("127.0.0.1", port=port, password=PASSWORD)
+        try:
+            expect(client._connection._session_key == SESSION_KEY, "family 00: Python client runs a SessionKey session")
+            expect(client.db_read(7, 0, 4).hex() == "0a0b0304", "family 00: Python client reads the Lean client's write")
+            client.db_write(7, 0, b"\x05\x06")
+        finally:
+            client.disconnect()
+        mine = cli(port, "read", "7", "0", "2")
+        expect(mine.stdout.strip() == "0506", f"family 00: Lean client reads the Python client's write: {mine.stdout!r}")
+    finally:
+        if emulator.stdin is not None:
+            emulator.stdin.close()
+        emulator.wait(timeout=30)
+
+
 def main() -> None:
     run_checks(None)
     run_checks(8)
     patch_python_authenticator()
     run_checks(8, sessionkey=True)
+    run_family00_checks()
     print("integration: all checks passed")
 
 

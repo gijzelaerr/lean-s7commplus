@@ -49,9 +49,10 @@ jobs:
         with:
           python-version: "3.13"
       # The emulator sends a real PLC's reply IntegrityIds (the request's id plus its sequence
-      # number) only from gijzelaerr/s7commplus#288, pinned here to its merge commit on master:
+      # number) from gijzelaerr/s7commplus#288 and ends its family-00 keyed replies like an
+      # S7-1500's from gijzelaerr/s7commplus#292, pinned here to its merge commit on master:
       # re-pin to a release once out.
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@0395b3c7b3dd9d133ec0bfbff0bd4fdc81ba8cba"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@851c759922c10d19ddb31c07ac14ac0159ae6ae1"
       - name: Lean client against the Python emulator
         run: python integration/run.py
       - name: Differential fuzzer against the Python decoders
@@ -74,9 +75,9 @@ jobs:
           python-version: "3.13"
       # The emulator ends its TLS read and write replies with four zero bytes, as a real PLC
       # does, from gijzelaerr/s7commplus#284 (merged, unreleased), and sends a real PLC's reply
-      # IntegrityIds from gijzelaerr/s7commplus#288, pinned to its merge commit on master: re-pin
-      # to a release once out.
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@0395b3c7b3dd9d133ec0bfbff0bd4fdc81ba8cba" cryptography
+      # IntegrityIds from gijzelaerr/s7commplus#288; pinned to the merge
+      # commit of gijzelaerr/s7commplus#292 like the job above.
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@851c759922c10d19ddb31c07ac14ac0159ae6ae1" cryptography
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py
