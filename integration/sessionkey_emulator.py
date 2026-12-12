@@ -14,6 +14,8 @@ from s7commplus.v1_session_key.key_derivation import derive_session_key
 from s7commplus.vlq import encode_uint32_vlq
 
 FINGERPRINT = "01:BD426B091F08731A"
+# A key of family 00 (S7-1500), for the family-00 pass of run.py.
+FAMILY_00_FINGERPRINT = "00:0448ACCBD5A0BFD2"
 CHALLENGE = bytes(range(20))
 # The clients get key2 instead of drawing it; the emulator holds the session key that
 # s7commplus derives from it and the challenge.
@@ -39,9 +41,9 @@ class SessionKeyServer(S7CommPlusServer):
         )
 
 
-def make_server(max_response_pdu: int | None = None) -> SessionKeyServer:
+def make_server(max_response_pdu: int | None = None, fingerprint: str = FINGERPRINT) -> SessionKeyServer:
     return SessionKeyServer(
-        public_key_fingerprint=FINGERPRINT,
+        public_key_fingerprint=fingerprint,
         session_challenge=CHALLENGE,
         session_key=SESSION_KEY,
         max_response_pdu=max_response_pdu,
