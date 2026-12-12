@@ -152,7 +152,7 @@ inductive PeerProfile where
       SetMultiVariables reply carries the id after the body and four zero bytes
       (`00 00 02 00000000`, s7commplus#286; with no fill up to s7commplus 0.9.0,
       s7commplus#136) and its SetVariable reply the return value, the id and four fill
-      bytes (s7commplus#265). With a key of family 00 (s7commplus#291) its
+      bytes (s7commplus#265). With a key of family 00 (s7commplus#292) its
       GetMultiVariables, SetMultiVariables, SetVariable and GetVarSubstreamed replies
       end like the 2026-12-06 captures of that family: the body, which starts with the
       return value, then the id and four zero bytes; there its rows are the controller's

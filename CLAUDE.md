@@ -39,7 +39,8 @@ cd tls && lake build
 python integration.py   # the TLS CLI against the Python emulator with TLS (needs cryptography)
 ```
 
-`integration/run.py` and `tls/integration.py` need the s7commplus emulator from gijzelaerr/s7commplus#288 or later
+`integration/run.py` needs the s7commplus emulator from gijzelaerr/s7commplus#292 or later (its
+family-00 pass) and `tls/integration.py` one from gijzelaerr/s7commplus#288 or later
 (the version `.github/workflows/ci.yml` installs for the TLS job).
 
 ## Conventions

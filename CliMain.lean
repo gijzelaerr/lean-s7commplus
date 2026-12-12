@@ -39,7 +39,8 @@ session with that password, and `--renew` renews the session key once after conn
 IntegrityIds where `responseIntegrity .emulator` and `emulatorReplyIdFill` say, not where
 a controller of the same key family puts them, and its EXPLORE replies have no ExploreId
 before the objects. Their values are checked as a controller's are (`replyIntegrityId`),
-which needs an emulator from gijzelaerr/s7commplus#288 or later.
+which needs an emulator from gijzelaerr/s7commplus#288 or later, and with a key of
+family 00 one from gijzelaerr/s7commplus#292 or later.
 -/
 
 open LeanS7 LeanS7CommPlus
