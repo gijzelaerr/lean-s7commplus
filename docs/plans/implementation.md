@@ -13,6 +13,38 @@ bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 
 decided (lean-s7 pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
+## The current s7commplus emulator in CI (2026-12-12)
+
+CI ran the integration scripts against s7commplus 0.3.0. `integration/run.py` and
+`integration/fuzz.py` now run against 0.9.0 (accept-different still 0). The TLS job runs
+against gijzelaerr/s7commplus#284 (merged, unreleased), pinned by commit; it moves to the next
+release once that is out. Against the newer emulator:
+
+- **Keyed writes.** With a key of family 01 the emulator now ends its SetMultiVariables
+  reply with the IntegrityId and no fill (`00 00 02`, s7commplus#136), and reads its
+  SetVariable reply return value first (s7commplus#265). With another key both still
+  lead with the id. The `.emulator` rows of `responseIntegrity` follow it per key family;
+  the keyed write in `run.py` failed (`unexpectedEnd`) before. A CPU 1211C's write reply
+  has four zero bytes after the id, which the emulator still omits in V1.
+- **SetVariable.** The emulator answers it itself and accepts any value, so it accepts any
+  legitimation answer. `tls/integration.py` checks the answer in an override of
+  `_handle_set_variable` (addresses 304 and 1846). The emulator still has no device string in
+  its ServerSessionVersion and still answers the protection-level read with the challenge,
+  so the subclass still adds those two.
+- **TLS read and write replies.** The TLS script ran the emulator in its default V1 mode,
+  so its replies ended with the legacy zero id. In V2 mode, as over TLS, the emulator
+  ended a read reply `… 00 00 05` and a write reply `00 00 06`. A real PLC over TLS sends
+  the id and then four zero bytes (`… 00 00 05 00000000`, `00 00 06 00000000`; CPU 1511-1
+  PN FW V2.9.9, phase 6), and `TlsClient.readDb` and `writeDb` refuse a reply without
+  them. s7commplus#284 adds the four bytes to V2 GetMultiVariables and SetMultiVariables
+  replies. `tls/integration.py` now runs the emulator in V2 and checks a read, a write
+  and the read back, a two-item read and write (`read-multi`, `write-multi`), and a refused
+  read of a missing DB. Against 0.9.0 it fails at the
+  first read with "expected 4 fill bytes after the IntegrityId".
+- **Not checked by the emulator.** It writes its own counter as the reply's IntegrityId,
+  while a PLC's is the request's id plus the sequence number (captures of 2026-12-06). A
+  client that checks the id's value will refuse the emulator's replies.
+
 ## Several items per request (2026-12-12)
 
 The client sent one item per GetMultiVariables or SetMultiVariables request, though the
@@ -48,8 +80,9 @@ operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_mult
   (`testMultiItem`), and so do the pinned 0.3.0's; `integration/run.py` runs
   `read-multi`, `write-multi`, `read-lids-multi` and `write-lids-multi` over several
   requests in all three passes and compares with s7commplus `db_read_multi`. `readTags`
-  and `writeTags` have not run (the emulator has no type information), and no TLS
-  multi-item reply has been decoded.
+  and `writeTags` have not run (the emulator has no type information). Over TLS,
+  `tls/integration.py` reads and writes two items in one request; their replies decode
+  since the emulator ends them like a PLC (the previous section).
 - **Open**: no hardware run of a batch yet. A run should confirm that a CPU accepts
   multi-item requests from this client at the default limits, plain, keyed and over
   TLS; what a refused 51-item read on an S7-1200 looks like on the wire and that it
@@ -600,8 +633,9 @@ keeps its interface over tls13-lean's `Client.start`, `feedWithFailure`,
 `IO.Ref`. tls13-lean checks the CertificateVerify signature against the leaf certificate
 and is given no chain policy: the leaf's SHA-256 pin stays the certificate check. The
 build needs a C compiler for HACL*, no OpenSSL. `tls/integration.py` runs the CLI against
-the Python emulator with TLS (session setup, browse, a write, a wrong pin) in CI. The
-CLI's read, write and browse over this engine on hardware are still to be run.
+the Python emulator with TLS (session setup, browse, a write, a wrong pin) in CI; since
+2026-12-12 also a read and the decoding of the write reply (see the 2026-12-12 section). The CLI's read,
+write and browse over this engine on hardware are still to be run.
 
 ## Legitimation over TLS
 
@@ -632,8 +666,8 @@ part is in the library (`LeanS7CommPlus.TlsLegitimation`), the IO in `tls/`:
   `legitimation_golden.json` cases (requests byte for byte, results, level and OMS secret
   after) and checks the user-name responses and a table of device strings against
   s7commplus. `integration/fuzz.py` compares the level decoder and the mode decision with
-  s7commplus. `tls/integration.py` extends the 0.3.0 emulator, which cannot legitimate,
-  with a device string, the level read and SetVariable, and checks each response against
+  s7commplus. `tls/integration.py` extends the emulator, which cannot legitimate,
+  with a device string, the level read and a check of the legitimation write, and checks each response against
   s7commplus's own `build_legacy_response` and `build_new_response`, the latter with the
   exporter secret from the emulator's side of the TLS session: a byte-exact new response
   also confirms tls13-lean's exporter.

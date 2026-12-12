@@ -39,6 +39,9 @@ cd tls && lake build
 python integration.py   # the TLS CLI against the Python emulator with TLS (needs cryptography)
 ```
 
+`tls/integration.py` needs the s7commplus emulator from gijzelaerr/s7commplus#284 or later
+(the version `.github/workflows/ci.yml` installs for the TLS job).
+
 ## Conventions
 
 - Decoders are total `Except` functions over a bounded cursor; no panicking

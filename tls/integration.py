@@ -1,20 +1,21 @@
 """The TLS CLI against the Python s7commplus emulator with TLS.
 
 Makes a self-signed ECDSA P-256 certificate, starts the emulator with TLS (records in
-COTP data units after InitSSL, as on a real S7-1500), and runs lean-s7commplus-tls-cli
-against it with the right pin and with --insecure: the handshake, then CreateObject,
-SetupSession and the protection-level read inside TLS, a browse, and a write the emulator
-must apply. A wrong pin must fail before the session opens. The emulator's read and write
-replies are laid out differently from a real PLC's over TLS, so the CLI's decoding of
-them is checked on hardware, not here.
+COTP data units after InitSSL, as on a real S7-1500) and protocol V2, and runs
+lean-s7commplus-tls-cli against it with the right pin and with --insecure: the
+handshake, then CreateObject, SetupSession and the protection-level read inside TLS, a
+browse, a read, and a write the emulator must apply and the CLI must accept. A wrong pin
+must fail before the session opens. The read and write replies end with the
+IntegrityId and four zero bytes, as a real PLC's over TLS do; the CLI refuses them
+without those four bytes, so this needs an emulator with s7commplus#284.
 
-The emulator of s7commplus 0.3.0 cannot legitimate over TLS: its ServerSessionVersion
-carries no device string, it answers the protection-level read with the session
-challenge, and it answers SetVariable with the generic error. With it, --password must
-fail cleanly. `LegitimatingServer` adds those three to it and checks each response
-against s7commplus's own `build_legacy_response` and `build_new_response`, the latter
-with the OMS secret from the emulator's side of the TLS session (its key log and the
-RFC 8446 exporter). So a byte-exact response also confirms the client's exporter.
+The emulator still cannot legitimate over TLS: its ServerSessionVersion carries no
+device string, it answers the protection-level read with the session challenge, and it
+accepts any SetVariable. With it, --password must fail cleanly. `LegitimatingServer`
+adds a device string and a protection level and checks each legitimation write against
+s7commplus's own `build_legacy_response` and `build_new_response`, the latter with the
+OMS secret from the emulator's side of the TLS session (its key log and the RFC 8446
+exporter). So a byte-exact response also confirms the client's exporter.
 
 Run from tls/ after `lake build`.
 
@@ -38,7 +39,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from s7commplus.legitimation import build_legacy_response, build_new_response
-from s7commplus.protocol import DataType, FunctionCode
+from s7commplus.protocol import DataType, FunctionCode, ProtocolVersion
 from s7commplus.server import S7CommPlusServer
 from s7commplus.vlq import decode_uint32_vlq, encode_uint32_vlq, encode_uint64_vlq
 
@@ -121,10 +122,10 @@ def oms_secret(exporter_master_secret: bytes) -> bytes:
 
 
 class LegitimatingServer(S7CommPlusServer):  # type: ignore[misc]
-    """The 0.3.0 emulator with a device string, a protection level and SetVariable."""
+    """The emulator with a device string, a protection level and a legitimation check."""
 
     def __init__(self, device: str, password: str, user: str = "", level: int = 3) -> None:
-        super().__init__()
+        super().__init__(protocol_version=ProtocolVersion.V2)
         self.device = device
         self.password = password
         self.user = user
@@ -300,7 +301,7 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
         finally:
             server.stop()
 
-    stock = S7CommPlusServer()
+    stock = S7CommPlusServer(protocol_version=ProtocolVersion.V2)
     port = free_port()
     stock.start(port=port, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
     try:
@@ -321,7 +322,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         key_path, cert_path, der = self_signed(Path(temporary))
         pin = hashlib.sha256(der).hexdigest()
-        server = S7CommPlusServer()
+        server = S7CommPlusServer(protocol_version=ProtocolVersion.V2)
         server.register_raw_db(1, bytearray(range(16)))
         server.register_raw_db(7, bytearray(4))
         port = free_port()
@@ -334,22 +335,31 @@ def main() -> None:
                 expect("connected over TLSv1.3" in browse.stderr, f"{label}: the session runs over TLS 1.3", browse)
                 if label == "--insecure":
                     expect("warning: --insecure" in browse.stderr, "--insecure warns", browse)
-                # The emulator's read and write replies have no fill bytes after the
-                # IntegrityId, which a real PLC sends over TLS, so the CLI rejects the
-                # reply; the request itself must still reach the emulator intact.
+                read = cli(check, port, "read", "1", "2", "4")
+                expect(read.returncode == 0 and read.stdout.strip() == "02030405", f"{label}: read DB1.2..6", read)
                 value = "deadbeef" if label == "--pin" else "01020304"
                 write = cli(check, port, "write", "7", "0", value)
-                expect("connected over TLSv1.3" in write.stderr, f"{label}: write connects over TLS 1.3", write)
+                expect(write.returncode == 0, f"{label}: write exits 0", write)
                 data = bytes(server.get_db(7).data)
                 expect(data.hex() == value, f"{label}: the emulator's DB7 holds {value}", write)
-                # Two items in one SetMultiVariables request: both reach the emulator.
+                back = cli(check, port, "read", "7", "0", "4")
+                expect(back.returncode == 0 and back.stdout.strip() == value, f"{label}: read DB7 back", back)
+                # Two items in one SetMultiVariables request: both reach the emulator, and the
+                # CLI decodes the reply.
                 multi = cli(check, port, "write-multi", f"7:0:{value[4:]}", f"1:14:{value[:4]}")
-                expect("connected over TLSv1.3" in multi.stderr, f"{label}: write-multi connects over TLS 1.3", multi)
+                expect(multi.returncode == 0, f"{label}: write-multi exits 0", multi)
                 expect(
                     bytes(server.get_db(7).data)[:2].hex() == value[4:] and bytes(server.get_db(1).data)[14:].hex() == value[:4],
                     f"{label}: write-multi wrote both items",
                     multi,
                 )
+                # Two items and a missing data block in one GetMultiVariables request.
+                many = cli(check, port, "read-multi", "7:0:2", "1:14:2", "99:0:1")
+                lines = many.stdout.splitlines()
+                expect(many.returncode == 0 and lines[:2] == [value[4:], value[:4]], f"{label}: read-multi reads both items", many)
+                expect(len(lines) == 3 and lines[2].startswith("error "), f"{label}: read-multi reports the missing DB", many)
+            missing = cli(["--insecure"], port, "read", "99", "0", "1")
+            expect(missing.returncode == 1 and "PLC error" in missing.stderr, "a read of a missing DB is refused", missing)
             wrong = cli(["--pin", "00" * 32], port, "browse")
             expect(wrong.returncode == 1, "a wrong pin exits 1", wrong)
             expect("does not match the pinned fingerprint" in wrong.stderr, "a wrong pin is reported", wrong)

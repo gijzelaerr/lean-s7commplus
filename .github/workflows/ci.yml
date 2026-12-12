@@ -69,7 +69,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install "s7commplus==0.9.0" cryptography
+      # The emulator ends its TLS read and write replies with four zero bytes, as a real PLC
+      # does, only from gijzelaerr/s7commplus#284 (unreleased): move to its release once out.
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@53dd2e0d7f8f377663941a8d84f0975ed0385814" cryptography
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py
