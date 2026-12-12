@@ -234,6 +234,37 @@ def TlsClient.writeDb (client : TlsClient) (db : UInt16) (start : UInt32) (data 
     throw <| IO.userError s!"write failed with PLC error {code}"
   pure client
 
+/-- One GetMultiVariables request and its reply, the IntegrityId after the body as in
+    `TlsClient.readDb`. -/
+def TlsClient.readExchange (client : TlsClient) (request : ReadRequest) : IO (TlsClient × ReadReply) := do
+  let (client, payload) ← client.step (.read request)
+  pure (client, ← orFail "read reply" (decodeWithIntegrity (.trailing 4) decodeReadReply payload))
+
+/-- One SetMultiVariables request and its reply, the IntegrityId after the body as in
+    `TlsClient.writeDb`. -/
+def TlsClient.writeExchange (client : TlsClient) (request : WriteRequest) : IO (TlsClient × WriteReply) := do
+  let (client, payload) ← client.step (.write request)
+  pure (client, ← orFail "write reply" (decodeWithIntegrity (.trailing 4) decodeWriteReply payload))
+
+/-- Request frames over TLS carry an IntegrityId and no HMAC. -/
+def TlsClient.frameOverhead : Nat := requestFrameOverhead true false
+
+/-- Read several data-block ranges `(db, start, size)` in as few requests as `limits`
+    allow (`Client.readDbMulti`): per range, its bytes or its PLC error. -/
+def TlsClient.readDbMulti (client : TlsClient) (ranges : List (UInt16 × UInt32 × UInt32))
+    (limits : BatchLimits := {}) : IO (TlsClient × List (Except UInt64 ByteArray)) := do
+  let (client, results) ← readBatchWith client TlsClient.readExchange limits TlsClient.frameOverhead .vlq
+    (ranges.map fun (db, start, size) => ItemAddress.db db start size)
+  pure (client, results.map ItemResult.bytes)
+
+/-- Write bytes at several data-block offsets `(db, start, data)` in as few requests as
+    `limits` allow (`Client.writeDbMulti`): per item, `none` or its PLC error. -/
+def TlsClient.writeDbMulti (client : TlsClient) (items : List (UInt16 × UInt32 × ByteArray))
+    (limits : BatchLimits := {}) : IO (TlsClient × List (Option UInt64)) :=
+  writeBatchWith client TlsClient.writeExchange limits TlsClient.frameOverhead .vlq
+    (items.map fun (db, start, data) =>
+      (ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data)))
+
 /-- The PLC's data blocks: relation id, name and number. -/
 def TlsClient.listDataBlocks (client : TlsClient) : IO (TlsClient × List (UInt32 × String × UInt32)) := do
   let (client, payload) ← client.step
