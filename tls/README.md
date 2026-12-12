@@ -53,8 +53,8 @@ certificate and warns. `read-multi` and `write-multi` take several `DB:START:SIZ
 `DB:START:HEX` items, send them in as few requests as s7commplus's limits allow (50
 items, 900 frame bytes) and print one line per item: the bytes or `ok`, or `error CODE`.
 A read reply must carry the request's IntegrityId plus its sequence number, as a CPU
-1511-1 PN FW V2.9.9 sends; `--emulator` (which `integration.py` passes) skips that check
-for the s7commplus emulator, which sends its own counter.
+1511-1 PN FW V2.9.9 sends. The s7commplus emulator sends the same value since
+gijzelaerr/s7commplus#288, so `integration.py` checks it too.
 
 `--password` legitimates the session after it opens, as s7commplus `authenticate()` does,
 and the CLI reports the exchange and the protection level before and after. The firmware
@@ -81,7 +81,9 @@ must fail, the pin before the session opens. The read and write replies end with
 IntegrityId and four zero bytes, as a real PLC's over TLS do, so the client's decoding
 of them, one item or several, is checked here as well as on hardware. That layout needs
 the emulator from s7commplus#284 (merged, unreleased): up to 0.9.0 the V2 emulator sent
-the IntegrityId last, and the client refuses such a reply.
+the IntegrityId last, and the client refuses such a reply. The read replies' IntegrityId
+values are checked too, which needs the emulator from gijzelaerr/s7commplus#288
+(unmerged when this was written): before it, the emulator sent its own counter.
 
 The emulator cannot legitimate over TLS: its ServerSessionVersion has no device string,
 it answers the protection-level read with the session challenge, and it accepts any

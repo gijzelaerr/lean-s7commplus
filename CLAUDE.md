@@ -26,7 +26,7 @@ owner's decisions.
 lake build LeanS7CommPlus lean-s7commplus-tests lean-s7commplus-axioms lean-s7commplus-cli lean-s7commplus-decode
 lake exe lean-s7commplus-tests
 lake exe lean-s7commplus-axioms
-python -m pip install "s7commplus==0.9.0"
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@<the commit .github/workflows/ci.yml pins>"
 python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
 ```
@@ -39,7 +39,7 @@ cd tls && lake build
 python integration.py   # the TLS CLI against the Python emulator with TLS (needs cryptography)
 ```
 
-`tls/integration.py` needs the s7commplus emulator from gijzelaerr/s7commplus#284 or later
+`integration/run.py` and `tls/integration.py` need the s7commplus emulator from gijzelaerr/s7commplus#288 or later
 (the version `.github/workflows/ci.yml` installs for the TLS job).
 
 ## Conventions

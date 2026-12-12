@@ -36,9 +36,10 @@ so that the session key matches the one the emulator is configured with; everyth
 else in the blob is drawn at random. `--password PW` after either legitimates the
 session with that password, and `--renew` renews the session key once after connecting.
 `--emulator` says the peer is the s7commplus emulator: its keyed replies carry their
-IntegrityIds where `responseIntegrity .emulator` says, not where a controller of the same
-key family puts them, and their values are not checked: the emulator sends its own
-counter's value, not the request's id plus the sequence number (`replyIntegrityId`).
+IntegrityIds where `responseIntegrity .emulator` and `emulatorReplyIdFill` say, not where
+a controller of the same key family puts them, and its EXPLORE replies have no ExploreId
+before the objects. Their values are checked as a controller's are (`replyIntegrityId`),
+which needs an emulator from gijzelaerr/s7commplus#288 or later.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -93,9 +94,10 @@ def resultLine (result : ItemResult) : String :=
   | .error code => s!"error {code}"
 
 def run (args : List String) : IO UInt32 := do
-  -- `--emulator`: the peer is the s7commplus emulator, which places keyed write replies'
-  -- IntegrityIds differently from a real controller (see `responseIntegrity`) and sends
-  -- other values (`Client.expectedReplyId`); it applies from the session setup on.
+  -- `--emulator`: the peer is the s7commplus emulator, which places keyed replies'
+  -- IntegrityIds differently from a real controller (see `responseIntegrity` and
+  -- `emulatorReplyIdFill`) and sends EXPLORE replies without an ExploreId; it applies
+  -- from the session setup on.
   let emulator := args.contains "--emulator"
   let args := args.filter (· != "--emulator")
   let (maxItems, args) := takeOption "--max-items" args

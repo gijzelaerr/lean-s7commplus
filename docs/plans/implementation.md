@@ -41,9 +41,11 @@ release once that is out. Against the newer emulator:
   and the read back, a two-item read and write (`read-multi`, `write-multi`), and a refused
   read of a missing DB. Against 0.9.0 it fails at the
   first read with "expected 4 fill bytes after the IntegrityId".
-- **Not checked by the emulator.** It writes its own counter as the reply's IntegrityId,
+- **Not checked by the emulator.** It wrote its own counter as the reply's IntegrityId,
   while a PLC's is the request's id plus the sequence number (captures of 2026-12-06). A
-  client that checks the id's value will refuse the emulator's replies.
+  client that checks the id's value refused the emulator's replies. Since
+  gijzelaerr/s7commplus#288 it sends the PLC's values; see "The
+  emulator's reply IntegrityId values" below.
 
 ## Several items per request (2026-12-12)
 
@@ -88,6 +90,23 @@ operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_mult
   TLS; what a refused 51-item read on an S7-1200 looks like on the wire and that it
   decodes to per-item errors; an S7-1500 partial-error write inside a batch; what an
   S7-1500's item cap is; and `read-tags` against s7commplus `read_tags`.
+
+## The emulator's reply IntegrityId values (2026-12-12)
+
+The s7commplus emulator now answers with a controller's reply IntegrityId: it reads each
+request's id (before the last four bytes, five for EXPLORE; the legitimation write
+forwards from its BLOB) and adds the sequence number, with the activation answered with
+twice the sequence number (gijzelaerr/s7commplus#288). It keeps
+its reply layouts, so the value check reads the id where the emulator puts it
+(`emulatorReplyIdFill`, `checkPeerReplyIntegrityId`): at the end of GetMultiVariables,
+GetVarSubstreamed and EXPLORE replies, before four zero bytes in the legitimation reply
+and, with a family-01 key, the SetMultiVariables and SetVariable replies, and leading
+every other reply. `Client.expectedReplyId` now gives the rule for both peers;
+`--emulator` still selects the emulator's layouts (`responseIntegrity .emulator`,
+whose family-01 SetMultiVariables row is now `.trailing 4` after s7commplus#286) and
+its EXPLORE replies without an ExploreId. The TLS CLI's `--emulator` is gone: over TLS
+the emulator's read replies end with the id and four zero bytes, as a controller's do,
+so nothing else told the peers apart. CI pins the emulator by commit, in both jobs.
 
 ## Reply IntegrityId values (2026-12-12)
 

@@ -140,15 +140,21 @@ def receiveReply (connection : Transport.Connection) (timeoutMs : Option Nat) : 
   pure frame
 
 /-- The IntegrityId this session expects in the reply to `request`, sent with sequence
-    number `sequence` while the counters were those of `keyed`: a controller's
-    (`replyIntegrityId`); `none` for the emulator, which sends its own counter's value
-    (s7commplus 0.3.0 `S7CommPlusServer`), and outside a SessionKey session. -/
+    number `sequence` while the counters were those of `keyed` (`replyIntegrityId`), from a
+    controller and from the s7commplus emulator alike: the emulator sends the same values
+    since gijzelaerr/s7commplus#288, only some in other places
+    (`checkPeerReplyIntegrityId`). `none` outside a SessionKey session. -/
 def Client.expectedReplyId (client : Client) (keyed : Keyed) (request : Request) (sequence : UInt16) :
     Option UInt32 :=
-  match client.peer, client.keyOwner with
-  | .controller, some (family, _) =>
-    replyIntegrityId family request (keyed.counters.next request.function).1 sequence
-  | _, _ => none
+  match client.keyOwner with
+  | some (family, _) => replyIntegrityId family request (keyed.counters.next request.function).1 sequence
+  | none => none
+
+/-- `Keyed.openReplyTo` for this session's peer and key family. -/
+def Client.openReplyTo (client : Client) (keyed : Keyed) (request : Request) (sequence : UInt16)
+    (reply : ByteArray) : Except String (ResponseHeader × ByteArray) :=
+  keyed.openReplyTo request (client.expectedReplyId keyed request sequence) reply client.peer
+    ((client.keyOwner.map Prod.fst).getD .s71200)
 
 private def orFailText (result : Except String α) : IO α :=
   match result with
@@ -156,8 +162,8 @@ private def orFailText (result : Except String α) : IO α :=
   | .error message => throw <| IO.userError message
 
 /-- Send a request and receive its reply: the reply header and the payload after it.
-    In a keyed session the request is sealed, and the reply checked under the key and,
-    from a controller, for the IntegrityId its request expects (`Keyed.openReplyTo`). -/
+    In a keyed session the request is sealed, and the reply checked under the key and
+    for the IntegrityId its request expects (`Client.openReplyTo`). -/
 def Client.exchange (client : Client) (request : Request) :
     IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed) := do
   let (frame, header, sent, keyed) ← match client.keyed with
@@ -174,7 +180,7 @@ def Client.exchange (client : Client) (request : Request) :
   let (reply, payload) ← match client.keyed with
     | none => orFail "reply header" (splitResponse (← orFail "reply frame" (reassemble replyFrame)).2)
     | some before =>
-      orFailText (before.openReplyTo request (client.expectedReplyId before request header.sequence) replyFrame)
+      orFailText (client.openReplyTo before request header.sequence replyFrame)
   pure (reply, payload, header, sent, keyed)
 
 /-- Run one request through the session state machine. -/
@@ -357,7 +363,7 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
     | throw <| IO.userError "renewal is not allowed in this phase"
   Transport.sendData client.connection.socket frame client.timeoutMs
   let replyFrame ← receiveReply client.connection client.timeoutMs
-  let (reply, _) ← match before.openReplyTo request (client.expectedReplyId before request header.sequence) replyFrame with
+  let (reply, _) ← match client.openReplyTo before request header.sequence replyFrame with
     | .ok result => pure result
     | .error message =>
       Transport.disconnect client.connection client.timeoutMs
