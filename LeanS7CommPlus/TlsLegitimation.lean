@@ -354,11 +354,16 @@ structure LegitimationState where
   level : Option UInt32
   omsSecret : Option ByteArray
 
+/-- The OMS secret after a response in `mode` was sent: rolled after a new-mode
+    response, whatever the PLC answered, and kept after a legacy one. -/
+def omsSecretAfterResponse (mode : LegitimationMode) (omsSecret : Option ByteArray) : Option ByteArray :=
+  if mode = .new then omsSecret.map rollOmsSecret else omsSecret
+
 /-- Legitimate with `password` (and `user`, for the new exchange), sending each request
     with `send`, which returns the reply's function and payload (s7commplus
     `authenticate`): plan, read the challenge from address 303, send the response, roll
-    the OMS secret after a new-mode attempt, read the protection level again and check
-    that it dropped. Returns the state after it, which the protection-level read updates
+    the OMS secret after a new-mode attempt, accepted or refused (the PLC rolls its key
+    for both), read the protection level again and check that it dropped. Returns the state after it, which the protection-level read updates
     also when the legitimation then fails, and the exchange used, `none` when there was
     nothing to do. -/
 def legitimate {m : Type → Type} [Monad m] (send : Request → m (UInt16 × ByteArray))
@@ -377,19 +382,41 @@ def legitimate {m : Type → Type} [Monad m] (send : Request → m (UInt16 × By
       | .error message => pure (state, .error (.failed message))
       | .ok response =>
         let (function, reply) ← send (legitimationRequest mode response)
+        let omsSecret := omsSecretAfterResponse mode state.omsSecret
         match legitimationVerdict function reply with
         | .wrongPassword value =>
-          pure (state, .error (.wrongPassword
+          pure ({ state with omsSecret }, .error (.wrongPassword
             s!"Legitimation rejected by PLC (wrong password): return_value=0x{hexUpper value}"))
-        | .refused reason => pure (state, .error (.failed reason))
+        | .refused reason => pure ({ state with omsSecret }, .error (.failed reason))
         | .accepted =>
-          let omsSecret := if mode = .new then state.omsSecret.map rollOmsSecret else state.omsSecret
           let (_, levelReply) ← send (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
           let level := (decodeProtectionLevel levelReply).toOption
           let state := { level, omsSecret }
           match legitimationOutcome before level with
           | .error error => pure (state, .error error)
           | .ok () => pure (state, .ok (some mode))
+
+/-- Once the response to a challenge was sent, the OMS secret `legitimate` returns is
+    rolled for a new-mode attempt and kept for a legacy one, whatever the PLC answered:
+    accepted, refused as a wrong password, or refused otherwise. The PLC rolls its key
+    for every answer, so a later attempt on the same session uses the same key as the
+    PLC (the wrong-then-right password case, s7commplus-python #308). -/
+theorem legitimate_omsSecret_after_response (send : Request → Id (UInt16 × ByteArray))
+    (serverSessionVersion : ByteArray) (password user : String) (state : LegitimationState)
+    (mode : LegitimationMode) (before : UInt32) (challenge response : ByteArray)
+    (hplan : planLegitimation state.level password serverSessionVersion = .ok (some mode))
+    (hlevel : state.level = some before)
+    (hchallenge : decodeLegitimationChallenge (send (.getVarSubstreamed AttributeId.serverSessionRequest)).2
+      = .ok challenge)
+    (hresponse : legitimationResponse mode challenge password user state.omsSecret = .ok response) :
+    (legitimate send serverSessionVersion password user state).1.omsSecret
+      = omsSecretAfterResponse mode state.omsSecret := by
+  unfold legitimate
+  rw [hplan]
+  simp only [hlevel]
+  have id_bind : ∀ {α β : Type} (x : Id α) (f : α → Id β), x >>= f = f x := fun _ _ => rfl
+  simp only [id_bind, hchallenge, hresponse]
+  split <;> (try split) <;> rfl
 
 /-! ## What the decoders accept
 

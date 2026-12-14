@@ -1914,6 +1914,8 @@ def goldenChallengeReply : ByteArray := hexBytes "0000100214" ++ goldenChallenge
 def goldenShortChallengeReply : ByteArray := hexBytes "0000100205" ++ goldenChallenge.extract 0 5 ++ bytes #[0]
 def goldenSetOk : ByteArray := hexBytes "0000"
 def goldenSetRefused : ByteArray := hexBytes "c082b19080c5edfffe00"
+/-- How a CPU 1211C FW V4.7 refuses a wrong new-mode answer: the security subsystem's ACCESS_DENIED. -/
+def goldenNewAccessDenied : ByteArray := hexBytes "c08090b1c7ffffff9c00"
 def goldenLevelReply (level : UInt8) : ByteArray := bytes #[0, 0, 0, 4, level, 0]
 def goldenOmsSecret : ByteArray := seqBytes 32 1 0x50
 
@@ -1993,6 +1995,16 @@ def goldenAuthCases : List GoldenAuth :=
     { name := "new-accepted", level := some 3, version := new, omsSecret := some goldenOmsSecret,
       replies := [goldenChallengeReply, goldenSetOk, goldenLevelReply 1],
       sent := [gvs, goldenNewSet, goldenLevelRead], result := "new", levelAfter := some 1,
+      omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" },
+    -- The PLC rolls its key for a refused answer too, so the secret rolls here as well
+    -- (s7commplus-python #308): the right password on the same session then matches.
+    { name := "new-wrong_password", level := some 3, version := new, omsSecret := some goldenOmsSecret,
+      replies := [goldenChallengeReply, goldenNewAccessDenied], sent := [gvs, goldenNewSet], levelAfter := some 3,
+      result := "wrong password: Legitimation rejected by PLC (wrong password): return_value=0x80008318FFFFFF9C",
+      omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" },
+    { name := "new-set_refused", level := some 3, version := new, omsSecret := some goldenOmsSecret,
+      replies := [goldenChallengeReply, goldenSetRefused], sent := [gvs, goldenNewSet], levelAfter := some 3,
+      result := "failed: Legitimation rejected by PLC: return_value=0x800989001176FFFE",
       omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" }]
 
 /-- s7commplus `decide_legitimation_mode` on device strings. -/
