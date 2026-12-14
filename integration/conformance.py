@@ -13,7 +13,9 @@ from Python.
 usage:
   conformance.py generate                 write conformance/v1/decode.json and MANIFEST.json
   conformance.py verify                   fail if the checked-in corpus differs from a regenerated one
-  conformance.py check-oracle CMD [ARG...] run any decoder oracle against the corpus; every answer must match
+  conformance.py check-oracle [--kinds K,K] CMD [ARG...]
+                                          run any decoder oracle against the corpus; every answer must match.
+                                          --kinds limits the run to the kinds an implementation has so far
   conformance.py check-python             run s7commplus's decoders against the corpus, as fuzz.py compares them
 """
 
@@ -218,8 +220,16 @@ def load_cases() -> list[dict[str, object]]:
     return cases
 
 
-def check_oracle(command: list[str]) -> None:
+def check_oracle(arguments: list[str]) -> None:
     cases = load_cases()
+    if arguments[:1] == ["--kinds"] and len(arguments) > 2:
+        kinds = set(arguments[1].split(","))
+        unknown = kinds - {str(c["kind"]) for c in cases}
+        if unknown:
+            raise SystemExit(f"the corpus has no kind {', '.join(sorted(unknown))}")
+        cases = [c for c in cases if c["kind"] in kinds]
+        arguments = arguments[2:]
+    command = arguments
     answers = run_oracle(command, [(str(c["kind"]), bytes.fromhex(str(c["input_hex"]))) for c in cases])
     failures = [(case, answer) for case, answer in zip(cases, answers) if answer != answer_of(case["expected"])]  # type: ignore[arg-type]
     for case, answer in failures[:20]:

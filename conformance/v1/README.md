@@ -53,6 +53,9 @@ Run an oracle against the corpus with:
 python integration/conformance.py check-oracle path/to/oracle [ARG...]
 ```
 
+An implementation that has only some decoders so far passes `--kinds u32,u64,i32,i64`
+(any comma-separated list) before the command; it is checked on those kinds only.
+
 ## How the corpus is made
 
 `python integration/conformance.py generate` writes `decode.json` and the manifest. It
