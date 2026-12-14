@@ -29,6 +29,8 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   result per item (`Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
   `writeSymbolicMulti`, `readTags`, `writeTags`; `TlsClient.readDbMulti`, `writeDbMulti`);
 - list the data blocks (EXPLORE);
+- read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
+  `PlcSession.readCpuState`);
 - renew the SessionKey;
 - close.
 
@@ -41,7 +43,8 @@ decisions for the owner, not unfinished work:
 - alarms and subscriptions beyond decoding their notifications
   (`LeanS7CommPlus.Notification`, `LeanS7CommPlus.Alarm`): creating, changing and deleting
   a subscription, an alarm's texts and state, acknowledging;
-- comments, block properties, CPU state and control, device information;
+- comments, block properties, CPU control (changing the operating state), device
+  information;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;
 - PLCSIM's key family 03 (plan phase 7f);

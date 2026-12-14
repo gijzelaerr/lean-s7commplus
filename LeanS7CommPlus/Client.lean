@@ -7,6 +7,7 @@ import LeanS7CommPlus.KeyDerivation
 import LeanS7CommPlus.Blob
 import LeanS7CommPlus.Legitimation
 import LeanS7CommPlus.Batch
+import LeanS7CommPlus.CpuState
 
 /-!
 # A plain V1 client
@@ -617,6 +618,12 @@ def listDataBlocks (session : σ) : IO (σ × List (UInt32 × String × UInt32))
   let (session, items) ← explore session ObjectId.thePlcProgram
     [AttributeId.objectVariableTypeName, AttributeId.blockNumber]
   pure (session, collectDataBlocks items 0 none)
+
+/-- The CPU's operating state, from an EXPLORE of its execution unit with no attribute
+    list, as s7commplus `get_cpu_state()` sends it (`LeanS7CommPlus.cpuState`). -/
+def readCpuState (session : σ) : IO (σ × CpuState) := do
+  let (session, items) ← explore session cpuExecUnitId []
+  pure (session, LeanS7CommPlus.cpuState items)
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
     sends it) and return its type objects. The reply spans many fragments. -/

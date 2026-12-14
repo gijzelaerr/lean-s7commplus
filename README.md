@@ -131,6 +131,13 @@ Implemented and proved so far:
   `Notification.Form`; only the VLQ fields and the values inside have freedom. The
   differential fuzzer runs it against s7commplus's subscription parser,
   which is more lenient (no terminator needed, last of two items with one reference wins).
+- **CPU operating state** (`LeanS7CommPlus.CpuState`): RUN, STOP or UNKNOWN from the
+  object tree of an EXPLORE of the CPU execution unit, by s7commplus's rules: the
+  operating-state struct decides when present (8 RUN, 4 STOP on PLCSIM Advanced, a named
+  parameter), otherwise the two cycle-load attributes, only when they agree.
+  `cpuState_run_iff` and `cpuState_stop_iff` state exactly when each answer is given. The
+  three PLCSIM captures decode as RUN, RUN and STOP, the CLI's `cpu-state` reads it, and
+  the differential fuzzer compares it with s7commplus's `get_cpu_state()` reading.
 - **Alarm notifications** (`LeanS7CommPlus.Alarm`): a notification head without values
   and, when the next byte is not 0, the alarm subscription id, a reserved word, the return
   value `0x81` and the alarm objects as object trees. `decodeAlarmNotification_encode`:
