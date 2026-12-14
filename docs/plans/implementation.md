@@ -1158,7 +1158,8 @@ Phase 1 is done: all four VLQ widths and complete frames.
 | `subscription.parse_subscription_notification` | lenient | an item list without its `0x00` terminator; two items with one reference (the last wins); the three reserved words are skipped unchecked |
 | `codec.decode_blob` | strict | root id ≥ 2 reads the type-safe header (8 bytes, VLQ flags `0x02`, `0x03` or `0x83`); other flags are rejected |
 | `alarm.parse_alarm_notification` | lenient, lossy | a value list cut off at the frame's end; scalars with any flags byte, arrays with flags `0x20`, sparse arrays of any datatype; an object's attribute flags are not read; only alarm-class objects and named attributes are kept (before gijzelaerr/s7commplus#306 it also reported a change counter of 0 after a timestamp) |
-| `client._parse_cpu_state` | scanner | finds attribute tags anywhere in the bytes, also inside opaque data; takes the cycle-load UINTs only with flags 0x00; never rejects a reply |
+| `client._parse_cpu_state` | scanner | finds attribute tags anywhere in the bytes, also inside opaque data; never rejects a reply (before gijzelaerr/s7commplus#307 it took the state values only with flags 0x00) |
+| `block_properties.parse_block_properties` | scanner, lossy | finds the block by searching the bytes for `0xA1` and its relation id; steps over unknown elements byte by byte; stops at a value it cannot read and keeps what came before; values of another form are dropped (before gijzelaerr/s7commplus#307 it also read a relation's target bytes as elements) |
 | `typeinfo`, `values` parsers | to classify | when their layer is ported (phases 2–3) |
 
   The recurring pattern is **silent truncation**: Python slices return short

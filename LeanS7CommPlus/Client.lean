@@ -8,6 +8,7 @@ import LeanS7CommPlus.Blob
 import LeanS7CommPlus.Legitimation
 import LeanS7CommPlus.Batch
 import LeanS7CommPlus.CpuState
+import LeanS7CommPlus.BlockProperties
 
 /-!
 # A plain V1 client
@@ -625,6 +626,15 @@ def readCpuState (session : σ) : IO (σ × CpuState) := do
   let (session, items) ← explore session cpuExecUnitId []
   match LeanS7CommPlus.readCpuState items with
   | .ok state => pure (session, state)
+  | .error message => throw (IO.userError message)
+
+/-- The properties of the block `relationId` (a data block's is `0x8A0E0000` plus its
+    number), from an EXPLORE of it that asks for `blockPropertyAttributes`, as s7commplus
+    `block_properties()` sends it (`LeanS7CommPlus.blockProperties`). -/
+def readBlockProperties (session : σ) (relationId : UInt32) : IO (σ × BlockProperties) := do
+  let (session, items) ← explore session relationId blockPropertyAttributes
+  match LeanS7CommPlus.blockProperties relationId items with
+  | .ok properties => pure (session, properties)
   | .error message => throw (IO.userError message)
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
