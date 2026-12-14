@@ -1079,10 +1079,19 @@ def testResponseIntegrity : IO Unit := do
     "the emulator's family-01 SetVariable reply reads its return value first"
   check (responseIntegrity .emulator .s71500 FunctionCode.setMultiVariables == .afterBody)
     "the emulator's family-00 write reply reads its return value first (s7commplus#292)"
+  check (responseIntegrity .emulator .s71200 FunctionCode.getVarSubstreamed == .afterBody)
+    "the emulator's family-01 GetVarSubstreamed reply reads its return value first (s7commplus#293)"
+  check (responseIntegrity .emulator .s71200 FunctionCode.createObject == .afterBody)
+    "the emulator's family-01 subscription CreateObject reply reads its return value first (s7commplus#294)"
+  check (responseIntegrity .emulator .s71500 FunctionCode.createObject == .afterBody)
+    "the emulator's family-00 subscription CreateObject reply reads its return value first (s7commplus#294)"
   for function in [FunctionCode.getMultiVariables, FunctionCode.setMultiVariables,
-      FunctionCode.setVariable, FunctionCode.getVarSubstreamed] do
+      FunctionCode.setVariable, FunctionCode.getVarSubstreamed, FunctionCode.createObject] do
     check (responseIntegrity .emulator .s71500 function == responseIntegrity .controller .s71500 function)
       s!"the emulator's family-00 row for function {function} is an S7-1500's"
+  for function in [FunctionCode.setVariable, FunctionCode.getVarSubstreamed, FunctionCode.createObject] do
+    check (responseIntegrity .emulator .s71200 function == responseIntegrity .controller .s71200 function)
+      s!"the emulator's family-01 row for function {function} is an S7-1200's"
   check (responseIntegrity .emulator .s71500 FunctionCode.deleteObject == .leading)
     "the emulator's family-00 DeleteObject reply still leads with its IntegrityId"
   check (responseIntegrity .controller .plcsim FunctionCode.setMultiVariables == .afterBody)
@@ -1253,7 +1262,9 @@ def testReplyIntegrityIds : IO Unit := do
       ("write, the id and four zero bytes", FunctionCode.setMultiVariables, 8, "00000800000000"),
       ("SetVariable, the id and four zero bytes", FunctionCode.setVariable, 7, "000700000000"),
       ("EXPLORE, the id last", FunctionCode.explore, 6, "00a1000006"),
-      ("DeleteObject, the id first", FunctionCode.deleteObject, 9, "0900000000")] do
+      ("DeleteObject, the id first", FunctionCode.deleteObject, 9, "0900000000"),
+      ("subscription CreateObject, the id and four zero bytes", FunctionCode.createObject, 10,
+        "000187808080010a00000000")] do
     check (emulatorAccepts function expected hex) s!"emulator {label}: carries IntegrityId {expected}"
     check (!emulatorAccepts function (expected + 1) hex) s!"emulator {label}: a wrong IntegrityId is refused"
   check (emulatorAccepts FunctionCode.getMultiVariables 129 "00018101")
@@ -1273,6 +1284,14 @@ def testReplyIntegrityIds : IO Unit := do
         s!"emulator family-00 {label}: carries IntegrityId {expected} ({repr peer})"
       check (!(checkPeerReplyIntegrityId peer .s71500 function (expected + 1) (hexBytes hex)).toBool)
         s!"emulator family-00 {label}: a wrong IntegrityId is refused ({repr peer})"
+  -- and a subscription CreateObject reply the same way (s7commplus#294): return value,
+  -- one object id (0x70000001), the id, four zero bytes
+  check (checkPeerReplyIntegrityId .emulator .s71500 FunctionCode.createObject 10
+      (hexBytes "000187808080010a00000000")).toBool
+    "emulator family-00 subscription CreateObject: carries IntegrityId 10"
+  check (!(checkPeerReplyIntegrityId .emulator .s71500 FunctionCode.createObject 11
+      (hexBytes "000187808080010a00000000")).toBool)
+    "emulator family-00 subscription CreateObject: a wrong IntegrityId is refused"
   check (!(checkPeerReplyIntegrityId .emulator .s71500 FunctionCode.setMultiVariables 7 (hexBytes "07000000")).toBool)
     "the emulator's earlier family-00 write reply, led by its id, is refused"
   check (!(checkPeerReplyIntegrityId .emulator .s71500 FunctionCode.getMultiVariables 8
