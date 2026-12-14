@@ -96,18 +96,13 @@ def legitimation_mode(raw: bytes) -> str:
 
 
 def alarm(body: bytes) -> tuple[str, int]:
-    """An alarm notification body (from its opcode) in a V2 frame, as the oracle prints it.
-
-    With a timestamp, parse_alarm_notification reports a change counter of 0 and drops the
-    counter byte after the timestamp, so the counter is compared only without one.
-    """
+    """An alarm notification body (from its opcode) in a V2 frame, as the oracle prints it."""
     n = parse_alarm_notification(b"\x72\x02" + struct.pack(">H", len(body)) + body)
     timestamp = "-" if n.timestamp is None else n.timestamp
-    counter = "*" if n.timestamp is not None else n.subscription_change_counter
     alarms = ",".join(
         f"{a.cpu_alarm_id}/{a.all_states_info}/{a.domain}/{a.message_type}/{a.sequence_counter}" for a in n.alarms
     )
-    return f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{counter}:{alarms}", len(body)
+    return f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.subscription_change_counter}:{alarms}", len(body)
 
 
 def notification(body: bytes) -> tuple[str, int]:
