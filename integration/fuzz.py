@@ -104,6 +104,8 @@ def lean_varnames(line: str) -> str:
 
 # decide_legitimation_mode warns about every device string it cannot read.
 logging.getLogger("s7commplus.legitimation").setLevel(logging.ERROR)
+# parse_block_properties warns about every mangled IdentES document and partial block.
+logging.getLogger("s7commplus.block_properties").setLevel(logging.ERROR)
 
 
 def legitimation_mode(raw: bytes) -> str:
