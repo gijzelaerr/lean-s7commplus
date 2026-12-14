@@ -237,6 +237,8 @@ Implemented and proved so far:
   check that the protection level dropped. `legitimate` reproduces s7commplus's recorded
   `authenticate()` requests byte for byte. `decodeProtectionLevel_canonical`,
   `legitimationVerdict_accepted`, `legitimationOutcome_ok_iff` and `Aes.pkcs7Pad_size`.
+  `legitimate_omsSecret_after_response`: once a new-mode answer was sent, the OMS secret
+  rolls whether the PLC accepted or refused it, as the PLC's own key does.
 - **The client's reply parsing** (phase 9a). The client's IO code now reads controller
   bytes only through named pure functions: `splitResponse_canonical` (a response is its
   header and exactly the payload returned), `decodeReturnValue_canonical`,
