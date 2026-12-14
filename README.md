@@ -83,7 +83,9 @@ Implemented and proved so far:
   `Vlq.decodeInt32_le_size` and `Vlq.decodeInt64_le_size`: a read never ends past the
   data. The tests run the codecs against 231 encode and
   39 decode vectors produced by s7commplus's `vlq.py`.
-- **Scalar PValues** (`LeanS7CommPlus.PValue`): all 22 scalar datatypes, BLOB and
+- **Scalar PValues** (`LeanS7CommPlus.PValue`): all 22 scalar datatypes, BLOB (plain,
+  root id 0 or 1, and type-safe, root id 2 or more with its eight-byte header and flags
+  `0x02`, `0x03` or `0x83`, as s7commplus's codec reads it) and
   WSTRING. `decodePValue_encode`: decoding the encoding of any value, inside
   arbitrary surrounding bytes, returns it and consumes exactly its encoding.
   `decodePValue_canonical`: an accepted PValue is a zero flags byte, the datatype of
@@ -119,6 +121,15 @@ Implemented and proved so far:
   field count and qualifier prefix are exact, and only VLQ fields have freedom.
   `decodeReadReply_canonical`: a return value, then value and error lists, each ended
   by item number 0 in any VLQ form.
+- **Subscription notifications** (`LeanS7CommPlus.Notification`): the unsolicited
+  Notification (opcode `0x33`) of a data subscription: subscription id, reserved words,
+  credit tick, sequence number, optional timestamp, change counter and the items (a
+  value with a `UInt32` or VLQ reference, or a failed item), ended by status `0x00`.
+  `decodeNotification_encode`: round trip inside arbitrary surrounding bytes.
+  `decodeNotification_canonical`: an accepted notification is exactly its fields in
+  `Notification.Form`; only the VLQ fields and the values inside have freedom. The
+  differential fuzzer runs it against s7commplus's subscription parser,
+  which is more lenient (no terminator needed, last of two items with one reference wins).
 - **SetMultiVariables and per-item read results** (`LeanS7CommPlus.Write`): the write
   request (addresses, values numbered from 1, qualifier, fill) and reply, with round
   trips `decodeWriteRequest_encode` and `decodeWriteReply_encode`.

@@ -38,7 +38,8 @@ decisions for the owner, not unfinished work:
 - symbolic access by name: the owner chose it on 2026-12-06; reads by LID path, the type
   information and tag names are in the list above. Process areas (inputs, outputs, flags,
   timers, counters) by name are not;
-- alarms and subscriptions;
+- alarms, and subscriptions beyond decoding a data-subscription notification
+  (`LeanS7CommPlus.Notification`): creating, changing and deleting a subscription;
 - comments, block properties, CPU state and control, device information;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;

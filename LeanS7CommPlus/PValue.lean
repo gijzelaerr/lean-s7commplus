@@ -19,7 +19,11 @@ Value encodings, from `s7commplus/codec.py` (`encode_pvalue_typed`,
   REAL, RID (4), LWORD, LREAL, TIMESTAMP (8);
 - VLQ: UDINT and AID (unsigned 32), ULINT (unsigned 64), DINT (signed 32), LINT and
   TIMESPAN (signed 64);
-- BLOB: a VLQ root id, a VLQ length and the bytes;
+- BLOB: a VLQ root id, a VLQ length and the bytes. A root id of 2 or more is a type-safe
+  BLOB (`codec.decode_blob_element`): an eight-byte header and VLQ flags come between the
+  root id and the length. The flags are `0x02` (S7-1500 FW V2.9), `0x83` (a CPU 1512SP
+  F-1 PN FW V1.8.4, sent as `81 03`) or `0x03` (accepted by the reference, unverified);
+  the reference refuses any other;
 - WSTRING: a VLQ length and the UTF-8 bytes. They are kept as bytes; checking that
   they are valid UTF-8 is a separate concern.
 
@@ -77,6 +81,8 @@ inductive PValue where
   | rid (value : UInt32)
   | aid (value : UInt32)
   | blob (root : UInt32) (data : ByteArray)
+  /-- A type-safe BLOB: root id 2 or more, the eight-byte header and the flags. -/
+  | typedBlob (root : UInt32) (header : UInt64) (flags : UInt32) (data : ByteArray)
   | wstring (utf8 : ByteArray)
   deriving BEq
 
@@ -103,6 +109,7 @@ def PValue.datatype : PValue → UInt8
   | .rid _ => DataType.rid
   | .aid _ => DataType.aid
   | .blob _ _ => DataType.blob
+  | .typedBlob _ _ _ _ => DataType.blob
   | .wstring _ => DataType.wstring
 
 /-- A VLQ length followed by the bytes. -/
@@ -136,12 +143,35 @@ def PValue.encodeBody : PValue → ByteArray
   | .rid value => uint32BE value
   | .aid value => Vlq.encodeUInt32 value
   | .blob root data => Vlq.encodeUInt32 root ++ encodeBytes data
+  | .typedBlob root header flags data =>
+    Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 flags ++ encodeBytes data
   | .wstring utf8 => encodeBytes utf8
 
 /-- A scalar PValue: flags `0x00`, the datatype byte and the value bytes. BLOB and
     WSTRING lengths are exact up to 2^32 - 1 bytes. -/
 def PValue.encode (value : PValue) : ByteArray :=
   bytes #[0x00, value.datatype] ++ value.encodeBody
+
+/-- The type-safe BLOB flags the reference accepts. -/
+def TypedBlobFlags (flags : UInt32) : Prop := flags = 0x02 ∨ flags = 0x03 ∨ flags = 0x83
+
+instance (flags : UInt32) : Decidable (TypedBlobFlags flags) := by
+  unfold TypedBlobFlags; infer_instance
+
+/-- A BLOB after its datatype byte: the root id and, for a type-safe BLOB, its header and
+    flags, then the length and the bytes. -/
+def decodeBlobBody (cursor : Cursor) : Except DecodeError (PValue × Cursor) := do
+  let (root, cursor) ← Vlq.decodeUInt32 cursor
+  if root ≤ 1 then
+    let (data, cursor) ← decodeBytes cursor
+    pure (.blob root data, cursor)
+  else
+    let (header, cursor) ← cursor.readUInt64BE
+    let (flags, cursor) ← Vlq.decodeUInt32 cursor
+    if TypedBlobFlags flags then
+      let (data, cursor) ← decodeBytes cursor
+      pure (.typedBlob root header flags data, cursor)
+    else throw (.invalidField cursor.offset s!"unsupported type-safe BLOB flags {flags}")
 
 def decodePValueBody (datatype : UInt8) (cursor : Cursor) :
     Except DecodeError (PValue × Cursor) :=
@@ -165,10 +195,7 @@ def decodePValueBody (datatype : UInt8) (cursor : Cursor) :
   else if datatype = DataType.timespan then (Vlq.decodeInt64 cursor).map fun (v, c) => (.timespan v, c)
   else if datatype = DataType.rid then (cursor.readUInt32BE).map fun (v, c) => (.rid v, c)
   else if datatype = DataType.aid then (Vlq.decodeUInt32 cursor).map fun (v, c) => (.aid v, c)
-  else if datatype = DataType.blob then do
-    let (root, cursor) ← Vlq.decodeUInt32 cursor
-    let (data, cursor) ← decodeBytes cursor
-    pure (.blob root data, cursor)
+  else if datatype = DataType.blob then decodeBlobBody cursor
   else if datatype = DataType.wstring then (decodeBytes cursor).map fun (v, c) => (.wstring v, c)
   else .error (.invalidField cursor.offset s!"unsupported PValue datatype {datatype}")
 
@@ -187,7 +214,8 @@ def decodePValue (cursor : Cursor) : Except DecodeError (PValue × Cursor) := do
 
 /-- BLOB and WSTRING lengths fit their VLQ length field. -/
 def PValue.LengthsFit : PValue → Prop
-  | .blob _ data => data.size < 2 ^ 32
+  | .blob root data => root ≤ 1 ∧ data.size < 2 ^ 32
+  | .typedBlob root _ flags data => 2 ≤ root ∧ TypedBlobFlags flags ∧ data.size < 2 ^ 32
   | .wstring utf8 => utf8.size < 2 ^ 32
   | _ => True
 
@@ -209,6 +237,51 @@ theorem decodeBytes_encodeBytes (data pre suffix : ByteArray) (hsize : data.size
   simp only [Cursor.mk.injEq, true_and]
   omega
 
+theorem decodeBlobBody_encodeBody (value : PValue) (hblob : value.datatype = DataType.blob)
+    (hfit : value.LengthsFit) (pre suffix : ByteArray) :
+    decodeBlobBody { data := pre ++ (value.encodeBody ++ suffix), offset := pre.size } =
+      .ok (value,
+        { data := pre ++ (value.encodeBody ++ suffix),
+          offset := pre.size + value.encodeBody.size }) := by
+  cases value
+  case blob root data =>
+    obtain ⟨hroot, hsize⟩ := hfit
+    simp only [PValue.encodeBody]
+    unfold decodeBlobBody
+    rw [ByteArray.append_assoc, Vlq.decodeUInt32_encodeUInt32]
+    simp only [bind, Except.bind, hroot, ite_true]
+    have h := decodeBytes_encodeBytes data (pre ++ Vlq.encodeUInt32 root) suffix hsize
+    simp only [ByteArray.append_assoc, ByteArray.size_append] at h
+    rw [h]
+    simp only [pure, Except.pure, ByteArray.size_append, Nat.add_assoc]
+  case typedBlob root header flags data =>
+    obtain ⟨hroot, hflags, hsize⟩ := hfit
+    have hnot : ¬ root ≤ 1 := by
+      intro h; have := UInt32.le_iff_toNat_le.mp h
+      have := UInt32.le_iff_toNat_le.mp hroot; simp at *; omega
+    have r1 := Cursor.readUInt64BE_append_uint64BE (pre ++ Vlq.encodeUInt32 root)
+      (Vlq.encodeUInt32 flags ++ (encodeBytes data ++ suffix)) header
+    have r2 := Vlq.decodeUInt32_encodeUInt32 flags (pre ++ Vlq.encodeUInt32 root ++ uint64BE header)
+      (encodeBytes data ++ suffix)
+    have r3 := decodeBytes_encodeBytes data
+      (pre ++ Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 flags) suffix hsize
+    simp only [ByteArray.append_assoc, ByteArray.size_append, uint64BE_size, Nat.add_assoc] at r1 r2 r3
+    simp only [PValue.encodeBody, ByteArray.append_assoc]
+    unfold decodeBlobBody
+    rw [Vlq.decodeUInt32_encodeUInt32]
+    simp only [bind, Except.bind, hnot, ite_false]
+    rw [r1]
+    simp only
+    rw [r2]
+    simp only [hflags, ite_true]
+    rw [r3]
+    simp only [pure, Except.pure, ByteArray.size_append, uint64BE_size, Nat.add_assoc]
+  all_goals simp [PValue.datatype, DataType.blob, DataType.null, DataType.bool, DataType.usint,
+    DataType.uint, DataType.udint, DataType.ulint, DataType.sint, DataType.int, DataType.dint,
+    DataType.lint, DataType.byte, DataType.word, DataType.dword, DataType.lword, DataType.real,
+    DataType.lreal, DataType.timestamp, DataType.timespan, DataType.rid, DataType.aid,
+    DataType.wstring] at hblob
+
 /-- Decoding the value bytes of any scalar value, after its datatype byte and inside
     arbitrary surrounding bytes, returns the value and consumes exactly its bytes. -/
 theorem decodePValueBody_encodeBody (value : PValue) (hfit : value.LengthsFit)
@@ -226,13 +299,9 @@ theorem decodePValueBody_encodeBody (value : PValue) (hfit : value.LengthsFit)
       DataType.timespan, DataType.rid, DataType.aid, DataType.blob, DataType.wstring]
   all_goals simp (config := { decide := true }) only [ite_true, ite_false]
   case blob root data =>
-    simp only [PValue.LengthsFit] at hfit
-    rw [ByteArray.append_assoc, Vlq.decodeUInt32_encodeUInt32]
-    simp only [bind, Except.bind]
-    have h := decodeBytes_encodeBytes data (pre ++ Vlq.encodeUInt32 root) suffix hfit
-    simp only [ByteArray.append_assoc, ByteArray.size_append] at h
-    rw [h]
-    simp only [pure, Except.pure, ByteArray.size_append, Nat.add_assoc]
+    exact decodeBlobBody_encodeBody (.blob root data) rfl hfit pre suffix
+  case typedBlob root header flags data =>
+    exact decodeBlobBody_encodeBody (.typedBlob root header flags data) rfl hfit pre suffix
   case wstring utf8 =>
     simp only [PValue.LengthsFit] at hfit
     rw [decodeBytes_encodeBytes _ _ _ hfit]
@@ -299,7 +368,13 @@ def PValue.BodyForm : PValue → ByteArray → Prop
   | .timespan value, input => Vlq.Int64Form value input
   | .blob root data, input => ∃ rootBytes lengthBytes, input = rootBytes ++ lengthBytes ++ data ∧
       Vlq.UInt32Form root rootBytes ∧ Vlq.UInt32Form (UInt32.ofNat data.size) lengthBytes ∧
-      data.size < 2 ^ 32
+      data.size < 2 ^ 32 ∧ root ≤ 1
+  | .typedBlob root header flags data, input =>
+    ∃ rootBytes flagBytes lengthBytes,
+      input = rootBytes ++ uint64BE header ++ flagBytes ++ lengthBytes ++ data ∧
+      Vlq.UInt32Form root rootBytes ∧ Vlq.UInt32Form flags flagBytes ∧
+      Vlq.UInt32Form (UInt32.ofNat data.size) lengthBytes ∧ data.size < 2 ^ 32 ∧
+      2 ≤ root ∧ TypedBlobFlags flags
   | .wstring utf8, input => ∃ lengthBytes, input = lengthBytes ++ utf8 ∧
       Vlq.UInt32Form (UInt32.ofNat utf8.size) lengthBytes ∧ utf8.size < 2 ^ 32
   | value, input => input = value.encodeBody
@@ -326,6 +401,63 @@ theorem decodeBytes_canonical (cursor next : Cursor) (data : ByteArray)
     rw [hp, hn, hd1]
     simp only
     rw [ByteArray.extract_append_extract_of_le _ hle1 (by omega)]
+
+/-- Canonical form of a BLOB body: a plain BLOB for root ids 0 and 1, a type-safe one with
+    accepted flags otherwise. -/
+theorem decodeBlobBody_canonical (cursor next : Cursor) (value : PValue)
+    (h : decodeBlobBody cursor = .ok (value, next)) :
+    next.data = cursor.data ∧ cursor.offset ≤ next.offset ∧ value.datatype = DataType.blob ∧
+      value.BodyForm (cursor.data.extract cursor.offset next.offset) := by
+  simp only [decodeBlobBody, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ r1 h1
+    obtain ⟨hd1, hle1, hf1⟩ := Vlq.decodeUInt32_form _ _ _ h1
+    by_cases hroot : r1.fst ≤ 1
+    · simp only [hroot, ite_true] at h
+      split at h
+      · contradiction
+      · rename_i _ r2 h2
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨hd2, hle2, lengthBytes, hx, hf2, hs⟩ := decodeBytes_canonical _ _ _ h2
+        rw [hd1] at hx
+        refine ⟨by rw [hd2, hd1], by omega, rfl,
+          cursor.data.extract cursor.offset r1.snd.offset, lengthBytes, ?_, hf1, hf2, hs, hroot⟩
+        rw [← ByteArray.extract_append_extract_of_le _ hle1 hle2, hx, ByteArray.append_assoc]
+    · simp only [hroot, ite_false] at h
+      split at h
+      · contradiction
+      · rename_i _ r2 h2
+        obtain ⟨-, hx2, hn2⟩ := readUInt64BE_value _ _ _ h2
+        split at h
+        · contradiction
+        · rename_i _ r3 h3
+          rw [hn2] at h3
+          obtain ⟨hd3, hle3, hf3⟩ := Vlq.decodeUInt32_form _ _ _ h3
+          split at h
+          · rename_i hflags
+            split at h
+            · contradiction
+            · rename_i _ r4 h4
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨hd4, hle4, lengthBytes, hx, hf4, hs⟩ := decodeBytes_canonical _ _ _ h4
+              simp only at hd3 hle3 hf3
+              rw [hd3, hd1] at hx
+              rw [hd1] at hf3 hx2
+              have hroot' : 2 ≤ r1.fst := by
+                simp only [UInt32.le_iff_toNat_le, UInt32.toNat_ofNat, Nat.not_le] at hroot ⊢
+                omega
+              refine ⟨by rw [hd4, hd3, hd1], by omega, rfl,
+                cursor.data.extract cursor.offset r1.snd.offset,
+                cursor.data.extract (r1.snd.offset + 8) r3.snd.offset, lengthBytes, ?_,
+                hf1, hf3, hf4, hs, hroot', hflags⟩
+              rw [hx2, ByteArray.append_assoc (b := lengthBytes), ← hx,
+                ByteArray.extract_append_extract_of_le _ hle1 (by omega),
+                ByteArray.extract_append_extract_of_le _ (by omega) hle3,
+                ByteArray.extract_append_extract_of_le _ (by omega) hle4]
+          · simp [throw, throwThe, MonadExceptOf.throw] at h
 
 /-- Canonical form of a PValue body: the decoder reads exactly the bytes of the
     datatype it was given, in a form `PValue.BodyForm` allows. -/
@@ -380,6 +512,7 @@ theorem decodePValueBody_canonical (datatype : UInt8) (cursor next : Cursor) (va
        show _ = ByteArray.empty
        apply ByteArray.ext
        simp)
+    | exact decodeBlobBody_canonical _ _ _ h
     | contradiction
 
 /-- Canonical form of a PValue: a zero flags byte, the datatype byte of the decoded
@@ -430,7 +563,12 @@ theorem PValue.bodyForm_encodeBody (value : PValue) (hfit : value.LengthsFit) :
   | blob root data =>
     exact ⟨Vlq.encodeUInt32 root, Vlq.encodeUInt32 (UInt32.ofNat data.size),
       by simp [PValue.encodeBody, encodeBytes, ByteArray.append_assoc],
-      Vlq.uint32Form_encode root, Vlq.uint32Form_encode _, hfit⟩
+      Vlq.uint32Form_encode root, Vlq.uint32Form_encode _, hfit.2, hfit.1⟩
+  | typedBlob root header flags data =>
+    exact ⟨Vlq.encodeUInt32 root, Vlq.encodeUInt32 flags, Vlq.encodeUInt32 (UInt32.ofNat data.size),
+      by simp [PValue.encodeBody, encodeBytes, ByteArray.append_assoc],
+      Vlq.uint32Form_encode root, Vlq.uint32Form_encode flags, Vlq.uint32Form_encode _,
+      hfit.2.2, hfit.1, hfit.2.1⟩
   | wstring utf8 =>
     exact ⟨Vlq.encodeUInt32 (UInt32.ofNat utf8.size), by simp [PValue.encodeBody, encodeBytes],
       Vlq.uint32Form_encode _, hfit⟩

@@ -283,6 +283,55 @@ def testPValueRejections : IO Unit := do
   check (decodePValue { data := hexBytes "000c0102" } matches .error _) "truncated DWORD"
   check (decodePValue { data := hexBytes "0015056869" } matches .error _) "truncated WSTRING"
 
+/-- A data-subscription notification (opcode `0x33`) with a timestamp, a value with a
+    `UInt32` reference, one with a VLQ reference and a failed item; s7commplus
+    `parse_subscription_notification` reads the same bytes as subscription 7, credit
+    tick 5, sequence number 10, change counter 9, values {1: 7f, 5: beef}, errors {3: 0x13}. -/
+def testNotifications : IO Unit := do
+  let hex := "3300000007000100020003050a000102030405060709" ++ "9200000001000a7f" ++
+    "9b05000bbeef" ++ "1300000003" ++ "00"
+  let expected : Notification :=
+    { subscriptionId := 7, reserved := (1, 2, 3), creditTick := 5, sequenceNumber := 10,
+      timestamp := some 0x0001020304050607, changeCounter := 9,
+      items := [.value 1 (.scalar (.byte 0x7f)), .valueVlq 5 (.scalar (.word 0xbeef)),
+        .error 0x13 3] }
+  match decodeNotification { data := hexBytes hex } with
+  | .ok (decoded, next) =>
+    check (decoded == expected && next.offset == (hexBytes hex).size) "notification decodes"
+    check (toHex decoded.encode == hex) "notification re-encodes byte for byte"
+  | .error _ => throw <| IO.userError "notification decoding failed"
+  -- Without a timestamp the byte after the sequence number is the change counter.
+  match decodeNotification { data := hexBytes ("3300000001" ++ "000000000000" ++ "010101" ++ "00") } with
+  | .ok (decoded, _) =>
+    check (decoded.timestamp == none && decoded.changeCounter == 1 && decoded.items.isEmpty)
+      "notification without a timestamp"
+  | .error _ => throw <| IO.userError "notification without a timestamp failed"
+  -- No terminator, an unknown status and another opcode are rejected.
+  check (decodeNotification { data := hexBytes ("3300000001" ++ "000000000000" ++ "010101" ++ "9200000001000a7f") }
+    matches .error _) "notification without a terminator"
+  check (decodeNotification { data := hexBytes ("3300000001" ++ "000000000000" ++ "010101" ++ "4200") }
+    matches .error _) "notification item with an unknown status"
+  check (decodeNotification { data := hexBytes ("3200000001" ++ "000000000000" ++ "010101" ++ "00") }
+    matches .error _) "not a notification opcode"
+
+/-- A type-safe BLOB (root id 2 or more): an eight-byte header and VLQ flags before the
+    data, as s7commplus `codec.decode_blob` reads it; it returns the data `aabbcc`. -/
+def testTypedBlobs : IO Unit := do
+  let hex := "00140200000000000000010203aabbcc"
+  match decodePValue { data := hexBytes hex } with
+  | .ok (decoded, next) =>
+    check (decoded == .typedBlob 2 1 2 (hexBytes "aabbcc") && next.offset == (hexBytes hex).size)
+      "type-safe BLOB decodes"
+    check (toHex (decoded.encode) == hex) "type-safe BLOB re-encodes"
+  | .error _ => throw <| IO.userError "type-safe BLOB decoding failed"
+  for flags in ["03", "8103"] do
+    check (decodePValue { data := hexBytes ("0014020000000000000001" ++ flags ++ "00") } matches .ok _)
+      s!"type-safe BLOB flags {flags}"
+  check (decodePValue { data := hexBytes "0014020000000000000001040100" } matches .error _)
+    "type-safe BLOB with flags 0x04"
+  check (decodePValue { data := hexBytes "00140200000000" } matches .error _)
+    "truncated type-safe BLOB header"
+
 /-- The object trees of the CPU 1214C CreateObject request and reply decode, and
     re-encode to exactly the bytes they were read from. -/
 def testCreateObjectTrees : IO Unit := do
@@ -2598,4 +2647,6 @@ def main : IO Unit := do
   testMultiItem
   testReturnValues
   testCliCommands
+  testNotifications
+  testTypedBlobs
   IO.println "All lean-s7commplus tests passed."

@@ -1,12 +1,14 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
-Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions and
-type-information vartype and varname lists (byte changes, truncation, extension), decodes each input with both, and counts the
+Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions,
+type-information vartype and varname lists and subscription notifications (byte changes,
+truncation, extension), decodes each input with both, and counts the
 outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
 the Lean decoders are stricter on purpose: out-of-range VLQs, a continuation flag on
 the last VLQ byte, truncated values, arrays and structs, list elements that cross their
-block's end and names not followed by a zero byte.
+block's end, names not followed by a zero byte, and notifications whose item list has no
+terminating status 0x00.
 
 usage: fuzz.py [SEED]
 """
@@ -25,6 +27,7 @@ from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
 from s7commplus.protocol import DataType
+from s7commplus.subscription import parse_subscription_notification
 from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +47,7 @@ PYTHON = {
         parse_vartype_list(data, offset)),
     "varnames": lambda data, offset: (lambda r: (",".join(name.encode().hex() for name in r[0]), r[1]))(
         parse_varname_list(data, offset)),
+    "notification": lambda data, offset: notification(data),
 }
 
 # Vartype and varname lists of two s7-ground-truth types (Tests.lean, testTypeInfoLists).
@@ -70,6 +74,16 @@ def legitimation_mode(raw: bytes) -> str:
     text = extract_session_version_string(raw)
     mode = decide_legitimation_mode(text) if text is not None else None
     return "none" if mode is None else mode.name.lower()
+
+
+def notification(body: bytes) -> tuple[str, int]:
+    """A notification body (from its opcode) in a V1 frame, as the oracle prints it."""
+    n = parse_subscription_notification(b"\x72\x01" + struct.pack(">H", len(body)) + body)
+    values = ",".join(f"{reference}={value.hex()}" for reference, value in sorted(n.values.items()))
+    errors = ",".join(f"{reference}={status}" for reference, status in sorted(n.errors.items()))
+    timestamp = "-" if n.timestamp_microseconds is None else n.timestamp_microseconds
+    text = f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.change_counter}:{values}:{errors}"
+    return text, len(body) - len(n.trailing_data)
 
 
 def seeds() -> list[tuple[str, bytes]]:
@@ -127,6 +141,17 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("vartypes", bytes.fromhex(hexed)))
     for hexed in [GT_SCRATCH_VARNAMES, "0000", "0005034142430000"]:
         out.append(("varnames", bytes.fromhex(hexed)))
+    # Subscription notifications: header (opcode, id, three reserved words, credit tick,
+    # VLQ sequence number), a change counter with or without a timestamp, then items.
+    head = "33" + "00000001" + "000000000000" + "01" + "8102"
+    for hexed in [
+        head + "05" + "00",
+        head + "0000000000000005" + "07" + "92000000010003" + "0102" + "13000000099b05000a7f" + "00",
+        head + "05" + "92000000020014" + "00" + "03" + "aabbcc" + "0300000003" + "00",
+        head + "05" + "9b8101" + "000e3f800000" + "92000000010015" + "02" + "6869" + "00" + "ff",
+        head + "05" + "9201000000" + "0010" + "02" + "02" + "0102" + "00",
+    ]:
+        out.append(("notification", bytes.fromhex(hexed)))
     return out
 
 

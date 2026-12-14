@@ -16,6 +16,11 @@ in the Python reference's representation:
   and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.- `vartypes`: a vartype list (after its `0xAB` tag), as `LID:CRC:SDT:FLAGS:BITFLAGS` per
   element (decimal, the fields s7commplus `parse_vartype_list` reads), joined by `;`;
 - `varnames`: a varname list (after its `0xAC` tag), as the hex of each name, joined by `,`.
+- `notification`: a subscription notification from its opcode, as
+  `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:VALUES:ERRORS` (decimal; TIMESTAMP is `-` when absent),
+  VALUES as `REF=HEX` and ERRORS as `REF=STATUS`, each sorted by reference and joined by `,`,
+  keeping the last of two items with the same reference, as the dictionaries of
+  `parse_subscription_notification` do.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -48,8 +53,31 @@ def pythonRaw : PValue → ByteArray
   | .dint value => uint32BE value.toUInt32
   | .lint value | .timespan value => uint64BE value.toUInt64
   | .blob _ data => data
+  | .typedBlob _ _ _ data => data
   | .wstring utf8 => utf8
   | value => value.encodeBody
+
+/-- The bytes `decode_pvalue_to_bytes` returns for a value of a read reply or notification. -/
+def pythonValueRaw : Value → ByteArray
+  | .scalar value => pythonRaw value
+  | .array _ elements => elements
+
+/-- `entries` with `key` set to `value`, as a Python dictionary assignment. -/
+def assign {α : Type} (entries : List (UInt32 × α)) (key : UInt32) (value : α) : List (UInt32 × α) :=
+  entries.filter (·.1 != key) ++ [(key, value)]
+
+def notificationText (n : Notification) : String :=
+  let (values, errors) := n.items.foldl (init := (([] : List (UInt32 × String)), ([] : List (UInt32 × String))))
+    fun (values, errors) item =>
+      match item with
+      | .value reference v | .valueVlq reference v =>
+        (assign values reference (toHex (pythonValueRaw v)), errors)
+      | .error status reference => (values, assign errors reference (toString status.toNat))
+  let render (entries : List (UInt32 × String)) : String :=
+    ",".intercalate ((entries.mergeSort (fun a b => a.1 ≤ b.1)).map fun (r, v) => s!"{r.toNat}={v}")
+  let timestamp := n.timestamp.elim "-" (fun t => toString t.toNat)
+  s!"{n.subscriptionId.toNat}:{n.creditTick.toNat}:{n.sequenceNumber.toNat}:{timestamp}:" ++
+    s!"{n.changeCounter.toNat}:{render values}:{render errors}"
 
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
@@ -70,6 +98,7 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
         c.offset)
     | "varnames" => (decodeVarnameList cursor).map fun (list, c) =>
       (",".intercalate (list.names.map toHex), c.offset)
+    | "notification" => (decodeNotification cursor).map fun (n, c) => (notificationText n, c.offset)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"
