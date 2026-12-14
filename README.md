@@ -159,7 +159,10 @@ Implemented and proved so far:
   field by field and is the only input that decodes to it; `decodeIm0_encode`: so is an
   I&M0's identification. The replies of a CPU 1512SP F-1 PN FW V1.8.4 and a refusal of a
   CPU 1211C FW V4.5.2 are unit tests and seed the differential fuzzer against s7commplus's
-  identification parsers. There is no client operation yet.
+  identification parsers. `PlcSession.readIdentification` reads the four records and the
+  module name as s7commplus's `read_identification()` does, leaving out a field whose read
+  the controller refused, and `PlcSession.readClock` reads the clock; the CLI's `identify`
+  and `clock` print them, checked against the emulator.
 - **Alarm notifications** (`LeanS7CommPlus.Alarm`): a notification head without values
   and, when the next byte is not 0, the alarm subscription id, a reserved word, the return
   value `0x81` and the alarm objects as object trees. `decodeAlarmNotification_encode`:

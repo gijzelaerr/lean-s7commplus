@@ -552,6 +552,17 @@ def testIdentification : IO Unit := do
       hexBytes "56030100", ByteArray.mk (Array.replicate 10 0)]
   let record := ImRecord.encode im0BlockType { blockLength := 56, blockVersion := 0x0100, fields }
   check ((decodeIm0 record).toOption.map (·.firmware) == some (3, 1, 0)) "encoded I&M0 decodes"
+  -- the CLI's lines, with texts as s7commplus reads them
+  check (Cli.imText (pad "CPU2 - PD" 32) == "CPU2 - PD" && Cli.imText (ByteArray.mk #[0, 0x41, 0x80, 0x20]) == "A?") "I&M text"
+  match decodeIm0 im0 with
+  | .ok v =>
+    let identification : Identification :=
+      { im0 := some v, im1 := none, im2 := some [ascii "2026-11-26 12:31"], im3 := none, moduleName := some "PLC2-1500-V18" }
+    let lines := Cli.identificationLines identification
+    check (lines == ["order-number 6ES7 512-1SK01-0AB0", "serial-number S C-ABC123456789",
+      "hardware-revision 3", "firmware V1.8.4", "installation-date 2026-11-26 12:31",
+      "module-name PLC2-1500-V18"]) s!"identification lines {lines}"
+  | .error _ => throw <| IO.userError "I&M0"
 
 def testBlockProperties : IO Unit := do
   let read (rid : UInt32) (hex : String) : IO BlockProperties := do

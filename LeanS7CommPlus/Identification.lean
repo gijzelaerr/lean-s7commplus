@@ -40,6 +40,16 @@ open LeanS7
 /-- The I&M data object and the addresses of its records (s7commplus
     `Ids.NATIVE_THE_IM_DATA_RID`, `Ids.IM0_DATA` to `Ids.IM3_DATA`). -/
 def imDataObject : UInt32 := 49
+def im0Address : UInt32 := 3753
+def im1Address : UInt32 := 4063
+def im2Address : UInt32 := 4064
+def im3Address : UInt32 := 4065
+
+/-- theCPUcommon, its module name (a WString) and its clock (a Timestamp) (s7commplus
+    `Ids.NATIVE_THE_CPU_COMMON_RID`, `Ids.OBJECT_VARIABLE_TYPE_NAME`, `Ids.CPU_COMMON_TIME`). -/
+def cpuCommonObject : UInt32 := 50
+def moduleNameAddress : UInt32 := 233
+def clockAddress : UInt32 := 2421
 
 /-- The block types of I&M0 to I&M3. -/
 def im0BlockType : UInt16 := 0x0020
@@ -126,6 +136,15 @@ def decodeImText (blockType : UInt16) (widths : List Nat) (record : ByteArray) :
     Except DecodeError (List ByteArray) := do
   let (r, _) ← decodeImRecord blockType widths { data := record }
   pure r.fields
+
+/-- What `PlcSession.readIdentification` reads; a field is `none` when the controller
+    refused its read. The I&M1 to I&M3 fields are raw, as the records carry them. -/
+structure Identification where
+  im0 : Option Im0
+  im1 : Option (List ByteArray)
+  im2 : Option (List ByteArray)
+  im3 : Option (List ByteArray)
+  moduleName : Option String
 
 /-! ## GetVarSubstreamed replies -/
 

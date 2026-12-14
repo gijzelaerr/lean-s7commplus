@@ -259,7 +259,7 @@ def replyIntegrityId (family : KeyFamily) (request : Request) (requestId : UInt3
   if family = .plcsim then none
   else
     match request with
-    | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .renewSessionKey _ =>
+    | .read _ | .write _ | .explore .. | .getVarSubstreamed _ | .getVariableOf .. | .renewSessionKey _ =>
       some (requestId + sequence.toUInt32)
     | .activate => some (sequence.toUInt32 + sequence.toUInt32)
     | .getVarSubstreamedV1 _ => if family = .s71200 then some (1 + sequence.toUInt32) else none

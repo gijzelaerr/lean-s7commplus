@@ -14,6 +14,8 @@ transport:
     browse                             "number name" per data block
     cpu-state                          RUN, STOP or UNKNOWN
     block-properties RID               one "field value" line per property sent
+    identify                           one "field value" line per identification field read
+    clock                              the PLC clock in nanoseconds since 1970 UTC
     read-lids AREA LID...              the datatype and the value's bytes
     type-of AREA                       the type-info id of an access area
     type-info                          every type object and its members
@@ -94,7 +96,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | cpu-state | block-properties RID | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | cpu-state | block-properties RID | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
 
@@ -104,6 +106,8 @@ inductive Command where
   | browse
   | cpuState
   | blockProperties (relationId : UInt32)
+  | identify
+  | clock
   | readLids (area : UInt32) (lids : List UInt32)
   | typeOf (area : UInt32)
   | typeInfo
@@ -141,6 +145,8 @@ def parseCommand : List String → Option Command
   | ["browse"] => some .browse
   | ["cpu-state"] => some .cpuState
   | ["block-properties", rid] => do pure (.blockProperties (← parseId rid))
+  | ["identify"] => some .identify
+  | ["clock"] => some .clock
   | "read-lids" :: area :: lids@(_ :: _) => do pure (.readLids (← parseId area) (← lids.mapM parseId))
   | ["type-of", area] => do pure (.typeOf (← parseId area))
   | ["type-info"] => some .typeInfo
@@ -179,6 +185,26 @@ def blockPropertiesLines (p : BlockProperties) : List String :=
     p.typeInfoRid.toList.map (fun rid => s!"type-info {showCode rid.toUInt64}") ++
     p.dataBlockKind.toList.map (fun kind => s!"db-kind {kind.name}")
 
+/-- An I&M text field as s7commplus reads it: ASCII, other bytes as `?`, without the
+    spaces and zero bytes around it. -/
+def imText (field : ByteArray) : String :=
+  let chars := field.toList.map fun b => if b.toNat < 128 then Char.ofNat b.toNat else '?'
+  let pad (c : Char) := c == ' ' || c == '\x00'
+  String.ofList ((chars.dropWhile pad).reverse.dropWhile pad).reverse
+
+/-- One `field value` line per identification field the controller gave. -/
+def identificationLines (i : Identification) : List String :=
+  let texts (names : List String) (fields : Option (List ByteArray)) :=
+    (names.zip (fields.getD [])).map fun (name, field) => s!"{name} {imText field}"
+  (i.im0.toList.flatMap fun im0 =>
+    let (major, minor, patch) := im0.firmware
+    [s!"order-number {imText im0.orderNumber}", s!"serial-number {imText im0.serialNumber}",
+     s!"hardware-revision {im0.hardwareRevision.toNat}",
+     s!"firmware {Char.ofNat im0.firmwarePrefix.toNat}{major.toNat}.{minor.toNat}.{patch.toNat}"]) ++
+    texts ["plant-designation", "location"] i.im1 ++ texts ["installation-date"] i.im2 ++
+    texts ["additional-information"] i.im3 ++
+    i.moduleName.toList.map (fun name => s!"module-name {name}")
+
 /-- A value as its datatype and bytes. -/
 def valueLine (value : Value) : String :=
   s!"0x{toHex (bytes #[value.datatype])} {toHex value.rawBytes}"
@@ -216,6 +242,15 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
     let (session, properties) ← PlcSession.readBlockProperties session relationId
     for line in blockPropertiesLines properties do
       IO.println line
+    pure session
+  | .identify => do
+    let (session, identification) ← PlcSession.readIdentification session
+    for line in identificationLines identification do
+      IO.println line
+    pure session
+  | .clock => do
+    let (session, nanoseconds) ← PlcSession.readClock session
+    IO.println s!"{nanoseconds.toNat}"
     pure session
   | .readLids area lids => do
     let (session, value) ← PlcSession.readSymbolic session area lids
