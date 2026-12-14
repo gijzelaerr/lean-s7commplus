@@ -623,7 +623,9 @@ def listDataBlocks (session : σ) : IO (σ × List (UInt32 × String × UInt32))
     list, as s7commplus `get_cpu_state()` sends it (`LeanS7CommPlus.cpuState`). -/
 def readCpuState (session : σ) : IO (σ × CpuState) := do
   let (session, items) ← explore session cpuExecUnitId []
-  pure (session, LeanS7CommPlus.cpuState items)
+  match LeanS7CommPlus.readCpuState items with
+  | .ok state => pure (session, state)
+  | .error message => throw (IO.userError message)
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
     sends it) and return its type objects. The reply spans many fragments. -/

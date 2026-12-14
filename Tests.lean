@@ -435,7 +435,7 @@ def cpuExecUnitReplies : List (String × CpuState × String) := [
 def testCpuState : IO Unit := do
   for (label, expected, hex) in cpuExecUnitReplies do
     match exploreItems (hexBytes hex) true true with
-    | .ok items => check (cpuState items == expected) s!"CPU state of {label}"
+    | .ok items => check (match readCpuState items with | .ok state => state == expected | .error _ => false) s!"CPU state of {label}"
     | .error message => throw <| IO.userError s!"{label}: {message}"
   -- The state struct decides; without it the cycle-load attributes do, and only when both agree.
   let stateStruct (code : Int32) : List Item :=
@@ -453,6 +453,9 @@ def testCpuState : IO Unit := do
   check (cpuState ([.objectStart 52 0 0 0 0] ++ cycleLoad 1 0 ++ [.objectEnd]) == .unknown) "cycle load disagrees"
   check (cpuState [.objectStart 52 0 0 0 0, .attribute executingAttribute (.scalar (.uint 0)), .objectEnd] ==
     .unknown) "one cycle-load attribute missing"
+  -- A reply without the execution unit is refused, not read as UNKNOWN.
+  check (readCpuState [] matches .error _) "no objects"
+  check (readCpuState [.objectStart 53 0 0 0 0, .objectEnd] matches .error _) "another object"
 
 /-- The object trees of the CPU 1214C CreateObject request and reply decode, and
     re-encode to exactly the bytes they were read from. -/

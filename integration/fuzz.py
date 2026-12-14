@@ -11,7 +11,8 @@ the last VLQ byte, truncated values, arrays and structs, list elements that cros
 block's end, names not followed by a zero byte, notifications whose item list has no
 terminating status 0x00, and alarm notifications with trailing bytes, values that are not
 in an accepted form, or an alarm field that is not an integer, and CPU execution unit
-replies whose object tree is malformed, which s7commplus's byte scanner still reads.
+replies whose object tree is malformed or holds no execution unit object, which
+s7commplus's byte scanner still reads.
 
 usage: fuzz.py [SEED]
 """

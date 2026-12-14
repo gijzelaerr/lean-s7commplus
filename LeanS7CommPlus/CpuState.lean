@@ -20,8 +20,10 @@ named parameters below with the captures that fix them. The theorems say that th
 decision is the one these rules describe: `cpuState_run_iff` and `cpuState_stop_iff`.
 
 The reference scans the bytes for the attribute tags, so it reads them anywhere, also inside
-opaque data, and it takes a UINT only with flags 0x00. Here they are read from the decoded
-tree: at any depth, as attributes, and with either scalar flags byte `decodeValue` accepts.
+opaque data, and it takes a UINT or the DINT only with flags 0x00. Here they are read from the
+decoded tree: at any depth, as attributes, and with either scalar flags byte `decodeValue`
+accepts, 0x00 or the 0x80 a CPU 1512SP F-1 PN FW V1.8.4 sets on every value (`decodePValue`),
+and a reply without the execution unit object is refused (`readCpuState`).
 -/
 
 namespace LeanS7CommPlus
@@ -102,6 +104,19 @@ def cpuState (items : List Item) : CpuState :=
     if allEqual executing 1 && allEqual mode 7 then .run
     else if allEqual executing 0 && allEqual mode 0 then .stop
     else .unknown
+
+/-- Whether the tree holds an object with this relation id. -/
+def hasObject (relationId : UInt32) : List Item → Bool
+  | [] => false
+  | .objectStart id .. :: rest => id == relationId || hasObject relationId rest
+  | _ :: rest => hasObject relationId rest
+
+/-- The state of a reply that holds the CPU execution unit. A reply without it, such as one
+    whose objects do not start where the header says they do, is refused rather than read
+    as UNKNOWN; the reference scans whatever bytes it gets. -/
+def readCpuState (items : List Item) : Except String CpuState :=
+  if hasObject cpuExecUnitId items then .ok (cpuState items)
+  else .error "EXPLORE reply holds no CPU execution unit"
 
 theorem allEqual_iff {α : Type} [BEq α] [LawfulBEq α] (values : List α) (value : α) :
     allEqual values value = true ↔ values ≠ [] ∧ ∀ x ∈ values, x = value := by

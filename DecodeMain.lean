@@ -26,7 +26,7 @@ in the Python reference's representation:
   class, `CPUALARMID/ALLSTATESINFO/DOMAIN/MESSAGETYPE/SEQUENCECOUNTER` joined by `,`
   (`alarmText`).
 - `cpustate`: the reply to an EXPLORE of the CPU execution unit (return value, ExploreId,
-  IntegrityId, object trees), as `RUN`, `STOP` or `UNKNOWN` (`cpuState`).
+  IntegrityId, object trees), as `RUN`, `STOP` or `UNKNOWN` (`readCpuState`).
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -166,8 +166,11 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       (",".intercalate (list.names.map toHex), c.offset)
     | "notification" => (decodeNotification cursor).map fun (n, c) => (notificationText n, c.offset)
     | "cpustate" =>
-      (exploreItems data true true).mapError (fun _ => DecodeError.invalidField 0 "EXPLORE reply")
-        |>.map fun items => ((cpuState items).name, 0)
+      match exploreItems data true true with
+      | .ok items => match LeanS7CommPlus.readCpuState items with
+        | .ok state => .ok (state.name, 0)
+        | .error _ => .error (.invalidField 0 "no CPU execution unit")
+      | .error _ => .error (.invalidField 0 "EXPLORE reply")
     | "alarm" => do
       let (n, c) ← decodeAlarmNotification cursor
       if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")
