@@ -33,6 +33,12 @@ in the Python reference's representation:
   (`blockProperties`): decimal numbers, `-` for an absent field, NAME as the hex of the
   WString's bytes, TITLES and COMMENTS as `LCID=HEX` joined by `,`, and KIND `?` for a data
   block whose IdentES document decides it, which is not modelled.
+- `varreply`: a GetVarSubstreamed reply payload, as `DATATYPE/HEX` (decimal datatype, the
+  value's bytes) (`decodeVariableReply`); CONSUMED is always 0.
+- `clock`: the reply to a read of the PLC clock, as microseconds since 1970 (`decodeClockReply`).
+- `im0`: an I&M0 record, as `ORDER/SERIAL/HARDWARE/FIRMWARE` (ORDER and SERIAL as hex, FIRMWARE
+  as `V1.8.4`) (`decodeIm0`); `im1`, `im2`, `im3`: an I&M1, I&M2 or I&M3 record, as the hex of
+  its text fields joined by `/` (`decodeImText`).
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -199,6 +205,15 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       match blockProperties rid items with
       | .ok p => pure (blockPropsText p, 0)
       | .error _ => throw (.invalidField 4 "no such object")
+    | "varreply" => (decodeVariableReply data).map fun (datatype, value) =>
+      (s!"{datatype.toNat}/{toHex value}", 0)
+    | "clock" => (decodeClockReply data).map fun ns => (toString (ns.toNat / 1000), 0)
+    | "im0" => (decodeIm0 data).map fun v =>
+      (s!"{toHex v.orderNumber}/{toHex v.serialNumber}/{v.hardwareRevision.toNat}/" ++
+        s!"{Char.ofNat v.firmwarePrefix.toNat}{v.firmware.1.toNat}.{v.firmware.2.1.toNat}.{v.firmware.2.2.toNat}", 0)
+    | "im1" => (decodeImText im1BlockType im1Widths data).map fun fields => ("/".intercalate (fields.map toHex), 0)
+    | "im2" => (decodeImText im2BlockType im2Widths data).map fun fields => ("/".intercalate (fields.map toHex), 0)
+    | "im3" => (decodeImText im3BlockType im3Widths data).map fun fields => ("/".intercalate (fields.map toHex), 0)
     | "alarm" => do
       let (n, c) ← decodeAlarmNotification cursor
       if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")

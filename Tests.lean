@@ -513,6 +513,46 @@ def blockPropertiesFc60 : String :=
     "85793971a3a140401588081b47545f4379636c6963202d20436f6d6d656e74205b64652d44455d00a3a13f4015880819" ++
     "47545f4379636c6963202d205469746c65205b64652d44455d00a200000000"
 
+-- GetVarSubstreamed replies of a CPU 1512SP F-1 PN FW V1.8.4 to TIA Portal V21 (s7commplus
+-- tests/test_identification.py; the serial number is made up) and a refusal of a CPU 1211C FW V4.5.2.
+def im0Reply : String :=
+  "00000014003c002000380100002a" ++ "36455337203531322d31534b30312d3041423020" ++
+  "5320432d414243313233343536373839" ++ "0003560108040000000000000101000e"
+
+def testIdentification : IO Unit := do
+  let ascii (s : String) : ByteArray := s.toUTF8
+  let pad (s : String) (n : Nat) : ByteArray := ascii (s.pushn ' ' (n - s.length))
+  let reply (hex : String) : IO (UInt8 × ByteArray) := match decodeVariableReply (hexBytes hex) with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"variable reply: {repr e}"
+  let (dt0, im0) ← reply im0Reply
+  check (dt0 == DataType.blob && im0.size == 60) "I&M0 reply is a 60-byte BLOB"
+  match decodeIm0 im0 with
+  | .ok v =>
+    check (v.orderNumber == ascii "6ES7 512-1SK01-0AB0 " && v.serialNumber == ascii "S C-ABC123456789") "I&M0 texts"
+    check (v.hardwareRevision == 3 && v.firmwarePrefix == 0x56 && v.firmware == (1, 8, 4)) "I&M0 V1.8.4, HW 3"
+  | .error e => throw <| IO.userError s!"I&M0: {repr e}"
+  check ((decodeIm0 (im0.extract 0 59)) matches .error _) "a short I&M0 record"
+  check ((decodeImText im1BlockType im1Widths im0) matches .error _) "I&M0 is not an I&M1 record"
+  let bad := (im0.extract 0 46).push 0x41 ++ im0.extract 47 60
+  check ((decodeIm0 bad) matches .error _) "firmware prefix A is refused"
+  let (_, im1) ← reply ("00000014003c00210038010043505532202d205044202020202020202020202020202020202020202020202043505532" ++
+    "202d204c4920202020202020202020202020")
+  check ((decodeImText im1BlockType im1Widths im1).toOption == some [pad "CPU2 - PD" 32, pad "CPU2 - LI" 22]) "I&M1"
+  let (_, im2) ← reply "000000140016002200120100323032362d31312d32362031323a3331"
+  check ((decodeImText im2BlockType im2Widths im2).toOption == some [ascii "2026-11-26 12:31"]) "I&M2"
+  let (dt, name) ← reply ("000000150d" ++ "504c43322d313530302d563138")
+  check (dt == DataType.wstring && name == ascii "PLC2-1500-V18") "module name"
+  check ((decodeVariableReply (hexBytes "d7fd90b08089d3ff9c00")) matches .error (.remoteFailure ..)) "refused read"
+  -- the clock: 2026-11-30 23:00:00 UTC
+  check ((decodeClockReply (hexBytes "00001018ecf4e152536000")).toOption == some 1796079600000000000) "clock"
+  check ((decodeClockReply (hexBytes "000000150d504c43322d313530302d563138")) matches .error _) "a WString is no clock"
+  -- round trip of an I&M0 record built from its fields
+  let fields := [hexBytes "002a", pad "6ES7 517-3AP00-0AB0" 20, pad "S V-X" 16, hexBytes "0002",
+      hexBytes "56030100", ByteArray.mk (Array.replicate 10 0)]
+  let record := ImRecord.encode im0BlockType { blockLength := 56, blockVersion := 0x0100, fields }
+  check ((decodeIm0 record).toOption.map (·.firmware) == some (3, 1, 0)) "encoded I&M0 decodes"
+
 def testBlockProperties : IO Unit := do
   let read (rid : UInt32) (hex : String) : IO BlockProperties := do
     match exploreItems (hexBytes hex) true true with
@@ -2889,4 +2929,5 @@ def main : IO Unit := do
   testAlarmNotifications
   testCpuState
   testBlockProperties
+  testIdentification
   IO.println "All lean-s7commplus tests passed."
