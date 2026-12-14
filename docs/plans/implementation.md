@@ -161,10 +161,13 @@ GetVarSubstreamed and CreateObject rows are the controller's
 `responseIntegrity_emulator_s71500`. `emulatorReplyIdFill` gives 4 for CreateObject on
 both families, as s7commplus's own `_place` table does
 (tests/test_emulator_reply_integrity_id.py); no capture fixes a keyed CreateObject
-reply's id value, so it is still not checked. Lean sends neither request keyed through
-these rows (the client decodes only GetMultiVariables, SetMultiVariables and SetVariable
-replies with `responseIntegrity`), so the change is to the table. On family 00 only
-EXPLORE and DeleteObject still separate the profiles.
+reply's id value, so it is still not checked. Lean sends no keyed CreateObject, and the
+client decodes only GetMultiVariables, SetMultiVariables and SetVariable replies with
+`responseIntegrity` (its keyed GetVarSubstreamed replies go through their own decoders),
+so the change is to the table. With a key of family 03 the emulator's GetVarSubstreamed
+row still reads as leading. On family 00 only EXPLORE and DeleteObject still separate
+the profiles. The earlier phase notes below that say s7commplus strips a leading VLQ
+from GetVarSubstreamed replies describe it before #293.
 
 ## Reply IntegrityId values (2026-12-12)
 

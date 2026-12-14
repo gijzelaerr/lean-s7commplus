@@ -211,8 +211,9 @@ theorem responseIntegrity_emulator_s71500 (function : UInt16)
 
 /-- With a key of family 01 the emulator carries the IntegrityId of a SetVariable,
     GetVarSubstreamed or CreateObject reply after the body, as an S7-1200 does
-    (s7commplus#265, #293, #294). Its GetMultiVariables and SetMultiVariables replies still
-    end differently from a controller's. -/
+    (s7commplus#265, #293, #294). Its GetMultiVariables and SetMultiVariables rows still
+    differ from a controller's (`.trailing 0` and `.trailing 4` against `.trailing 4` and
+    `.afterBody`). -/
 theorem responseIntegrity_emulator_s71200 (function : UInt16)
     (h : function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed ∨
       function = FunctionCode.createObject) :
@@ -289,10 +290,11 @@ def tlsReplyIntegrityId (request : Request) (requestId : UInt32) (sequence : UIn
     CreateObject reply (a subscription) with the id and four zero bytes (s7commplus#294).
     Every other reply leads with it. Its values follow `replyIntegrityId`.
 
-    This differs from `responseIntegrity .emulator` for the legitimation reply, which
-    that table reads as leading: it says where the body decoders start, and that reply
-    starts with a return value of 0, which reads as a leading id. Its id's value is at the
-    end, which is what this table gives. -/
+    This differs from `responseIntegrity .emulator` for the legitimation reply, and for
+    GetVarSubstreamed with a key of family 03, which that table reads as leading: it says
+    where the body decoders start, and those replies start with a return value of 0, which
+    reads as a leading id. Their id's value is at the end, which is what this table
+    gives. -/
 def emulatorReplyIdFill (family : KeyFamily) (function : UInt16) : Option Nat :=
   if family = .s71500 ∧
       (function = FunctionCode.getMultiVariables ∨ function = FunctionCode.setMultiVariables ∨
