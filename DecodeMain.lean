@@ -16,6 +16,15 @@ in the Python reference's representation:
   and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.- `vartypes`: a vartype list (after its `0xAB` tag), as `LID:CRC:SDT:FLAGS:BITFLAGS` per
   element (decimal, the fields s7commplus `parse_vartype_list` reads), joined by `;`;
 - `varnames`: a varname list (after its `0xAC` tag), as the hex of each name, joined by `,`.
+- `notification`: a subscription notification from its opcode, as
+  `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:VALUES:ERRORS` (decimal; TIMESTAMP is `-` when absent),
+  VALUES as `REF=HEX` and ERRORS as `REF=STATUS`, each sorted by reference and joined by `,`,
+  keeping the last of two items with the same reference, as the dictionaries of
+  `parse_subscription_notification` do.
+- `alarm`: an alarm notification from its opcode, which must take the whole input, as
+  `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:ALARMS`, ALARMS being, for each object of the alarm
+  class, `CPUALARMID/ALLSTATESINFO/DOMAIN/MESSAGETYPE/SEQUENCECOUNTER` joined by `,`
+  (`alarmText`).
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -48,8 +57,93 @@ def pythonRaw : PValue → ByteArray
   | .dint value => uint32BE value.toUInt32
   | .lint value | .timespan value => uint64BE value.toUInt64
   | .blob _ data => data
+  | .typedBlob _ _ _ data => data
   | .wstring utf8 => utf8
   | value => value.encodeBody
+
+/-- The bytes `decode_pvalue_to_bytes` returns for a value of a read reply or notification. -/
+def pythonValueRaw : Value → ByteArray
+  | .scalar value => pythonRaw value
+  | .array _ elements => elements
+  | .blobArray values => values.foldl (fun acc value => acc ++ pythonRaw value) ByteArray.empty
+  | .sparse _ entries => entries.foldl (fun acc entry => acc ++ pythonRaw entry.2) ByteArray.empty
+
+/-- `entries` with `key` set to `value`, as a Python dictionary assignment. -/
+def assign {α : Type} (entries : List (UInt32 × α)) (key : UInt32) (value : α) : List (UInt32 × α) :=
+  entries.filter (·.1 != key) ++ [(key, value)]
+
+def notificationText (n : Notification) : String :=
+  let (values, errors) := n.items.foldl (init := (([] : List (UInt32 × String)), ([] : List (UInt32 × String))))
+    fun (values, errors) item =>
+      match item with
+      | .value reference v | .valueVlq reference v =>
+        (assign values reference (toHex (pythonValueRaw v)), errors)
+      | .error status reference => (values, assign errors reference (toString status.toNat))
+  let render (entries : List (UInt32 × String)) : String :=
+    ",".intercalate ((entries.mergeSort (fun a b => a.1 ≤ b.1)).map fun (r, v) => s!"{r.toNat}={v}")
+  let timestamp := n.timestamp.elim "-" (fun t => toString t.toNat)
+  s!"{n.subscriptionId.toNat}:{n.creditTick.toNat}:{n.sequenceNumber.toNat}:{timestamp}:" ++
+    s!"{n.changeCounter.toNat}:{render values}:{render errors}"
+
+/-- The integer Python's `int()` gives an alarm attribute, for the integer datatypes. -/
+def pythonInt : Value → Option Int
+  | .scalar value =>
+    match value with
+    | .bool raw => some (if raw = 0 then 0 else 1)
+    | .usint x | .byte x => some x.toNat
+    | .sint bits => some (if bits.toNat < 128 then bits.toNat else (bits.toNat : Int) - 256)
+    | .uint x | .word x => some x.toNat
+    | .int bits => some (if bits.toNat < 32768 then bits.toNat else (bits.toNat : Int) - 65536)
+    | .udint x | .aid x | .dword x | .rid x => some x.toNat
+    | .dint x => some x.toInt
+    | .ulint x | .lword x | .timestamp x => some x.toNat
+    | .lint x | .timespan x => some x.toInt
+    | _ => none
+  | _ => none
+
+/-- The attributes of an object tree's outermost object, in order (`none` for a struct). -/
+def topAttributes (items : List Item) : List (UInt32 × Option Value) :=
+  go [] items
+where
+  go : List Frame → List Item → List (UInt32 × Option Value)
+    | _, [] => []
+    | stack, item :: rest =>
+      let here : List (UInt32 × Option Value) :=
+        match stack, item with
+        | [.object], .attribute id v => [(id, some v)]
+        | [.object], .attributeStruct id _ => [(id, none)]
+        | _, _ => []
+      here ++ go ((step stack item).getD []) rest
+
+/-- s7commplus's alarm view of an alarm object: CpuAlarmId, AllStatesInfo, Domain,
+    MessageType and SequenceCounter as `int()` reads them (0 when absent), or `none` when
+    one of them is not an integer and `int()` would fail. -/
+def alarmView (items : List Item) : Option String := do
+  let attributes := topAttributes items
+  let field (id : UInt32) : Option String :=
+    match (attributes.reverse.find? (·.1 == id)) with
+    | none => some "0"
+    | some (_, some v) => (pythonInt v).map toString
+    | some (_, none) => none
+  let fields ← [2670, 2671, 2672, 4079, 7917].mapM field
+  pure ("/".intercalate fields)
+
+def isAlarmObject : List Item → Bool
+  | .objectStart _ classId .. :: _ => classId == alarmClassId
+  | _ => false
+
+/-- The fields s7commplus's `parse_alarm_notification` reports. With a timestamp it
+    reports a change counter of 0, so the counter is not compared then (`*`). -/
+def alarmText (n : AlarmNotification) : Option String := do
+  let objects := (n.alarms.map (·.objects)).getD []
+  let views ← (objects.filter isAlarmObject).mapM alarmView
+  let subscriptionId := match n.alarms with
+    | some s => if n.head.subscriptionId = 0 then s.subscriptionId else n.head.subscriptionId
+    | none => n.head.subscriptionId
+  let timestamp := n.head.timestamp.elim "-" (fun t => toString t.toNat)
+  let changeCounter := if n.head.timestamp.isSome then "*" else toString n.head.changeCounter.toNat
+  pure (s!"{subscriptionId.toNat}:{n.head.creditTick.toNat}:{n.head.sequenceNumber.toNat}:" ++
+    s!"{timestamp}:{changeCounter}:{",".intercalate views}")
 
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
@@ -70,6 +164,13 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
         c.offset)
     | "varnames" => (decodeVarnameList cursor).map fun (list, c) =>
       (",".intercalate (list.names.map toHex), c.offset)
+    | "notification" => (decodeNotification cursor).map fun (n, c) => (notificationText n, c.offset)
+    | "alarm" => do
+      let (n, c) ← decodeAlarmNotification cursor
+      if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")
+      match alarmText n with
+      | some text => pure (text, c.offset)
+      | none => throw (.invalidField 0 "an alarm field is not an integer")
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"

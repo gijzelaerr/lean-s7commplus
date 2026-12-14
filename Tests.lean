@@ -283,6 +283,103 @@ def testPValueRejections : IO Unit := do
   check (decodePValue { data := hexBytes "000c0102" } matches .error _) "truncated DWORD"
   check (decodePValue { data := hexBytes "0015056869" } matches .error _) "truncated WSTRING"
 
+/-- A data-subscription notification (opcode `0x33`) with a timestamp, a value with a
+    `UInt32` reference, one with a VLQ reference and a failed item; s7commplus
+    `parse_subscription_notification` reads the same bytes as subscription 7, credit
+    tick 5, sequence number 10, change counter 9, values {1: 7f, 5: beef}, errors {3: 0x13}. -/
+def testNotifications : IO Unit := do
+  let hex := "3300000007000100020003050a000102030405060709" ++ "9200000001000a7f" ++
+    "9b05000bbeef" ++ "1300000003" ++ "00"
+  let expected : Notification :=
+    { subscriptionId := 7, reserved := (1, 2, 3), creditTick := 5, sequenceNumber := 10,
+      timestamp := some 0x0001020304050607, changeCounter := 9,
+      items := [.value 1 (.scalar (.byte 0x7f)), .valueVlq 5 (.scalar (.word 0xbeef)),
+        .error 0x13 3] }
+  match decodeNotification { data := hexBytes hex } with
+  | .ok (decoded, next) =>
+    check (decoded == expected && next.offset == (hexBytes hex).size) "notification decodes"
+    check (toHex decoded.encode == hex) "notification re-encodes byte for byte"
+  | .error _ => throw <| IO.userError "notification decoding failed"
+  -- Without a timestamp the byte after the sequence number is the change counter.
+  match decodeNotification { data := hexBytes ("3300000001" ++ "000000000000" ++ "010101" ++ "00") } with
+  | .ok (decoded, _) =>
+    check (decoded.timestamp == none && decoded.changeCounter == 1 && decoded.items.isEmpty)
+      "notification without a timestamp"
+  | .error _ => throw <| IO.userError "notification without a timestamp failed"
+  -- No terminator, an unknown status and another opcode are rejected.
+  check (decodeNotification { data := hexBytes ("3300000001" ++ "000000000000" ++ "010101" ++ "9200000001000a7f") }
+    matches .error _) "notification without a terminator"
+  check (decodeNotification { data := hexBytes ("3300000001" ++ "000000000000" ++ "010101" ++ "4200") }
+    matches .error _) "notification item with an unknown status"
+  check (decodeNotification { data := hexBytes ("3200000001" ++ "000000000000" ++ "010101" ++ "00") }
+    matches .error _) "not a notification opcode"
+
+/-- A type-safe BLOB (root id 2 or more): an eight-byte header and VLQ flags before the
+    data, as s7commplus `codec.decode_blob` reads it; it returns the data `aabbcc`. -/
+def testTypedBlobs : IO Unit := do
+  let hex := "00140200000000000000010203aabbcc"
+  match decodePValue { data := hexBytes hex } with
+  | .ok (decoded, next) =>
+    check (decoded == .typedBlob 2 1 2 (hexBytes "aabbcc") && next.offset == (hexBytes hex).size)
+      "type-safe BLOB decodes"
+    check (toHex (decoded.encode) == hex) "type-safe BLOB re-encodes"
+  | .error _ => throw <| IO.userError "type-safe BLOB decoding failed"
+  for flags in ["03", "8103"] do
+    check (decodePValue { data := hexBytes ("0014020000000000000001" ++ flags ++ "00") } matches .ok _)
+      s!"type-safe BLOB flags {flags}"
+  check (decodePValue { data := hexBytes "0014020000000000000001040100" } matches .error _)
+    "type-safe BLOB with flags 0x04"
+  check (decodePValue { data := hexBytes "00140200000000" } matches .error _)
+    "truncated type-safe BLOB header"
+
+/-- An alarm object (class 2681) as s7commplus's `tests/test_s7_alarm.py` builds it, with
+    an array of plain and type-safe BLOBs (its associated values) and a sparse BLOB array
+    (its texts). -/
+def alarmObjectHex : String :=
+  "a18a7e000194790000a3946e000d8a7e0001002a0000a3946f000203a3947000030100a39f6f000801a3bd6d000411a381690015064d6f746f7231a3bd0500140003686d69a39471001700000a719b13001000000000075bcd159b141014060109747970652d696e666f9080800500000000000000000302000401000100010090a8817e0000000000000000030bfe093d46362b53322d473100a3951b4014a09c80010004496e666fa09c80020011416c61726d204031256440204035257340a0a480020005416c65727400a2"
+
+/-- Alarm notifications: s7commplus `parse_alarm_notification` reads the first as
+    subscription 0x11223344, credit tick 5, sequence number 12, change counter 1 and one
+    alarm with CpuAlarmId 0x8A7E0001002A0000 and SequenceCounter 17. -/
+def testAlarmNotifications : IO Unit := do
+  let head := "33" ++ "11223344" ++ "000000000000" ++ "05" ++ "0c" ++ "01" ++ "00"
+  let hex := head ++ "11223344" ++ "0000" ++ "81" ++ alarmObjectHex
+  match decodeAlarmNotification { data := hexBytes hex } with
+  | .ok (n, next) =>
+    check (next.offset == (hexBytes hex).size) "alarm notification consumed"
+    check (toHex n.encode == hex) "alarm notification re-encodes byte for byte"
+    match n.alarms with
+    | some s =>
+      check (s.subscriptionId == 0x11223344 && s.objects.length == 1) "alarm part"
+      match s.objects with
+      | [items] =>
+        check (items.contains (.attribute 2670 (.scalar (.lword 0x8A7E0001002A0000)))) "CpuAlarmId"
+        check (items.contains (.attribute 7917 (.scalar (.udint 17)))) "SequenceCounter"
+        check (items.any fun item => match item with
+          | .member 3476 (.blobArray values) => values.length == 6
+          | _ => false) "associated values as an array of BLOBs"
+        check (items.any fun item => match item with
+          | .attribute 2715 (.sparse 0x14 entries) => entries.map (·.1) == [0x04070001, 0x04070002, 0x04090002]
+          | _ => false) "texts as a sparse BLOB array"
+      | _ => throw <| IO.userError "one alarm object"
+    | none => throw <| IO.userError "alarm part missing"
+  | .error _ => throw <| IO.userError "alarm notification decoding failed"
+  -- Without an alarm part the head ends the notification.
+  match decodeAlarmNotification { data := hexBytes head } with
+  | .ok (n, next) => check (n.alarms.isNone && next.offset == (hexBytes head).size) "no alarm part"
+  | .error _ => throw <| IO.userError "alarm notification without alarms failed"
+  -- Another return value, data-change values and a truncated object are rejected.
+  check (decodeAlarmNotification { data := hexBytes (head ++ "11223344" ++ "0000" ++ "82" ++ alarmObjectHex) }
+    matches .error _) "alarm return value other than 0x81"
+  check (decodeAlarmNotification { data := hexBytes ("33" ++ "11223344" ++ "000000000000" ++ "05" ++ "0c" ++ "01" ++
+    "92000000010003000100" ++ "11223344" ++ "0000" ++ "81" ++ alarmObjectHex) } matches .error _)
+    "alarm notification with data-change values"
+  let whole := hexBytes (head ++ "11223344" ++ "0000" ++ "81" ++ alarmObjectHex)
+  check (decodeAlarmNotification { data := whole.extract 0 (whole.size - 1) } matches .error _)
+    "unterminated alarm object"
+  -- Sparse arrays of other datatypes are not accepted.
+  check (decodeValue { data := hexBytes "4004010500" } matches .error _) "sparse UDINT array"
+
 /-- The object trees of the CPU 1214C CreateObject request and reply decode, and
     re-encode to exactly the bytes they were read from. -/
 def testCreateObjectTrees : IO Unit := do
@@ -2598,4 +2695,7 @@ def main : IO Unit := do
   testMultiItem
   testReturnValues
   testCliCommands
+  testNotifications
+  testTypedBlobs
+  testAlarmNotifications
   IO.println "All lean-s7commplus tests passed."

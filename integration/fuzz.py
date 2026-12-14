@@ -1,12 +1,15 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
-Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions and
-type-information vartype and varname lists (byte changes, truncation, extension), decodes each input with both, and counts the
+Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions,
+type-information vartype and varname lists, subscription and alarm notifications (byte changes,
+truncation, extension), decodes each input with both, and counts the
 outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
 the Lean decoders are stricter on purpose: out-of-range VLQs, a continuation flag on
 the last VLQ byte, truncated values, arrays and structs, list elements that cross their
-block's end and names not followed by a zero byte.
+block's end, names not followed by a zero byte, notifications whose item list has no
+terminating status 0x00, and alarm notifications with trailing bytes, values that are not
+in an accepted form, or an alarm field that is not an integer.
 
 usage: fuzz.py [SEED]
 """
@@ -21,10 +24,12 @@ from collections import Counter
 from pathlib import Path
 
 from s7commplus import vlq
+from s7commplus.alarm import parse_alarm_notification
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
 from s7commplus.protocol import DataType
+from s7commplus.subscription import parse_subscription_notification
 from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,12 +49,30 @@ PYTHON = {
         parse_vartype_list(data, offset)),
     "varnames": lambda data, offset: (lambda r: (",".join(name.encode().hex() for name in r[0]), r[1]))(
         parse_varname_list(data, offset)),
+    "notification": lambda data, offset: notification(data),
+    "alarm": lambda data, offset: alarm(data),
 }
 
 # Vartype and varname lists of two s7-ground-truth types (Tests.lean, testTypeInfoLists).
 GT_SCRATCH_VARTYPES = "00d40200008009000000b861d3e8018ac008000000000a000000b3d89e43018ac019000000000b0000004fceac7c058ac008020002000c0000002a9e9064078ac008040004000d000000141e3c2a088ac008080008000e00000035967396308ac0080c000c000f000000a8af7114038ac008140014001000000044d5edab139ac008140016001600000016000000110000006842608b3e9ac0080a000c002c0000002c000000120000008e9569f60b8ac00844004400130000005146b3ab018ac0084800480014000000890571f9078ac0084a004a000000"
 GT_SCRATCH_VARNAMES = "006905466c6167300005466c6167310007436f756e7465720005546f74616c0005526174696f00075072656369736500064c657474657200054c6162656c0006574c6162656c00084475726174696f6e000c416c61726d54726967676572000a416c61726d56616c7565000000"
 GT_TIME_VARTYPES = "00d0020000800900000047aa325e0b8ac000040000000a000000d76b0b360b8ac000080004000b000000f173cb9b0b8ac0000c0008000c0000007e3a1e720b8ac00010000c000d000000f0ee8c37098ac000440010000e000000602fb55f098ac000460012000f0000002cb0b52e098ac000480014001000000042e2fec30a8ac0001400160011000000d223c7ab0a8ac00018001a0012000000485fb3a90a8ac0001c001e0013000000560997c243cac00000000000200000002200000043000002181cd03da0bbcf3d28f3cf3d00000000005814000000c6c8aeaa43cac000000000002c0000002e00000043000002181cd03dd4f2cf3d54f3cf3d00000000150000008a57aedb43cac00000000000380000003a00000043000002181cd03d28f3cf3d2cf5cf3d000000000000"
+
+# An alarm object (class 2681) as s7commplus's tests/test_s7_alarm.py builds it: id, state,
+# domain, message type, sequence counter, name, HMI info, the "coming" struct with its
+# timestamp and associated values (an array of plain and type-safe BLOBs), then the texts
+# (a sparse BLOB array keyed by language and text id).
+ALARM_OBJECT_WITHOUT_TEXTS = (
+    "a18a7e000194790000a3946e000d8a7e0001002a0000a3946f000203a3947000030100a39f6f000801a3bd6d000411"
+    "a381690015064d6f746f7231a3bd0500140003686d69a39471001700000a719b13001000000000075bcd159b141014"
+    "060109747970652d696e666f9080800500000000000000000302000401000100010090a8817e000000000000000003"
+    "0bfe093d46362b53322d473100a2"
+)
+ALARM_OBJECT = (
+    ALARM_OBJECT_WITHOUT_TEXTS[:-2]
+    + "a3951b4014a09c80010004496e666fa09c80020011416c61726d204031256440204035257340a0a480020005416c65727400"
+    + "a2"
+)
 
 
 def lean_varnames(line: str) -> str:
@@ -70,6 +93,31 @@ def legitimation_mode(raw: bytes) -> str:
     text = extract_session_version_string(raw)
     mode = decide_legitimation_mode(text) if text is not None else None
     return "none" if mode is None else mode.name.lower()
+
+
+def alarm(body: bytes) -> tuple[str, int]:
+    """An alarm notification body (from its opcode) in a V2 frame, as the oracle prints it.
+
+    With a timestamp, parse_alarm_notification reports a change counter of 0 and drops the
+    counter byte after the timestamp, so the counter is compared only without one.
+    """
+    n = parse_alarm_notification(b"\x72\x02" + struct.pack(">H", len(body)) + body)
+    timestamp = "-" if n.timestamp is None else n.timestamp
+    counter = "*" if n.timestamp is not None else n.subscription_change_counter
+    alarms = ",".join(
+        f"{a.cpu_alarm_id}/{a.all_states_info}/{a.domain}/{a.message_type}/{a.sequence_counter}" for a in n.alarms
+    )
+    return f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{counter}:{alarms}", len(body)
+
+
+def notification(body: bytes) -> tuple[str, int]:
+    """A notification body (from its opcode) in a V1 frame, as the oracle prints it."""
+    n = parse_subscription_notification(b"\x72\x01" + struct.pack(">H", len(body)) + body)
+    values = ",".join(f"{reference}={value.hex()}" for reference, value in sorted(n.values.items()))
+    errors = ",".join(f"{reference}={status}" for reference, status in sorted(n.errors.items()))
+    timestamp = "-" if n.timestamp_microseconds is None else n.timestamp_microseconds
+    text = f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.change_counter}:{values}:{errors}"
+    return text, len(body) - len(n.trailing_data)
 
 
 def seeds() -> list[tuple[str, bytes]]:
@@ -127,6 +175,32 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("vartypes", bytes.fromhex(hexed)))
     for hexed in [GT_SCRATCH_VARNAMES, "0000", "0005034142430000"]:
         out.append(("varnames", bytes.fromhex(hexed)))
+    # Subscription notifications: header (opcode, id, three reserved words, credit tick,
+    # VLQ sequence number), a change counter with or without a timestamp, then items.
+    head = "33" + "00000001" + "000000000000" + "01" + "8102"
+    for hexed in [
+        head + "05" + "00",
+        head + "0000000000000005" + "07" + "92000000010003" + "0102" + "13000000099b05000a7f" + "00",
+        head + "05" + "92000000020014" + "00" + "03" + "aabbcc" + "0300000003" + "00",
+        head + "05" + "9b8101" + "000e3f800000" + "92000000010015" + "02" + "6869" + "00" + "ff",
+        head + "05" + "9201000000" + "0010" + "02" + "02" + "0102" + "00",
+        # An array of BLOBs (a plain and a type-safe one) and a sparse array of WSTRINGs.
+        head + "05" + "92000000011014" + "02" + "0002aabb" + "02000000000000000103" + "01cc" + "00",
+        head + "05" + "92000000024015" + "01" + "026869" + "8101" + "0141" + "00" + "00",
+    ]:
+        out.append(("notification", bytes.fromhex(hexed)))
+    # Alarm notifications: a notification head without values, then the alarm subscription
+    # id, a reserved word, return value 0x81 and the alarm objects (s7commplus's
+    # tests/test_s7_alarm.py builds the same object, with and without its texts).
+    alarm_head = "33" + "11223344" + "000000000000" + "05" + "0c"
+    stamped_head = "33" + "00000000" + "000000000000" + "05" + "0c" + "0000000000000102" + "07"
+    for hexed in [
+        alarm_head + "01" + "00",
+        alarm_head + "01" + "00" + "11223344" + "0000" + "81" + ALARM_OBJECT,
+        alarm_head + "01" + "00" + "11223344" + "0000" + "81" + ALARM_OBJECT_WITHOUT_TEXTS + ALARM_OBJECT,
+        stamped_head + "00" + "70000001" + "0000" + "81" + ALARM_OBJECT_WITHOUT_TEXTS,
+    ]:
+        out.append(("alarm", bytes.fromhex(hexed)))
     return out
 
 
