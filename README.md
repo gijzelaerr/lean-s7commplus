@@ -138,6 +138,17 @@ Implemented and proved so far:
   `cpuState_run_iff` and `cpuState_stop_iff` state exactly when each answer is given. The
   three PLCSIM captures decode as RUN, RUN and STOP, the CLI's `cpu-state` reads it, and
   the differential fuzzer compares it with s7commplus's `get_cpu_state()` reading.
+- **Block properties** (`LeanS7CommPlus.BlockProperties`): the name, number, language,
+  memory sizes, change and load times, titles and comments by language, type info and
+  block type that TIA Portal shows for a block, from the object tree of an EXPLORE of the
+  block, and a data block's kind from its type info when it has no IdentES document (that
+  document is zlib-compressed XML and not modelled). `objectAttributes_block` and
+  `directAttributes_nested`: the block's own attributes are read back and the objects
+  inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff` and
+  `kindOfTypeInfo_udt_iff` state when each kind is given. Five replies of a CPU 1512SP
+  F-1 PN FW V1.8.4 (`fixtures/s7-1500-v1.8-block-properties.json`) seed the differential
+  fuzzer against s7commplus's block-properties parser, and the CLI's `block-properties`
+  reads them from the emulator.
 - **Alarm notifications** (`LeanS7CommPlus.Alarm`): a notification head without values
   and, when the next byte is not 0, the alarm subscription id, a reserved word, the return
   value `0x81` and the alarm objects as object trees. `decodeAlarmNotification_encode`:

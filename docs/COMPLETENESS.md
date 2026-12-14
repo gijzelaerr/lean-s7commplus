@@ -31,6 +31,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
 - list the data blocks (EXPLORE);
 - read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
   `PlcSession.readCpuState`);
+- read a block's properties, except what its IdentES document holds (author, family,
+  version and the data block kind it decides) (EXPLORE of the block,
+  `PlcSession.readBlockProperties`);
 - renew the SessionKey;
 - close.
 
@@ -43,7 +46,7 @@ decisions for the owner, not unfinished work:
 - alarms and subscriptions beyond decoding their notifications
   (`LeanS7CommPlus.Notification`, `LeanS7CommPlus.Alarm`): creating, changing and deleting
   a subscription, an alarm's texts and state, acknowledging;
-- comments, block properties, CPU control (changing the operating state), device
+- comments, a block's IdentES document, CPU control (changing the operating state), device
   information;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;

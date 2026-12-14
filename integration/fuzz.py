@@ -1,8 +1,8 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
 Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions,
-type-information vartype and varname lists, subscription and alarm notifications and
-EXPLORE replies of the CPU execution unit (byte changes,
+type-information vartype and varname lists, subscription and alarm notifications,
+EXPLORE replies of the CPU execution unit and of blocks (byte changes,
 truncation, extension), decodes each input with both, and counts the
 outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
@@ -11,12 +11,15 @@ the last VLQ byte, truncated values, arrays and structs, list elements that cros
 block's end, names not followed by a zero byte, notifications whose item list has no
 terminating status 0x00, and alarm notifications with trailing bytes, values that are not
 in an accepted form, or an alarm field that is not an integer, and CPU execution unit
-replies whose object tree is malformed or holds no execution unit object, which
-s7commplus's byte scanner still reads.
+replies whose object tree is malformed or holds no execution unit object, and block
+replies whose object tree is malformed, which s7commplus's byte scanner still reads.
+A data block's kind is compared only where the Lean model decides it, without an IdentES
+document (zlib-compressed XML, not modelled).
 
 usage: fuzz.py [SEED]
 """
 
+import json
 import logging
 import os
 import random
@@ -28,6 +31,7 @@ from pathlib import Path
 
 from s7commplus import vlq
 from s7commplus.alarm import parse_alarm_notification
+from s7commplus.block_properties import language_tag, parse_block_properties
 from s7commplus.client import _parse_cpu_state
 from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
@@ -57,6 +61,7 @@ PYTHON = {
     "notification": lambda data, offset: notification(data),
     "alarm": lambda data, offset: alarm(data),
     "cpustate": lambda data, offset: cpu_state(data),
+    "blockprops": lambda data, offset: block_properties(data),
 }
 
 # Vartype and varname lists of two s7-ground-truth types (Tests.lean, testTypeInfoLists).
@@ -112,6 +117,53 @@ def cpu_state(payload: bytes) -> tuple[str, int]:
     """An EXPLORE(theCPUexecUnit) reply payload, read as get_cpu_state() reads it."""
     parse_or_raise_for_return_value(payload, "CPU state read")
     return _parse_cpu_state(payload), 0
+
+
+def _texts(texts: dict[str, str]) -> str:
+    return ",".join(f"{tag}={text.encode().hex()}" for tag, text in sorted(texts.items()))
+
+
+def block_properties(data: bytes) -> tuple[str, int]:
+    """A block's relation id (four bytes) and the EXPLORE reply, read as block_properties() reads it."""
+    if len(data) < 4:
+        raise ValueError("no relation id")
+    rid = int.from_bytes(data[:4], "big")
+    payload = data[4:]
+    parse_or_raise_for_return_value(payload, "Block properties")
+    p = parse_block_properties(payload, rid)
+
+    def opt(value: object) -> str:
+        return "-" if value is None else str(value)
+
+    fields = [
+        opt(p.block_type), "-" if p.name is None else p.name.encode().hex(), opt(p.number), opt(p.language),
+        opt(p.load_memory), opt(p.work_memory), opt(p.block_modified_ns), opt(p.interface_modified_ns),
+        opt(p.data_modified_ns), opt(p.last_loaded_ns), _texts(p.title), _texts(p.comment), opt(p.type_info_rid),
+        "-" if p.db_kind is None else p.db_kind.value,
+    ]
+    return "/".join(fields), 0
+
+
+def lean_block_properties(line: str, python_line: str) -> str:
+    """The Lean oracle prints the name and texts as raw bytes keyed by LCID; s7commplus decodes them and keys the
+    texts by language tag. A data block's kind that the IdentES document decides ("?") is taken from s7commplus."""
+    parts = line.split(" ")
+    if parts[0] != "ok" or len(parts) != 3:
+        return line
+    fields = parts[1].split("/")
+    if fields[1] != "-":
+        raw = bytes.fromhex(fields[1])
+        fields[1] = raw.decode("utf-16-be" if b"\x00" in raw else "utf-8", errors="replace").rstrip("\x00").encode().hex()
+    for index in (10, 11):
+        texts: dict[str, str] = {}
+        for entry in filter(None, fields[index].split(",")):
+            lcid, text = entry.split("=")
+            texts[language_tag(int(lcid))] = bytes.fromhex(text).decode("utf-8", errors="replace")
+        fields[index] = _texts(texts)
+    python_parts = python_line.split(" ")
+    if fields[13] == "?" and python_parts[0] == "ok" and len(python_parts) == 3:
+        fields[13] = python_parts[1].split("/")[13]
+    return f"ok {'/'.join(fields)} {parts[2]}"
 
 
 def alarm(body: bytes) -> tuple[str, int]:
@@ -219,6 +271,11 @@ def seeds() -> list[tuple[str, bytes]]:
     # tests/fixtures/plcsim_cpu_exec_unit_20261008.py).
     for hexed in CPU_EXEC_UNIT_REPLIES:
         out.append(("cpustate", bytes.fromhex(hexed)))
+    # EXPLORE replies of blocks of a CPU 1512SP F-1 PN FW V1.8.4 (fixtures/s7-1500-v1.8-block-properties.json),
+    # each after its relation id.
+    captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
+    for reply in captured["replies"]:
+        out.append(("blockprops", int(reply["relation_id"], 16).to_bytes(4, "big") + bytes.fromhex(reply["hex"])))
     return out
 
 
@@ -263,6 +320,8 @@ def main() -> None:
         python_line = python_decode(kind, data)
         if kind == "varnames":
             lean_line = lean_varnames(lean_line)
+        if kind == "blockprops":
+            lean_line = lean_block_properties(lean_line, python_line)
         if lean_line.startswith("ok") and python_line.startswith("ok"):
             outcome = "both-accept-equal" if lean_line == python_line else "accept-different"
             if outcome == "accept-different":

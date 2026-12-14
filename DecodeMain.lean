@@ -27,6 +27,12 @@ in the Python reference's representation:
   (`alarmText`).
 - `cpustate`: the reply to an EXPLORE of the CPU execution unit (return value, ExploreId,
   IntegrityId, object trees), as `RUN`, `STOP` or `UNKNOWN` (`readCpuState`).
+- `blockprops`: the relation id of a block (four bytes) and the reply to an EXPLORE of it
+  (return value, ExploreId, IntegrityId, object trees), as
+  `TYPE/NAME/NUMBER/LANGUAGE/LOAD/WORK/CODE/INTERFACE/DATA/LOADED/TITLES/COMMENTS/TYPEINFO/KIND`
+  (`blockProperties`): decimal numbers, `-` for an absent field, NAME as the hex of the
+  WString's bytes, TITLES and COMMENTS as `LCID=HEX` joined by `,`, and KIND `?` for a data
+  block whose IdentES document decides it, which is not modelled.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -145,6 +151,21 @@ def alarmText (n : AlarmNotification) : Option String := do
   pure (s!"{subscriptionId.toNat}:{n.head.creditTick.toNat}:{n.head.sequenceNumber.toNat}:" ++
     s!"{timestamp}:{n.head.changeCounter.toNat}:{",".intercalate views}")
 
+def blockPropsText (p : BlockProperties) : String :=
+  let opt {α : Type} (f : α → String) : Option α → String := fun o => o.elim "-" f
+  let texts (entries : List (UInt32 × ByteArray)) :=
+    ",".intercalate (entries.map fun (lcid, text) => s!"{lcid.toNat}={toHex text}")
+  let kind := match p.dataBlockKind with
+    | some kind => kind.name
+    | none => if p.blockType = some "DB" then "?" else "-"
+  "/".intercalate [p.blockType.getD "-", opt toHex p.name, opt toString p.number, opt toString p.language,
+    opt toString p.loadMemory, opt toString p.workMemory,
+    opt (fun (v : UInt64) => toString v.toNat) p.codeModified,
+    opt (fun (v : UInt64) => toString v.toNat) p.interfaceModified,
+    opt (fun (v : UInt64) => toString v.toNat) p.dataModified,
+    opt (fun (v : UInt64) => toString v.toNat) p.lastLoaded,
+    texts p.title, texts p.comment, opt (fun (v : UInt32) => toString v.toNat) p.typeInfoRid, kind]
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -171,6 +192,13 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
         | .ok state => .ok (state.name, 0)
         | .error _ => .error (.invalidField 0 "no CPU execution unit")
       | .error _ => .error (.invalidField 0 "EXPLORE reply")
+    | "blockprops" => do
+      let (rid, _) ← cursor.readUInt32BE
+      let items ← (exploreItems (data.extract 4 data.size) true true).mapError
+        fun _ => DecodeError.invalidField 4 "EXPLORE reply"
+      match blockProperties rid items with
+      | .ok p => pure (blockPropsText p, 0)
+      | .error _ => throw (.invalidField 4 "no such object")
     | "alarm" => do
       let (n, c) ← decodeAlarmNotification cursor
       if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")

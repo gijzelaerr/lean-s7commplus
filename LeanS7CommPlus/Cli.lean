@@ -13,6 +13,7 @@ transport:
     write DB START HEX
     browse                             "number name" per data block
     cpu-state                          RUN, STOP or UNKNOWN
+    block-properties RID               one "field value" line per property sent
     read-lids AREA LID...              the datatype and the value's bytes
     type-of AREA                       the type-info id of an access area
     type-info                          every type object and its members
@@ -93,7 +94,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | cpu-state | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | cpu-state | block-properties RID | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
 
@@ -102,6 +103,7 @@ inductive Command where
   | write (db : UInt16) (start : UInt32) (data : ByteArray)
   | browse
   | cpuState
+  | blockProperties (relationId : UInt32)
   | readLids (area : UInt32) (lids : List UInt32)
   | typeOf (area : UInt32)
   | typeInfo
@@ -138,6 +140,7 @@ def parseCommand : List String → Option Command
   | ["write", db, start, hex] => do pure (.write (← parseDb db) (← parseOffset start) (← parseHex hex))
   | ["browse"] => some .browse
   | ["cpu-state"] => some .cpuState
+  | ["block-properties", rid] => do pure (.blockProperties (← parseId rid))
   | "read-lids" :: area :: lids@(_ :: _) => do pure (.readLids (← parseId area) (← lids.mapM parseId))
   | ["type-of", area] => do pure (.typeOf (← parseId area))
   | ["type-info"] => some .typeInfo
@@ -155,6 +158,26 @@ def parseCommand : List String → Option Command
       | _ => none).map .writeLidsMulti
   | "read-tags" :: tags@(_ :: _) => some (.readTags tags)
   | _ => none
+
+/-- Text as UTF-8, or its bytes as hex when they are not UTF-8. -/
+def textOf (utf8 : ByteArray) : String := (String.fromUTF8? utf8).getD (toHex utf8)
+
+/-- One `field value` line per property the block sent, then its type and, for a data
+    block without an IdentES document, its kind. Texts are keyed by their LCID. -/
+def blockPropertiesLines (p : BlockProperties) : List String :=
+  let number (field : String) (value : Option Nat) := value.toList.map fun v => s!"{field} {v}"
+  let time (field : String) (value : Option UInt64) := value.toList.map fun v => s!"{field} {v.toNat}"
+  let texts (field : String) (entries : List (UInt32 × ByteArray)) :=
+    entries.map fun (lcid, text) => s!"{field} {lcid.toNat} {textOf text}"
+  [s!"type {p.blockType.getD s!"class {p.classId.toNat}"}"] ++
+    p.name.toList.map (fun name => s!"name {textOf name}") ++
+    number "number" p.number ++ number "language" p.language ++
+    number "load-memory" p.loadMemory ++ number "work-memory" p.workMemory ++
+    time "code-modified" p.codeModified ++ time "interface-modified" p.interfaceModified ++
+    time "data-modified" p.dataModified ++ time "last-loaded" p.lastLoaded ++
+    texts "title" p.title ++ texts "comment" p.comment ++
+    p.typeInfoRid.toList.map (fun rid => s!"type-info {showCode rid.toUInt64}") ++
+    p.dataBlockKind.toList.map (fun kind => s!"db-kind {kind.name}")
 
 /-- A value as its datatype and bytes. -/
 def valueLine (value : Value) : String :=
@@ -188,6 +211,11 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
   | .cpuState => do
     let (session, state) ← PlcSession.readCpuState session
     IO.println state.name
+    pure session
+  | .blockProperties relationId => do
+    let (session, properties) ← PlcSession.readBlockProperties session relationId
+    for line in blockPropertiesLines properties do
+      IO.println line
     pure session
   | .readLids area lids => do
     let (session, value) ← PlcSession.readSymbolic session area lids
