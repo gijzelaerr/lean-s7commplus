@@ -314,6 +314,47 @@ def testNotifications : IO Unit := do
   check (decodeNotification { data := hexBytes ("3200000001" ++ "000000000000" ++ "010101" ++ "00") }
     matches .error _) "not a notification opcode"
 
+/-- A data subscription's CreateObject and DeleteObject payloads, byte for byte as
+    s7commplus `build_subscription_request` and `build_delete_subscription_request` build
+    them (container 0x3A8, two items, cycle 250 ms, credit limit -1, change counter 3), and
+    its reference list read back. -/
+def testSubscriptionRequests : IO Unit := do
+  let items : List Subscription.RefItem :=
+    [{ referenceId := 1, accessArea := 0x8A0E0001, symbolCrc := 0, accessSubArea := 2550, lids := [0xA] },
+     { referenceId := 7, accessArea := 82, symbolCrc := 0x12345678, accessSubArea := 3736,
+       lids := [3, 0x10, 2] }]
+  let request : Subscription.Request :=
+    { containerId := 0x3A8, relationId := 0x7FFFC001, items, cycleMs := 250, creditLimit := 0xFFFF,
+      changeCounter := 3, routeMode := 0x14 }
+  let referenceList := "20041388808c800000028880908002010088d0b880010093760a8880908004070052" ++
+    "8191d1ac789d18031002"
+  check (toHex (Subscription.encodeReferenceList 3 items) == referenceList) "subscription reference list"
+  check (toHex (Subscription.encodeSubscriptionRequest request) ==
+    "000003a800040000000000a17fffc00187690000a38169001517537562736372697074696f6e5f32313437343637323635" ++
+    "a3883a000200a3876a00030000a3876b000900a38810000214a38811000101a38818" ++ referenceList ++
+    "a388190004817aa3881b000200a3881c000200a3881d0007ffffa3881e0003ffffa3881f000200a200000000")
+    "subscription CreateObject payload"
+  check (toHex (Subscription.encodeDeleteSubscription 0x70000003 .fixed) ==
+    "7000000300000004e88969001200000000896a001300896b00040000000000000000") "V1 subscription DeleteObject"
+  check (toHex (Subscription.encodeDeleteSubscription 0x70000003 .vlq) ==
+    "7000000300000004e88969001200000000896a001300896b0004000000000000") "subscription DeleteObject"
+  match Subscription.decodeReferenceList { data := hexBytes referenceList } with
+  | .ok ((changeCounter, decoded), next) =>
+    check (changeCounter == 3 && decoded == items && next.offset == (hexBytes referenceList).size)
+      "subscription reference list decodes"
+  | .error _ => throw <| IO.userError "subscription reference list decoding failed"
+  -- Flags 0x10, a nonzero reserved word, an item header without 0x8004, too few LIDs and a
+  -- value left over are rejected; the emulator's parser accepts all five.
+  let values := Subscription.referenceValues 3 items
+  let encoded := Subscription.encodeReferenceList 3 items
+  for (bad, what) in [(bytes #[0x10] ++ encoded.extract 1 encoded.size, "flags"),
+      (Subscription.encodeUDIntArray (values.set 1 1), "reserved word"),
+      (Subscription.encodeUDIntArray (values.set 3 0x80050002), "item header"),
+      (Subscription.encodeUDIntArray values.dropLast, "LID count"),
+      (Subscription.encodeUDIntArray (values ++ [5]), "value left over")] do
+    check (Subscription.decodeReferenceList { data := bad } matches .error _)
+      s!"subscription reference list with a bad {what}"
+
 /-- A type-safe BLOB (root id 2 or more): an eight-byte header and VLQ flags before the
     data, as s7commplus `codec.decode_blob` reads it; it returns the data `aabbcc`. -/
 def testTypedBlobs : IO Unit := do
@@ -2948,6 +2989,7 @@ def main : IO Unit := do
   testReturnValues
   testCliCommands
   testNotifications
+  testSubscriptionRequests
   testTypedBlobs
   testAlarmNotifications
   testCpuState

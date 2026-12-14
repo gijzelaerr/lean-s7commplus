@@ -39,6 +39,15 @@ in the Python reference's representation:
 - `im0`: an I&M0 record, as `ORDER/SERIAL/HARDWARE/FIRMWARE` (ORDER and SERIAL as hex, FIRMWARE
   as `V1.8.4`) (`decodeIm0`); `im1`, `im2`, `im3`: an I&M1, I&M2 or I&M3 record, as the hex of
   its text fields joined by `/` (`decodeImText`).
+- `reflist`: a subscription's reference list attribute value (flags, datatype, count and
+  VLQs), which must take the whole input, as `COUNTER|REF/AREA/LID.LID,...` (decimal)
+  (`Subscription.decodeReferenceList`).
+- `subreq`: not a decoder but the encoder check: a request spec (container, relation and cycle
+  as UInt32, the credit limit bits as UInt16, the change counter, route mode and item count
+  as bytes, then per item the reference id, access area, symbol CRC and sub-area as UInt32,
+  the LID count as a byte and the LIDs as UInt32, all big-endian), as the hex of
+  `Subscription.encodeSubscriptionRequest`; `subdel`: an object id (UInt32) and a form byte
+  (0 fixed, 1 VLQ), as the hex of `Subscription.encodeDeleteSubscription`.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -172,6 +181,42 @@ def blockPropsText (p : BlockProperties) : String :=
     opt (fun (v : UInt64) => toString v.toNat) p.lastLoaded,
     texts p.title, texts p.comment, opt (fun (v : UInt32) => toString v.toNat) p.typeInfoRid, kind]
 
+def refListText (changeCounter : UInt8) (items : List Subscription.RefItem) : String :=
+  s!"{changeCounter.toNat}|" ++ ",".intercalate (items.map fun item =>
+    s!"{item.referenceId.toNat}/{item.accessArea.toNat}/" ++
+      ".".intercalate (item.lids.map fun lid => toString lid.toNat))
+
+def readUInt32List : Nat → Cursor → Except DecodeError (List UInt32 × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (value, cursor) ← cursor.readUInt32BE
+    let (rest, cursor) ← readUInt32List count cursor
+    pure (value :: rest, cursor)
+
+def readRefItems : Nat → Cursor → Except DecodeError (List Subscription.RefItem × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (referenceId, cursor) ← cursor.readUInt32BE
+    let (accessArea, cursor) ← cursor.readUInt32BE
+    let (symbolCrc, cursor) ← cursor.readUInt32BE
+    let (accessSubArea, cursor) ← cursor.readUInt32BE
+    let (lidCount, cursor) ← cursor.readUInt8
+    let (lids, cursor) ← readUInt32List lidCount.toNat cursor
+    let (rest, cursor) ← readRefItems count cursor
+    pure ({ referenceId, accessArea, symbolCrc, accessSubArea, lids } :: rest, cursor)
+
+def readSubscriptionSpec (cursor : Cursor) : Except DecodeError Subscription.Request := do
+  let (containerId, cursor) ← cursor.readUInt32BE
+  let (relationId, cursor) ← cursor.readUInt32BE
+  let (cycleMs, cursor) ← cursor.readUInt32BE
+  let (creditLimit, cursor) ← cursor.readUInt16BE
+  let (changeCounter, cursor) ← cursor.readUInt8
+  let (routeMode, cursor) ← cursor.readUInt8
+  let (count, cursor) ← cursor.readUInt8
+  let (items, cursor) ← readRefItems count.toNat cursor
+  cursor.finish
+  pure { containerId, relationId, items, cycleMs, creditLimit, changeCounter, routeMode }
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -220,6 +265,18 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       match alarmText n with
       | some text => pure (text, c.offset)
       | none => throw (.invalidField 0 "an alarm field is not an integer")
+    | "reflist" => do
+      let ((changeCounter, items), c) ← Subscription.decodeReferenceList cursor
+      if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")
+      pure (refListText changeCounter items, c.offset)
+    | "subreq" => (readSubscriptionSpec cursor).map fun request =>
+      (toHex (Subscription.encodeSubscriptionRequest request), 0)
+    | "subdel" => do
+      let (id, c) ← cursor.readUInt32BE
+      let (form, c) ← c.readUInt8
+      c.finish
+      if form > 1 then throw (.invalidField 4 "form")
+      pure (toHex (Subscription.encodeDeleteSubscription id (if form = 0 then .fixed else .vlq)), 0)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"

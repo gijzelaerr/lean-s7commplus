@@ -131,6 +131,18 @@ Implemented and proved so far:
   `Notification.Form`; only the VLQ fields and the values inside have freedom. The
   differential fuzzer runs it against s7commplus's subscription parser,
   which is more lenient (no terminator needed, last of two items with one reference wins).
+- **Subscription requests** (`LeanS7CommPlus.Subscription`): the CreateObject payload of a
+  data subscription and its DeleteObject payload, as s7commplus's subscription module builds
+  them; the fuzzer checks both byte for byte
+  on random subscriptions. The reference list (a UDInt array of the change counter and,
+  per variable, its reference id, access area, symbol CRC, sub-area and LIDs) has a strict
+  decoder. `Subscription.decodeReferenceList_encode`: round trip inside arbitrary surrounding
+  bytes, and `Subscription.decodeReferenceList_encodeSubscriptionRequest` reads it back out
+  of the whole payload. `Subscription.decodeReferenceList_canonical`: an accepted list is
+  exactly its values in `Subscription.UDIntArrayForm`, each VLQ in any 32-bit form. The
+  differential fuzzer runs it against s7commplus's emulator, which is more lenient (it
+  ignores the array flags, the reserved words, the high halves of the headers and values
+  left over).
 - **CPU operating state** (`LeanS7CommPlus.CpuState`): RUN, STOP or UNKNOWN from the
   object tree of an EXPLORE of the CPU execution unit, by s7commplus's rules: the
   operating-state struct decides when present (8 RUN, 4 STOP on PLCSIM Advanced, a named

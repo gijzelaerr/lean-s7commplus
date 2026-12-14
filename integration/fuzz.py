@@ -14,7 +14,13 @@ in an accepted form, or an alarm field that is not an integer, and CPU execution
 replies whose object tree is malformed or holds no execution unit object, and block
 replies whose object tree is malformed, which s7commplus's byte scanner still reads.
 A data block's kind is compared only where the Lean model decides it, without an IdentES
-document (zlib-compressed XML, not modelled).
+document (zlib-compressed XML, not modelled). A subscription reference list (`reflist`) is
+compared with s7commplus's emulator, whose parser does not check the array flags, the
+reserved words, the high halves of the list and item headers, or values left over.
+
+It then builds random data subscriptions and checks that the Lean encoders write the
+CreateObject and DeleteObject payloads of s7commplus `build_subscription_request` and
+`build_delete_subscription_request` byte for byte.
 
 usage: fuzz.py [SEED]
 """
@@ -53,8 +59,15 @@ from s7commplus.identification import (
     parse_variable_reply,
 )
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
-from s7commplus.protocol import DataType
-from s7commplus.subscription import parse_subscription_notification
+from s7commplus.protocol import DataType, Ids
+from s7commplus.server import _parse_subscription_object
+from s7commplus.subscription import (
+    SubscriptionItem,
+    _reference_list,
+    build_delete_subscription_request,
+    build_subscription_request,
+    parse_subscription_notification,
+)
 from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -75,6 +88,7 @@ PYTHON = {
     "varnames": lambda data, offset: (lambda r: (",".join(name.encode().hex() for name in r[0]), r[1]))(
         parse_varname_list(data, offset)),
     "notification": lambda data, offset: notification(data),
+    "reflist": lambda data, offset: reference_list(data),
     "alarm": lambda data, offset: alarm(data),
     "cpustate": lambda data, offset: cpu_state(data),
     "blockprops": lambda data, offset: block_properties(data),
@@ -256,6 +270,60 @@ def notification(body: bytes) -> tuple[str, int]:
     return text, len(body) - len(n.trailing_data)
 
 
+def reference_list(data: bytes) -> tuple[str, int]:
+    """A reference list attribute value, as the oracle prints it, read by s7commplus's emulator."""
+    attribute = b"\xa3" + vlq.encode_uint32_vlq(Ids.SUBSCRIPTION_REFERENCE_LIST)
+    request = _parse_subscription_object(0, b"\x00\x00" + attribute + data, 0)
+    items = ",".join(
+        f"{item.reference_id}/{item.access_area}/" + ".".join(str(lid) for lid in item.lids) for item in request.items
+    )
+    return f"{request.change_counter}|{items}", len(data)
+
+
+def random_subscription(rng: random.Random) -> tuple[bytes, bytes]:
+    """A random data subscription as the oracle's `subreq` spec and s7commplus's payload."""
+    container, relation, cycle = rng.getrandbits(32), rng.choice([0x7FFFC001, rng.getrandbits(32)]), rng.getrandbits(32)
+    credit = rng.choice([-1, 0, 10, 0x7FFF, rng.randrange(0x8000)])
+    counter, route = rng.randrange(1, 256), rng.randrange(256)
+    references = rng.sample(range(1, 1000), rng.randrange(1, 6))
+    items, spec_items = [], b""
+    for reference in references:
+        area = rng.choice([0x8A0E0000 + rng.randrange(0x10000), 80, 81, 82, rng.getrandbits(32)])
+        lids = tuple(rng.getrandbits(rng.choice([4, 16, 32])) for _ in range(rng.randrange(1, 6)))
+        sub_area = rng.choice([None, rng.getrandbits(32)])
+        item = SubscriptionItem(area, lids, sub_area, rng.choice([0, rng.getrandbits(32)]), reference)
+        items.append(item)
+        spec_items += struct.pack(">IIIIB", reference, area, item.symbol_crc, item.resolved_sub_area, len(lids))
+        spec_items += b"".join(struct.pack(">I", lid) for lid in lids)
+    spec = struct.pack(">IIIHBBB", container, relation, cycle, credit & 0xFFFF, counter, route, len(items)) + spec_items
+    payload, _ = build_subscription_request(
+        container, items, cycle_ms=cycle, credit_limit=credit, change_counter=counter, relation_id=relation, route_mode=route
+    )
+    return spec, payload
+
+
+def check_encoders(rng: random.Random, count: int) -> None:
+    """The Lean subscription encoders against s7commplus, byte for byte."""
+    cases: list[tuple[str, bytes, bytes]] = []
+    for _ in range(count):
+        spec, payload = random_subscription(rng)
+        cases.append(("subreq", spec, payload))
+        subscription_id, version = rng.getrandbits(32), rng.choice([1, 2, 3])
+        cases.append(("subdel", struct.pack(">IB", subscription_id, 0 if version == 1 else 1),
+                      build_delete_subscription_request(subscription_id, version)))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{kind} {spec.hex()}: lean {line} python ok {payload.hex()} 0"
+             for (kind, spec, payload), line in zip(cases, lean) if line != f"ok {payload.hex()} 0"]
+    print(f"{len(cases)} subscription payloads encoded, {len(wrong)} differ")
+    for line in wrong[:20]:
+        print("  DIFFERENT", line)
+    if len(lean) != len(cases) or wrong:
+        raise SystemExit(f"{len(wrong)} subscription payloads differ")
+
+
 def seeds() -> list[tuple[str, bytes]]:
     out: list[tuple[str, bytes]] = []
     for value in [0, 1, 63, 64, 127, 128, 16383, 16384, 2**21, 2**28, 2**31, 2**32 - 1]:
@@ -325,6 +393,14 @@ def seeds() -> list[tuple[str, bytes]]:
         head + "05" + "92000000024015" + "01" + "026869" + "8101" + "0141" + "00" + "00",
     ]:
         out.append(("notification", bytes.fromhex(hexed)))
+    # Subscription reference lists as s7commplus `_reference_list` writes them.
+    db, flags = 0x8A0E0001, 82
+    for items, counter in [
+        ([SubscriptionItem(db, (0xA,), reference_id=1)], 1),
+        ([SubscriptionItem(db, (0xA,), reference_id=1), SubscriptionItem(flags, (3, 0x10, 2), symbol_crc=0x12345678)], 3),
+        ([SubscriptionItem(80, (1, 2, 3, 4, 5, 6), reference_id=300)], 255),
+    ]:
+        out.append(("reflist", _reference_list(items, counter)))
     # Alarm notifications: a notification head without values, then the alarm subscription
     # id, a reserved word, return value 0x81 and the alarm objects (s7commplus's
     # tests/test_s7_alarm.py builds the same object, with and without its texts).
@@ -422,6 +498,7 @@ def main() -> None:
         print("  DIFFERENT", line)
     if different:
         raise SystemExit(f"{len(different)} inputs decode differently")
+    check_encoders(rng, 300)
 
 
 if __name__ == "__main__":
