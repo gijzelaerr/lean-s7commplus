@@ -59,6 +59,12 @@ jobs:
         run: python integration/run.py
       - name: Differential fuzzer against the Python decoders
         run: python integration/fuzz.py
+      - name: The conformance corpus equals the generator's output
+        run: python integration/conformance.py verify
+      - name: The Lean decoder oracle passes the conformance corpus
+        run: python integration/conformance.py check-oracle .lake/build/bin/lean-s7commplus-decode${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: The Python decoders against the conformance corpus
+        run: python integration/conformance.py check-python
 
   tls:
     name: Optional TLS package (ubuntu-latest)

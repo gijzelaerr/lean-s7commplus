@@ -1,0 +1,18 @@
+{
+ "manifest_version": 1,
+ "corpus": "lean-s7commplus-conformance",
+ "corpus_version": "1.0.0",
+ "lean_s7commplus_version": "0.2.0",
+ "lean_toolchain": "leanprover/lean4:v4.37.0-rc1",
+ "files": [
+  {
+   "name": "decode.json",
+   "protocol": "S7CommPlus decoder oracle",
+   "schema_version": 1,
+   "cases": 2822,
+   "bytes": 610347,
+   "sha256": "407edcd8de3aaa284067d684856b53d0cdfbd3201dff621cad335091d6753741",
+   "generator": "python integration/conformance.py generate"
+  }
+ ]
+}

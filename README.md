@@ -279,6 +279,12 @@ boundary values.
 whole and with fragmented replies and in a SessionKey session, and
 `integration/fuzz.py` compares the Lean decoders with the Python ones on mutated input.
 
+[`conformance/v1/`](conformance/v1/README.md) is a corpus of 2822 decoder cases with
+the Lean decoders' answers, for implementations in other languages: each one provides
+a decoder oracle with the line protocol of `DecodeMain.lean`, and
+`python integration/conformance.py check-oracle ORACLE` must report every case passing.
+`check-python` runs s7commplus's decoders against it.
+
 ```console
 lake build lean-s7commplus-cli
 lake exe lean-s7commplus-cli 127.0.0.1 PORT read 1 0 4

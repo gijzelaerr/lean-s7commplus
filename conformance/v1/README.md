@@ -1,0 +1,73 @@
+# Conformance corpus v1
+
+Decoder cases for S7CommPlus implementations in other languages, with the answers of
+the Lean decoders. An implementation passes when its decoder oracle gives the same
+answer as the Lean oracle on every case.
+
+## Consumer contract
+
+Pin to a corpus release (`corpus_version` in [MANIFEST.json](MANIFEST.json)) and
+check each file's SHA-256 against the manifest, computed over the file's bytes with
+line endings normalized to LF. The versioning rules are those of lean-s7's corpus
+([VERSIONING.md](https://github.com/gijzelaerr/lean-s7/blob/main/conformance/v1/VERSIONING.md)):
+adding cases, kinds or files is a minor release, and removing or renaming a case id,
+a field or a kind, or changing a field's meaning, starts `conformance/v2/`. Ignore
+unknown fields.
+
+`decode.json` is one JSON object with `schema_version` (`1`), `protocol` and `cases`.
+Each case has:
+
+- `id`: stable and unique, `KIND-NNN` for a seed and `KIND-NNN-truncated-N`,
+  `-extended-00`, `-extended-ff` or `-mutated-NN` for the inputs derived from it;
+- `kind`: which decoder to run (below);
+- `input_hex`: the input bytes, lower-case hex;
+- `expected`: `{"status": "accept", "result": R, "consumed": N}` or
+  `{"status": "reject"}`.
+
+A `reject` case must be reported through the decoder's normal error path: no crash,
+no read past the input and no partial value. Implementations may use any error type.
+
+## The decoder oracle
+
+Each implementation provides an executable that reads lines `KIND HEX` (or `KIND`
+alone for empty input) on standard input and writes one line per input line:
+`ok RESULT CONSUMED`, or `err` for a rejection. CONSUMED is the number of input bytes
+the decoder read. This is the protocol of the Lean oracle,
+[DecodeMain.lean](../../DecodeMain.lean), whose header defines RESULT for each kind:
+
+| Kind | Decoder | RESULT |
+| --- | --- | --- |
+| `u32`, `u64`, `i32`, `i64` | unsigned and signed VLQ, 32 and 64 bits | the value, decimal |
+| `pvalue` | a scalar PValue (flags, datatype, value) | hex of the value's bytes: VLQ integers re-packed to their fixed big-endian width, BLOB and WSTRING as their bytes |
+| `challenge` | a GetVarSubstreamed reply carrying a legitimation challenge | hex of the challenge; CONSUMED is 0 |
+| `level` | a GetVarSubstreamed reply carrying the protection level | the level, decimal; CONSUMED is 0 |
+| `mode` | a ServerSessionVersion | `legacy`, `new` or `none`; never `err` |
+| `vartypes` | a vartype list after its `0xAB` tag | `LID:CRC:SDT:FLAGS:BITFLAGS` per element, decimal, joined by `;` |
+| `varnames` | a varname list after its `0xAC` tag | hex of each name's bytes, joined by `,` |
+| `notification` | a subscription notification from its opcode | `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:VALUES:ERRORS`, as DecodeMain.lean describes |
+| `alarm` | an alarm notification from its opcode, which must take the whole input | `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:ALARMS`, as DecodeMain.lean describes |
+
+Run an oracle against the corpus with:
+
+```console
+python integration/conformance.py check-oracle path/to/oracle [ARG...]
+```
+
+## How the corpus is made
+
+`python integration/conformance.py generate` writes `decode.json` and the manifest. It
+needs `lake build lean-s7commplus-decode` and the s7commplus version CI pins, because
+the inputs are the seeds of the differential fuzzer ([fuzz.py](../../integration/fuzz.py)),
+some of them encoded by s7commplus. From each seed it derives every truncation (at most
+24 evenly spaced lengths for long seeds), two one-byte extensions and 24 mutations
+drawn from a 64-bit linear congruential generator seeded with the SHA-256 of the case
+id, so the list does not depend on Python's `random`. Every expected answer is the Lean
+oracle's. CI regenerates the corpus and fails if it differs from the checked-in files.
+
+`python integration/conformance.py check-python` compares s7commplus's decoders with
+the corpus the way the fuzzer does: a case where both accept with different results
+fails, and the cases the Lean decoders reject on purpose (fuzz.py lists why) are counted.
+
+A passing run says that a decoder agrees with the Lean decoders on these inputs. It
+says nothing about inputs outside the corpus, about encoders, sessions or socket I/O,
+or about any controller.
