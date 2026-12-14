@@ -274,6 +274,9 @@ inductive Request where
   | getVarSubstreamed (address : UInt32)
   /-- GetVarSubstreamed in the S7-1200 SessionKey layout, for the legitimation challenge. -/
   | getVarSubstreamedV1 (address : UInt32)
+  /-- GetVarSubstreamed of an address of another object, such as the I&M records of
+      object 49 (`LeanS7CommPlus.Identification`). -/
+  | getVariableOf (objectId address : UInt32)
   /-- SetVarSubstreamed of the legitimation answer. -/
   | legitimate (answer : ByteArray)
   /-- SetVariable of a new encoded SecurityKey to address 1830: the key renewal. -/
@@ -293,6 +296,7 @@ def Request.function : Request → UInt16
   | .activate => FunctionCode.setVariable
   | .getVarSubstreamed _ => FunctionCode.getVarSubstreamed
   | .getVarSubstreamedV1 _ => FunctionCode.getVarSubstreamed
+  | .getVariableOf .. => FunctionCode.getVarSubstreamed
   | .legitimate _ => FunctionCode.setVarSubstreamed
   | .renewSessionKey _ => FunctionCode.setVariable
   | .setVariable .. => FunctionCode.setVariable
@@ -328,6 +332,7 @@ def Request.payload (session : Session) : Request → ByteArray
   | .activate => activationPayload session.sessionId session.sequence
   | .getVarSubstreamed address => getVarSubstreamedPayload session.sessionId address
   | .getVarSubstreamedV1 address => getVarSubstreamedV1Payload session.sessionId address session.sequence
+  | .getVariableOf objectId address => getVarSubstreamedPayload objectId address
   | .legitimate answer => legitimatePayload session.sessionId answer
   | .renewSessionKey securityKey =>
     setVariablePayload session.sessionId AttributeId.sessionSetupLegitimation securityKey

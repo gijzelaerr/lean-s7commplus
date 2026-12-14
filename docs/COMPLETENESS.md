@@ -34,6 +34,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
 - read a block's properties, except what its IdentES document holds (author, family,
   version and the data block kind it decides) (EXPLORE of the block,
   `PlcSession.readBlockProperties`);
+- read the CPU's identification (the I&M0 to I&M3 records and the module name, a refused
+  read left out) and its clock (GetVarSubstreamed of objects 49 and 50,
+  `PlcSession.readIdentification`, `PlcSession.readClock`);
 - renew the SessionKey;
 - close.
 
@@ -46,9 +49,8 @@ decisions for the owner, not unfinished work:
 - alarms and subscriptions beyond decoding their notifications
   (`LeanS7CommPlus.Notification`, `LeanS7CommPlus.Alarm`): creating, changing and deleting
   a subscription, an alarm's texts and state, acknowledging;
-- comments, a block's IdentES document, CPU control (changing the operating state), reading
-  device information (its replies, the I&M records and the clock are decoded and proved in
-  `LeanS7CommPlus.Identification`, but no client operation sends the reads);
+- comments, a block's IdentES document, CPU control (changing the operating state), setting
+  the clock or the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;
 - PLCSIM's key family 03 (plan phase 7f);

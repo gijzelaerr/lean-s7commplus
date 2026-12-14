@@ -154,6 +154,18 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         )
         missing = cli(port, "block-properties", "0x8A0E0009")
         expect(missing.returncode != 0 and "return value" in missing.stderr, f"block-properties of a missing DB fails: {missing.stderr.strip()!r}")
+        # identify: the emulator's default I&M records and module name; it refuses the I&M3
+        # read, which leaves that field out. clock: its default time.
+        identify = cli(port, "identify")
+        expect(
+            identify.returncode == 0 and identify.stdout.splitlines() == [
+                "order-number 6ES7 215-1AG40-0XB0", "serial-number S C-EMULATOR0001", "hardware-revision 5",
+                "firmware V4.2.0", "plant-designation Plant", "location Location",
+                "installation-date 2026-01-01 00:00", "module-name PLC_1"],
+            f"identify: {identify.stdout!r} {identify.stderr!r}",
+        )
+        clock = cli(port, "clock")
+        expect(clock.returncode == 0 and clock.stdout.strip() == "1796000000000000000", f"clock: {clock.stdout!r} {clock.stderr!r}")
 
         if sessionkey:
             # Without --emulator the client expects a key-family-01 controller, which ends

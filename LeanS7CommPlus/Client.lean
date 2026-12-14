@@ -9,6 +9,7 @@ import LeanS7CommPlus.Legitimation
 import LeanS7CommPlus.Batch
 import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
+import LeanS7CommPlus.Identification
 
 /-!
 # A plain V1 client
@@ -546,6 +547,8 @@ class PlcSession (σ : Type) where
   qualifierForm : σ → QualifierForm
   /-- Bytes this session's request frames add to a payload (`requestFrameOverhead`). -/
   frameOverhead : σ → Nat
+  /-- One GetVarSubstreamed of an address of an object: the reply body. -/
+  getVariable : σ → UInt32 → UInt32 → IO (σ × ByteArray)
 
 /-- EXPLORE with this session's reply layout: a controller sends an ExploreId, and in a
     session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
@@ -562,6 +565,7 @@ instance : PlcSession Client where
   explore := Client.exploreTrees
   qualifierForm := Client.qualifierForm
   frameOverhead := Client.frameOverhead
+  getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
 
 namespace PlcSession
 
@@ -636,6 +640,59 @@ def readBlockProperties (session : σ) (relationId : UInt32) : IO (σ × BlockPr
   match LeanS7CommPlus.blockProperties relationId items with
   | .ok properties => pure (session, properties)
   | .error message => throw (IO.userError message)
+
+/-- One identification read: the datatype and value bytes, or `none` when the controller
+    refused it (a CPU 1211C refuses some before a password login), as s7commplus
+    `identification_from_replies()` leaves such a field unset. -/
+def readVariableOrRefused (session : σ) (objectId address : UInt32) :
+    IO (σ × Option (UInt8 × ByteArray)) := do
+  let (session, payload) ← getVariable session objectId address
+  match decodeVariableReply payload with
+  | .ok value => pure (session, some value)
+  | .error (.remoteFailure ..) => pure (session, none)
+  | .error error => throw <| IO.userError s!"identification reply: {reprStr error}"
+
+/-- The CPU's identification, read as s7commplus `read_identification()` reads it: the
+    I&M0 to I&M3 records of object 49, then the module name of theCPUcommon. A read the
+    controller refused is `none`. -/
+def readIdentification (session : σ) : IO (σ × Identification) := do
+  let record (session : σ) (address : UInt32) : IO (σ × Option ByteArray) := do
+    let (session, value) ← readVariableOrRefused session imDataObject address
+    match value with
+    | none => pure (session, none)
+    | some (datatype, data) =>
+      if datatype = DataType.blob then pure (session, some data)
+      else throw <| IO.userError s!"I&M record {address} is not a BLOB (datatype {datatype})"
+  let (session, im0) ← record session im0Address
+  let (session, im1) ← record session im1Address
+  let (session, im2) ← record session im2Address
+  let (session, im3) ← record session im3Address
+  let (session, name) ← readVariableOrRefused session cpuCommonObject moduleNameAddress
+  let moduleName ← match name with
+    | none => pure none
+    | some (datatype, text) =>
+      if datatype = DataType.wstring then pure (String.fromUTF8? text)
+      else throw <| IO.userError s!"the module name is not a WString (datatype {datatype})"
+  let decode {α : Type} (what : String) (r : Option ByteArray) (f : ByteArray → Except DecodeError α) :
+      IO (Option α) :=
+    match r with
+    | none => pure none
+    | some data => match f data with
+      | .ok v => pure (some v)
+      | .error error => throw <| IO.userError s!"{what}: {reprStr error}"
+  pure (session, {
+    im0 := ← decode "I&M0" im0 decodeIm0,
+    im1 := ← decode "I&M1" im1 (decodeImText im1BlockType im1Widths),
+    im2 := ← decode "I&M2" im2 (decodeImText im2BlockType im2Widths),
+    im3 := ← decode "I&M3" im3 (decodeImText im3BlockType im3Widths),
+    moduleName })
+
+/-- The PLC clock in nanoseconds since 1970-01-01 UTC (s7commplus `get_plc_datetime()`). -/
+def readClock (session : σ) : IO (σ × UInt64) := do
+  let (session, payload) ← getVariable session cpuCommonObject clockAddress
+  match decodeClockReply payload with
+  | .ok nanoseconds => pure (session, nanoseconds)
+  | .error error => throw <| IO.userError s!"clock reply: {reprStr error}"
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
     sends it) and return its type objects. The reply spans many fragments. -/
