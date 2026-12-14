@@ -29,8 +29,6 @@ Classification: **strict**. `decodeAlarmNotification_encode` is the round trip a
   datatype, and it does not read an object's attribute flags;
 - it keeps only the objects whose class is the alarm class (2681), and of those only
   named attributes;
-- with a timestamp it reports a change counter of 0 and drops the counter byte after the
-  timestamp, which the data-notification parser reports;
 - a subscription id of 0 is replaced by the alarm subscription id.
 
 The decoder keeps all of these, so the alarm view of the differential fuzzer

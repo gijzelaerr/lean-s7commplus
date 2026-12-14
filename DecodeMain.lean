@@ -132,8 +132,7 @@ def isAlarmObject : List Item → Bool
   | .objectStart _ classId .. :: _ => classId == alarmClassId
   | _ => false
 
-/-- The fields s7commplus's `parse_alarm_notification` reports. With a timestamp it
-    reports a change counter of 0, so the counter is not compared then (`*`). -/
+/-- The fields s7commplus's `parse_alarm_notification` reports. -/
 def alarmText (n : AlarmNotification) : Option String := do
   let objects := (n.alarms.map (·.objects)).getD []
   let views ← (objects.filter isAlarmObject).mapM alarmView
@@ -141,9 +140,8 @@ def alarmText (n : AlarmNotification) : Option String := do
     | some s => if n.head.subscriptionId = 0 then s.subscriptionId else n.head.subscriptionId
     | none => n.head.subscriptionId
   let timestamp := n.head.timestamp.elim "-" (fun t => toString t.toNat)
-  let changeCounter := if n.head.timestamp.isSome then "*" else toString n.head.changeCounter.toNat
   pure (s!"{subscriptionId.toNat}:{n.head.creditTick.toNat}:{n.head.sequenceNumber.toNat}:" ++
-    s!"{timestamp}:{changeCounter}:{",".intercalate views}")
+    s!"{timestamp}:{n.head.changeCounter.toNat}:{",".intercalate views}")
 
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
