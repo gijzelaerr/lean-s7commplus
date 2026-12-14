@@ -47,8 +47,10 @@ decisions for the owner, not unfinished work:
   information and tag names are in the list above. Process areas (inputs, outputs, flags,
   timers, counters) by name are not;
 - alarms and subscriptions beyond decoding their notifications
-  (`LeanS7CommPlus.Notification`, `LeanS7CommPlus.Alarm`): creating, changing and deleting
-  a subscription, an alarm's texts and state, acknowledging;
+  (`LeanS7CommPlus.Notification`, `LeanS7CommPlus.Alarm`) and building a data subscription's
+  CreateObject and DeleteObject payloads (`LeanS7CommPlus.Subscription`): the client does not
+  create subscriptions, changing one, alarm subscriptions, an alarm's texts and state,
+  acknowledging;
 - comments, a block's IdentES document, CPU control (changing the operating state), setting
   the clock or the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
