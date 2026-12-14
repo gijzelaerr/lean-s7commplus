@@ -82,7 +82,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@851c759922c10d19ddb31c07ac14ac0159ae6ae1" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@11cbb686e7852b0cc7dbd4e96fc599357f1d4d41" cryptography
 python integration.py
 ```
 
@@ -100,7 +100,9 @@ of them, one item or several, is checked here as well as on hardware. That layou
 the emulator from s7commplus#284 (merged, unreleased): up to 0.9.0 the V2 emulator sent
 the IntegrityId last, and the client refuses such a reply. The read replies' IntegrityId
 values are checked too, which needs the emulator from gijzelaerr/s7commplus#288
-(unmerged when this was written): before it, the emulator sent its own counter.
+(merged): before it, the emulator sent its own counter. The install line pins the merge
+commit of gijzelaerr/s7commplus#294 (with #293, merged, unreleased), as CI does; re-pin
+it to a release once out.
 
 The emulator cannot legitimate over TLS: its ServerSessionVersion has no device string,
 it answers the protection-level read with the session challenge, and it accepts any

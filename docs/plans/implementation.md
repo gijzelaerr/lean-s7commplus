@@ -148,6 +148,24 @@ now has a family-00 pass: read, write, `read-multi`, `write-multi` and `browse` 
 `--emulator`, the same reads and writes with the controller profile, which refuses only
 the EXPLORE reply, and the Python client on the same session.
 
+**Subscriptions and GetVarSubstreamed** (gijzelaerr/s7commplus#293 and #294, 2026-12-14).
+s7commplus's clients now read a keyed GetVarSubstreamed reply return value first on both
+key families (#293). The emulator serves data subscriptions (#294): a keyed CreateObject
+(a subscription) on families 00 and 01 is answered with the return value, the object
+ids, the IntegrityId and four zero bytes (`_keyed_response`, `_create_object_reply`).
+The `.emulator` rows follow: CreateObject is after-body on both families, and the
+family-01 GetVarSubstreamed row is after-body (the emulator ends that reply with the id
+and no fill, as its GetMultiVariables reply), so on family 01 the SetVariable,
+GetVarSubstreamed and CreateObject rows are the controller's
+(`responseIntegrity_emulator_s71200`) and on family 00 CreateObject joins
+`responseIntegrity_emulator_s71500`. `emulatorReplyIdFill` gives 4 for CreateObject on
+both families, as s7commplus's own `_place` table does
+(tests/test_emulator_reply_integrity_id.py); no capture fixes a keyed CreateObject
+reply's id value, so it is still not checked. Lean sends neither request keyed through
+these rows (the client decodes only GetMultiVariables, SetMultiVariables and SetVariable
+replies with `responseIntegrity`), so the change is to the table. On family 00 only
+EXPLORE and DeleteObject still separate the profiles.
+
 ## Reply IntegrityId values (2026-12-12)
 
 The client now checks the value of a controller's reply IntegrityId, not only its
@@ -826,8 +844,9 @@ browse, renewal, and on the CPU 1211C a legitimation):
   checks the id's value (see "Reply IntegrityId values"). An S7-1500's GetMultiVariables reply is now checked like an S7-1200's:
   the id, then exactly four zero bytes. Reads of an optimized DB (DB9, DB90), which the
   three CPUs refuse with an error for the item, end the same way. The other after-body
-  rows are not tightened to the fill. s7commplus still strips a leading value from
-  GetVarSubstreamed replies.
+  rows are not tightened to the fill. s7commplus stripped a leading value from
+  GetVarSubstreamed replies until gijzelaerr/s7commplus#293, which reads them return
+  value first on both key families.
 - **Fragment sizes.** The largest V3 frame of a multi-fragment EXPLORE reply (length
   field, the 33-byte digest envelope included): 976 on the CPU 1211C, 1009 on the CPU
   1512SP F-1 PN FW V1.8.4, 979 on the CPU 1511-1 PN FW V2.9.9. The last fragment and the

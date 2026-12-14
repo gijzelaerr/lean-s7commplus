@@ -156,7 +156,13 @@ inductive PeerProfile where
       GetMultiVariables, SetMultiVariables, SetVariable and GetVarSubstreamed replies
       end like the 2026-12-06 captures of that family: the body, which starts with the
       return value, then the id and four zero bytes; there its rows are the controller's
-      (`responseIntegrity_emulator_s71500`). Other replies lead with the id. In 0.3.0
+      (`responseIntegrity_emulator_s71500`). With a key of family 01 its GetVarSubstreamed
+      reply carries the id after the body with no fill, in place of the legacy zero id,
+      and the clients read its return value first (s7commplus#293). On both families a
+      keyed CreateObject (a subscription) is answered with the return value, the object
+      ids, the id and four zero bytes (s7commplus#294). On family 01 the SetVariable,
+      GetVarSubstreamed and CreateObject rows are the controller's
+      (`responseIntegrity_emulator_s71200`). Other replies lead with the id. In 0.3.0
       (probed 2026-11-11) every write reply led with it. -/
 def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt16) :
     ResponseIntegrity :=
@@ -166,10 +172,13 @@ def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt
       if family = .s71500 then .trailing 4 else .trailing 0
     else if function = FunctionCode.explore then .afterBody
     else if family = .s71200 ∧ function = FunctionCode.setMultiVariables then .trailing 4
-    else if family = .s71200 ∧ function = FunctionCode.setVariable then .afterBody
+    else if family = .s71200 ∧
+        (function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed ∨
+          function = FunctionCode.createObject) then
+      .afterBody
     else if family = .s71500 ∧
         (function = FunctionCode.setMultiVariables ∨ function = FunctionCode.setVariable ∨
-          function = FunctionCode.getVarSubstreamed) then
+          function = FunctionCode.getVarSubstreamed ∨ function = FunctionCode.createObject) then
       .afterBody
     else .leading
   | .controller =>
@@ -190,13 +199,25 @@ def responseIntegrity (peer : PeerProfile) (family : KeyFamily) (function : UInt
 
 /-- With a key of family 00 the emulator places the IntegrityId of a GetMultiVariables,
     SetMultiVariables, SetVariable or GetVarSubstreamed reply where an S7-1500 does
-    (s7commplus#292). Its EXPLORE replies still lack the ExploreId, and its CreateObject
-    and DeleteObject replies still lead with the id. -/
+    (s7commplus#292), and that of a CreateObject reply after the body too (s7commplus#294).
+    Its EXPLORE replies still lack the ExploreId, and its DeleteObject replies still lead
+    with the id. -/
 theorem responseIntegrity_emulator_s71500 (function : UInt16)
     (h : function = FunctionCode.getMultiVariables ∨ function = FunctionCode.setMultiVariables ∨
-      function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed) :
+      function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed ∨
+      function = FunctionCode.createObject) :
     responseIntegrity .emulator .s71500 function = responseIntegrity .controller .s71500 function := by
-  rcases h with rfl | rfl | rfl | rfl <;> rfl
+  rcases h with rfl | rfl | rfl | rfl | rfl <;> rfl
+
+/-- With a key of family 01 the emulator carries the IntegrityId of a SetVariable,
+    GetVarSubstreamed or CreateObject reply after the body, as an S7-1200 does
+    (s7commplus#265, #293, #294). Its GetMultiVariables and SetMultiVariables replies still
+    end differently from a controller's. -/
+theorem responseIntegrity_emulator_s71200 (function : UInt16)
+    (h : function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed ∨
+      function = FunctionCode.createObject) :
+    responseIntegrity .emulator .s71200 function = responseIntegrity .controller .s71200 function := by
+  rcases h with rfl | rfl | rfl <;> rfl
 
 /-! ## The value of a reply's IntegrityId
 
@@ -264,18 +285,19 @@ def tlsReplyIntegrityId (request : Request) (requestId : UInt32) (sequence : UIn
     SetMultiVariables and SetVariable replies with the id and four zero bytes. With a key
     of family 00 (s7commplus#292) it ends GetMultiVariables, SetMultiVariables,
     SetVariable and GetVarSubstreamed replies with the id and four zero bytes, as the
-    2026-12-06 captures of that family do. Every other reply leads with it. Its values
-    follow `replyIntegrityId`.
+    2026-12-06 captures of that family do. With a key of family 00 or 01 it ends a keyed
+    CreateObject reply (a subscription) with the id and four zero bytes (s7commplus#294).
+    Every other reply leads with it. Its values follow `replyIntegrityId`.
 
-    This differs from `responseIntegrity .emulator` for GetVarSubstreamed and the
-    legitimation reply, which that table reads as leading (except GetVarSubstreamed on
-    family 00): it says where the body decoders start, and those replies start with a
-    return value of 0, which reads as a leading id. Their id's value is at the end, which
-    is what this table gives. -/
+    This differs from `responseIntegrity .emulator` for the legitimation reply, which
+    that table reads as leading: it says where the body decoders start, and that reply
+    starts with a return value of 0, which reads as a leading id. Its id's value is at the
+    end, which is what this table gives. -/
 def emulatorReplyIdFill (family : KeyFamily) (function : UInt16) : Option Nat :=
   if family = .s71500 ∧
       (function = FunctionCode.getMultiVariables ∨ function = FunctionCode.setMultiVariables ∨
         function = FunctionCode.setVariable ∨ function = FunctionCode.getVarSubstreamed) then some 4
+  else if (family = .s71500 ∨ family = .s71200) ∧ function = FunctionCode.createObject then some 4
   else if function = FunctionCode.getMultiVariables ∨ function = FunctionCode.getVarSubstreamed ∨
       function = FunctionCode.explore then some 0
   else if function = FunctionCode.setVarSubstreamed then some 4
