@@ -1157,7 +1157,8 @@ Phase 1 is done: all four VLQ widths and complete frames.
 | `client._parse_read_response` | lenient | bytes after the error list (IntegrityId, fill) are unread; a special one-byte S7-1200 scalar shape is accepted |
 | `subscription.parse_subscription_notification` | lenient | an item list without its `0x00` terminator; two items with one reference (the last wins); the three reserved words are skipped unchecked |
 | `codec.decode_blob` | strict | root id ≥ 2 reads the type-safe header (8 bytes, VLQ flags `0x02`, `0x03` or `0x83`); other flags are rejected |
-| `typeinfo`, `alarm`, `values` parsers | to classify | when their layer is ported (phases 2–3) |
+| `alarm.parse_alarm_notification` | lenient, lossy | a value list cut off at the frame's end; scalars with any flags byte, arrays with flags `0x20`, sparse arrays of any datatype; an object's attribute flags are not read; only alarm-class objects and named attributes are kept; with a timestamp the change counter is reported as 0 and the byte after the timestamp dropped |
+| `typeinfo`, `values` parsers | to classify | when their layer is ported (phases 2–3) |
 
   The recurring pattern is **silent truncation**: Python slices return short
   data instead of failing. The Lean decoders will reject truncated input, and the

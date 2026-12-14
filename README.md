@@ -95,7 +95,8 @@ Implemented and proved so far:
   LREAL included, are kept as raw bits. `PValue.bodyForm_encodeBody`: the encoder's
   own bytes are one of those forms.
 - **Object trees** (`LeanS7CommPlus.Tree`): objects, attributes, relations, fixed-size
-  arrays and nested structs, read as a flat item sequence with a stack.
+  arrays, arrays of BLOBs (flags `0x10`), sparse BLOB and WSTRING arrays (flags `0x40`, a
+  nonzero key per entry and a closing key 0) and nested structs, read as a flat item sequence with a stack.
   `decodeValue_encode` and `decodeTree_encode`: any well-nested tree, inside arbitrary
   surrounding bytes, decodes to exactly its items. `decodeTree_canonical`: an accepted
   tree is a well-nested item sequence that closes the outermost object (`Closes [] items`),
@@ -130,6 +131,14 @@ Implemented and proved so far:
   `Notification.Form`; only the VLQ fields and the values inside have freedom. The
   differential fuzzer runs it against s7commplus's subscription parser,
   which is more lenient (no terminator needed, last of two items with one reference wins).
+- **Alarm notifications** (`LeanS7CommPlus.Alarm`): a notification head without values
+  and, when the next byte is not 0, the alarm subscription id, a reserved word, the return
+  value `0x81` and the alarm objects as object trees. `decodeAlarmNotification_encode`:
+  round trip, when what follows the notification cannot be read as more of it
+  (`AlarmNotification.Stops`). `decodeAlarmNotification_canonical`: an accepted alarm
+  notification is exactly its parts in `AlarmNotification.Form`. The differential fuzzer
+  compares the alarm fields s7commplus reports (subscription, sequence, timestamp, and
+  each alarm's id, state, domain, message type and sequence counter).
 - **SetMultiVariables and per-item read results** (`LeanS7CommPlus.Write`): the write
   request (addresses, values numbered from 1, qualifier, fill) and reply, with round
   trips `decodeWriteRequest_encode` and `decodeWriteReply_encode`.

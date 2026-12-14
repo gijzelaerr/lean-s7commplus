@@ -17,6 +17,13 @@ An attribute or struct member holds a scalar PValue, a fixed-size array or a str
   CreateObject reply of a CPU 1214C carries its session challenge as a USINT array.
   Arrays of VLQ element types are not accepted yet: the Python reference reads them
   inconsistently (gijzelaerr/s7commplus#147).
+- An **array of BLOBs** is flags `0x10` (or `0x90`), datatype BLOB, a VLQ count and that
+  many BLOB bodies (`decodeBlobBody`, so plain and type-safe ones); an alarm's associated
+  values are one. s7commplus `decode_pvalue_to_bytes` returns their data joined.
+- A **sparse array** is flags `0x40`, datatype BLOB or WSTRING, entries of a nonzero VLQ
+  key and a value body, and a closing key 0 in any VLQ form; an alarm's texts are one,
+  keyed by language and text id. Other datatypes are rejected, as
+  `decode_pvalue_to_bytes` rejects them.
 - A **struct** is flags `0x00`, datatype `0x17`, a big-endian struct id, members as
   a nonzero VLQ key followed by a value, and a `0x00` terminator. Packed structs are
   not accepted yet (gijzelaerr/s7commplus#150).
@@ -52,10 +59,27 @@ def arrayElementSize (datatype : UInt8) : Nat :=
 inductive Value where
   | scalar (value : PValue)
   | array (datatype : UInt8) (elements : ByteArray)
+  /-- Flags `0x10`, datatype BLOB: a VLQ count and that many BLOB bodies. -/
+  | blobArray (values : List PValue)
+  /-- Flags `0x40`: entries of a nonzero VLQ key and a value body, closed by key 0. -/
+  | sparse (datatype : UInt8) (entries : List (UInt32 × PValue))
   deriving BEq
+
+/-- The bodies of PValues back to back. -/
+def encodeBodies : List PValue → ByteArray
+  | [] => ByteArray.empty
+  | value :: rest => value.encodeBody ++ encodeBodies rest
+
+/-- The entries of a sparse array and its closing key 0. -/
+def encodeSparseEntries : List (UInt32 × PValue) → ByteArray
+  | [] => Vlq.encodeUInt32 0
+  | (key, value) :: rest => Vlq.encodeUInt32 key ++ value.encodeBody ++ encodeSparseEntries rest
 
 def Value.encode : Value → ByteArray
   | .scalar value => value.encode
+  | .blobArray values =>
+    bytes #[0x10, DataType.blob] ++ Vlq.encodeUInt32 (UInt32.ofNat values.length) ++ encodeBodies values
+  | .sparse datatype entries => bytes #[0x40, datatype] ++ encodeSparseEntries entries
   | .array datatype elements =>
     bytes #[0x10, datatype] ++
       Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype)) ++ elements
@@ -91,16 +115,25 @@ def PValue.rawBytes : PValue → ByteArray
 def Value.rawBytes : Value → ByteArray
   | .scalar value => value.rawBytes
   | .array _ elements => elements
+  | .blobArray values => values.foldl (fun acc value => acc ++ value.rawBytes) ByteArray.empty
+  | .sparse _ entries => entries.foldl (fun acc entry => acc ++ entry.2.rawBytes) ByteArray.empty
 
 def Value.datatype : Value → UInt8
   | .scalar value => value.datatype
   | .array datatype _ => datatype
+  | .blobArray _ => DataType.blob
+  | .sparse datatype _ => datatype
 
 def Value.Fits : Value → Prop
   | .scalar value => value.LengthsFit
   | .array datatype elements =>
     0 < arrayElementSize datatype ∧ elements.size % arrayElementSize datatype = 0 ∧
       elements.size / arrayElementSize datatype < 2 ^ 32
+  | .blobArray values =>
+    values.length < 2 ^ 32 ∧ ∀ value ∈ values, value.datatype = DataType.blob ∧ value.LengthsFit
+  | .sparse datatype entries =>
+    (datatype = DataType.blob ∨ datatype = DataType.wstring) ∧
+      ∀ entry ∈ entries, entry.1 ≠ 0 ∧ entry.2.datatype = datatype ∧ entry.2.LengthsFit
 
 def decodeArray (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (_, cursor) ← cursor.readUInt8
@@ -112,11 +145,55 @@ def decodeArray (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (elements, cursor) ← cursor.readBytes (count.toNat * size)
   pure (.array datatype elements, cursor)
 
-/-- Decode a scalar value (flags `0x00` or `0x80`) or a fixed-size array (flags `0x10`
-    or `0x90`). -/
+/-- `count` BLOB bodies. -/
+def decodeBlobElements : Nat → Cursor → Except DecodeError (List PValue × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (value, cursor) ← decodeBlobBody cursor
+    let (rest, cursor) ← decodeBlobElements count cursor
+    pure (value :: rest, cursor)
+
+/-- An array of BLOBs: flags, datatype, a VLQ count and the BLOB bodies. -/
+def decodeBlobArray (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
+  let (_, cursor) ← cursor.readUInt8
+  let (datatype, cursor) ← cursor.readUInt8
+  if datatype ≠ DataType.blob then
+    throw (.invalidField (cursor.offset - 1) s!"expected a BLOB array, got datatype {datatype}")
+  let (count, cursor) ← Vlq.decodeUInt32 cursor
+  let (values, cursor) ← decodeBlobElements count.toNat cursor
+  pure (.blobArray values, cursor)
+
+/-- Sparse-array entries up to the closing key 0; `fuel` bounds their number. -/
+def decodeSparseEntries (datatype : UInt8) :
+    Nat → Cursor → Except DecodeError (List (UInt32 × PValue) × Cursor)
+  | 0, cursor => throw (.invalidField cursor.offset "sparse array without its closing key")
+  | fuel + 1, cursor => do
+    let (key, cursor) ← Vlq.decodeUInt32 cursor
+    if key = 0 then
+      pure ([], cursor)
+    else
+      let (value, cursor) ← decodePValueBody datatype cursor
+      let (rest, cursor) ← decodeSparseEntries datatype fuel cursor
+      pure ((key, value) :: rest, cursor)
+
+/-- A sparse array (flags `0x40`) of BLOBs or WSTRINGs. -/
+def decodeSparse (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
+  let (_, cursor) ← cursor.readUInt8
+  let (datatype, cursor) ← cursor.readUInt8
+  if datatype = DataType.blob ∨ datatype = DataType.wstring then
+    let (entries, cursor) ← decodeSparseEntries datatype cursor.remaining cursor
+    pure (.sparse datatype entries, cursor)
+  else
+    throw (.invalidField (cursor.offset - 1) s!"unsupported sparse array datatype {datatype}")
+
+/-- Decode a scalar value (flags `0x00` or `0x80`), a fixed-size array or an array of
+    BLOBs (flags `0x10` or `0x90`), or a sparse array of BLOBs or WSTRINGs (flags `0x40`). -/
 def decodeValue (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
-  let (flags, _) ← cursor.readUInt8
-  if flags = 0x10 ∨ flags = 0x90 then decodeArray cursor
+  let (flags, afterFlags) ← cursor.readUInt8
+  if flags = 0x10 ∨ flags = 0x90 then
+    let (datatype, _) ← afterFlags.readUInt8
+    if datatype = DataType.blob then decodeBlobArray cursor else decodeArray cursor
+  else if flags = 0x40 then decodeSparse cursor
   else (decodePValue cursor).map fun (value, next) => (.scalar value, next)
 
 /-! ## Tree items -/
@@ -272,6 +349,76 @@ theorem PValue.encode_shape (value : PValue) (suffix : ByteArray) :
 theorem PValue.datatype_ne_struct (value : PValue) : value.datatype ≠ 0x17 := by
   cases value <;> simp [PValue.datatype, DataType.null, DataType.bool, DataType.usint, DataType.uint, DataType.udint, DataType.ulint, DataType.sint, DataType.int, DataType.dint, DataType.lint, DataType.byte, DataType.word, DataType.dword, DataType.lword, DataType.real, DataType.lreal, DataType.timestamp, DataType.timespan, DataType.rid, DataType.aid, DataType.blob, DataType.wstring]
 
+theorem decodeBlobElements_encode (values : List PValue)
+    (hfit : ∀ value ∈ values, value.datatype = DataType.blob ∧ value.LengthsFit)
+    (pre suffix : ByteArray) :
+    decodeBlobElements values.length
+        { data := pre ++ (encodeBodies values ++ suffix), offset := pre.size } =
+      .ok (values,
+        { data := pre ++ (encodeBodies values ++ suffix),
+          offset := pre.size + (encodeBodies values).size }) := by
+  induction values generalizing pre with
+  | nil => simp [decodeBlobElements, encodeBodies, pure, Except.pure]
+  | cons value rest ih =>
+    obtain ⟨hblob, hlen⟩ := hfit value (by simp)
+    have r1 := decodeBlobBody_encodeBody value hblob hlen pre (encodeBodies rest ++ suffix)
+    have r2 := ih (fun v hv => hfit v (by simp [hv])) (pre ++ value.encodeBody)
+    simp only [ByteArray.size_append, ByteArray.append_assoc] at r2
+    simp only [encodeBodies, ByteArray.append_assoc, List.length_cons]
+    rw [decodeBlobElements, r1]
+    simp only [bind, Except.bind]
+    rw [r2]
+    simp only [pure, Except.pure, ByteArray.size_append, Nat.add_assoc]
+
+theorem encodeSparseEntries_size (entries : List (UInt32 × PValue)) :
+    entries.length + 1 ≤ (encodeSparseEntries entries).size := by
+  induction entries with
+  | nil => simp only [encodeSparseEntries, List.length_nil]; have := (Vlq.encodeUInt32_size 0).1; omega
+  | cons entry rest ih =>
+    obtain ⟨key, value⟩ := entry
+    have := (Vlq.encodeUInt32_size key).1
+    simp only [encodeSparseEntries, ByteArray.size_append, List.length_cons]
+    omega
+
+theorem decodeSparseEntries_encode (datatype : UInt8) (entries : List (UInt32 × PValue))
+    (hfit : ∀ entry ∈ entries, entry.1 ≠ 0 ∧ entry.2.datatype = datatype ∧ entry.2.LengthsFit)
+    (fuel : Nat) (hfuel : entries.length + 1 ≤ fuel) (pre suffix : ByteArray) :
+    decodeSparseEntries datatype fuel
+        { data := pre ++ (encodeSparseEntries entries ++ suffix), offset := pre.size } =
+      .ok (entries,
+        { data := pre ++ (encodeSparseEntries entries ++ suffix),
+          offset := pre.size + (encodeSparseEntries entries).size }) := by
+  induction entries generalizing fuel pre with
+  | nil =>
+    obtain ⟨fuel, rfl⟩ : ∃ smaller, fuel = smaller + 1 := ⟨fuel - 1, by simp at hfuel; omega⟩
+    have r1 := Vlq.decodeUInt32_encodeUInt32 0 pre suffix
+    simp only [encodeSparseEntries]
+    rw [decodeSparseEntries]
+    simp only [bind, Except.bind]
+    rw [r1]
+    simp [pure, Except.pure]
+  | cons entry rest ih =>
+    obtain ⟨fuel, rfl⟩ : ∃ smaller, fuel = smaller + 1 := ⟨fuel - 1, by simp at hfuel; omega⟩
+    obtain ⟨key, value⟩ := entry
+    obtain ⟨hkey, htype, hlen⟩ := hfit (key, value) (by simp)
+    have r1 := Vlq.decodeUInt32_encodeUInt32 key pre
+      (value.encodeBody ++ (encodeSparseEntries rest ++ suffix))
+    have r2 := decodePValueBody_encodeBody value hlen (pre ++ Vlq.encodeUInt32 key)
+      (encodeSparseEntries rest ++ suffix)
+    have r3 := ih (fun e he => hfit e (by simp [he])) fuel (by simp at hfuel; omega)
+      (pre ++ Vlq.encodeUInt32 key ++ value.encodeBody)
+    simp only [ByteArray.size_append, ByteArray.append_assoc, htype] at r2 r3
+    simp only [encodeSparseEntries, ByteArray.append_assoc]
+    rw [decodeSparseEntries]
+    simp only [bind, Except.bind]
+    rw [r1]
+    simp only [hkey, ite_false]
+    rw [r2]
+    simp only
+    rw [show pre.size + (Vlq.encodeUInt32 key).size + value.encodeBody.size =
+      pre.size + ((Vlq.encodeUInt32 key).size + value.encodeBody.size) by omega, r3]
+    simp only [pure, Except.pure, ByteArray.size_append, Nat.add_assoc]
+
 theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : ByteArray) :
     decodeValue { data := pre ++ (value.encode ++ suffix), offset := pre.size } =
       .ok (value,
@@ -283,7 +430,8 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     unfold decodeValue
     simp only [Value.encode]
     rw [PValue.encode_shape, Cursor.readUInt8_append_byte]
-    simp only [bind, Except.bind, show ¬ ((0x00 : UInt8) = 0x10 ∨ (0x00 : UInt8) = 0x90) by decide, ite_false]
+    simp only [bind, Except.bind, show ¬ ((0x00 : UInt8) = 0x10 ∨ (0x00 : UInt8) = 0x90) by decide,
+      show ¬ ((0x00 : UInt8) = 0x40) by decide, ite_false]
     rw [← PValue.encode_shape, h]
     rfl
   | array datatype elements =>
@@ -317,14 +465,78 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     unfold decodeValue decodeArray
     rw [r0]
     simp only [bind, Except.bind, true_or, ite_true]
+    have hnb : ¬ datatype = DataType.blob := by
+      rintro rfl; exact absurd hsize (by decide)
     rw [r1]
-    simp only [show ¬ arrayElementSize datatype = 0 by omega, ite_false]
+    simp only [hnb, show ¬ arrayElementSize datatype = 0 by omega, ite_false]
     rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
     simp only [hcountNat, hbytes]
     rw [show pre.size + (0 + 1 + (0 + 1)) +
         (Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype))).size =
         pre.size + (0 + 1 + (0 + 1 + (Vlq.encodeUInt32
           (UInt32.ofNat (elements.size / arrayElementSize datatype))).size)) by omega, r3]
+    simp only [pure, Except.pure, Value.encode, ByteArray.size_append, bytes_size,
+      List.size_toArray, List.length_cons, List.length_nil]
+    congr 2
+    simp only [Cursor.mk.injEq, true_and]
+    omega
+  | blobArray values =>
+    obtain ⟨hcount, hvalues⟩ := hfit
+    have hcountNat : (UInt32.ofNat values.length).toNat = values.length := by
+      rw [UInt32.toNat_ofNat']; omega
+    have hshape : Value.encode (.blobArray values) ++ suffix =
+        bytes #[0x10] ++ (bytes #[DataType.blob] ++
+          (Vlq.encodeUInt32 (UInt32.ofNat values.length) ++ (encodeBodies values ++ suffix))) := by
+      simp only [Value.encode, ByteArray.append_assoc]
+      rfl
+    have r1 := Cursor.readUInt8_append_byte (pre ++ bytes #[0x10])
+      (Vlq.encodeUInt32 (UInt32.ofNat values.length) ++ (encodeBodies values ++ suffix)) DataType.blob
+    have r2 := Vlq.decodeUInt32_encodeUInt32 (UInt32.ofNat values.length)
+      (pre ++ bytes #[0x10] ++ bytes #[DataType.blob]) (encodeBodies values ++ suffix)
+    have r3 := decodeBlobElements_encode values hvalues (pre ++ bytes #[0x10] ++ bytes #[DataType.blob] ++
+      Vlq.encodeUInt32 (UInt32.ofNat values.length)) suffix
+    simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
+      List.length_cons, List.length_nil] at r1 r2 r3
+    rw [hshape]
+    unfold decodeValue decodeBlobArray
+    rw [Cursor.readUInt8_append_byte]
+    simp only [bind, Except.bind, true_or, ite_true]
+    rw [r1]
+    simp only [ite_true, ne_eq, not_true_eq_false, ite_false]
+    rw [show pre.size + (0 + 1) + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
+    simp only [hcountNat]
+    rw [show pre.size + (0 + 1 + (0 + 1)) + (Vlq.encodeUInt32 (UInt32.ofNat values.length)).size =
+        pre.size + (0 + 1 + (0 + 1 + (Vlq.encodeUInt32 (UInt32.ofNat values.length)).size)) by omega, r3]
+    simp only [pure, Except.pure, Value.encode, ByteArray.size_append, bytes_size,
+      List.size_toArray, List.length_cons, List.length_nil]
+    congr 2
+    simp only [Cursor.mk.injEq, true_and]
+    omega
+  | sparse datatype entries =>
+    obtain ⟨htype, hentries⟩ := hfit
+    have hshape : Value.encode (.sparse datatype entries) ++ suffix =
+        bytes #[0x40] ++ (bytes #[datatype] ++ (encodeSparseEntries entries ++ suffix)) := by
+      simp only [Value.encode, ByteArray.append_assoc]
+      rfl
+    have r1 := Cursor.readUInt8_append_byte (pre ++ bytes #[0x40])
+      (encodeSparseEntries entries ++ suffix) datatype
+    have hsize := encodeSparseEntries_size entries
+    have r2 := decodeSparseEntries_encode datatype entries hentries
+      ((pre ++ bytes #[0x40] ++ bytes #[datatype] ++ (encodeSparseEntries entries ++ suffix)).size -
+        (pre.size + 1 + 1)) (by simp [bytes_size]; omega)
+      (pre ++ bytes #[0x40] ++ bytes #[datatype]) suffix
+    simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
+      List.length_cons, List.length_nil] at r1 r2
+    rw [hshape]
+    unfold decodeValue decodeSparse
+    rw [Cursor.readUInt8_append_byte]
+    simp only [bind, Except.bind, show ¬ ((0x40 : UInt8) = 0x10 ∨ (0x40 : UInt8) = 0x90) by decide,
+      ite_false, ite_true]
+    rw [r1]
+    simp only [htype, ite_true, Cursor.remaining, ByteArray.size_append, bytes_size,
+      List.size_toArray, List.length_cons, List.length_nil]
+    rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega] at r2 ⊢
+    rw [r2]
     simp only [pure, Except.pure, Value.encode, ByteArray.size_append, bytes_size,
       List.size_toArray, List.length_cons, List.length_nil]
     congr 2
@@ -370,6 +582,16 @@ theorem decodeSlot_value (value : Value) (hfit : value.Fits) (pre suffix : ByteA
     | array datatype elements =>
       refine ⟨0x10, datatype, Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype)) ++
         (elements ++ suffix), ?_, fun h => absurd h.1 (by decide)⟩
+      simp only [Value.encode, ByteArray.append_assoc]
+      rfl
+    | blobArray values =>
+      refine ⟨0x10, DataType.blob, Vlq.encodeUInt32 (UInt32.ofNat values.length) ++
+        (encodeBodies values ++ suffix), ?_, fun h => absurd h.1 (by decide)⟩
+      simp only [Value.encode, ByteArray.append_assoc]
+      rfl
+    | sparse datatype entries =>
+      refine ⟨0x40, datatype, encodeSparseEntries entries ++ suffix, ?_,
+        fun h => absurd h.1 (by decide)⟩
       simp only [Value.encode, ByteArray.append_assoc]
       rfl
   have r1 := Cursor.readUInt8_append_byte (pre ++ bytes #[flags]) rest datatype
@@ -765,6 +987,20 @@ ids are checked or read exactly, and an array's flags byte is `0x10` or `0x90`. 
 output comes only from the VLQ fields (ids, keys, class fields and array counts, see
 `Vlq.UInt32Form`) and from the PValues inside (`PValue.BodyForm`). -/
 
+/-- BLOB bodies back to back, each in an accepted form. -/
+def BlobsForm : List PValue → ByteArray → Prop
+  | [], input => input = ByteArray.empty
+  | value :: rest, input => ∃ first others, input = first ++ others ∧
+      value.datatype = DataType.blob ∧ value.BodyForm first ∧ BlobsForm rest others
+
+/-- Sparse-array entries, each a nonzero key and a value body in accepted forms, then the
+    closing key 0 in any VLQ form. -/
+def SparseForm (datatype : UInt8) : List (UInt32 × PValue) → ByteArray → Prop
+  | [], input => Vlq.UInt32Form 0 input
+  | (key, value) :: rest, input => ∃ keyBytes valueBytes others,
+      input = keyBytes ++ valueBytes ++ others ∧ Vlq.UInt32Form key keyBytes ∧ key ≠ 0 ∧
+      value.datatype = datatype ∧ value.BodyForm valueBytes ∧ SparseForm datatype rest others
+
 /-- The bytes the decoder accepts for a value. -/
 def Value.Form : Value → ByteArray → Prop
   | .scalar value, input => ∃ flags body, (flags = 0x00 ∨ flags = 0x80) ∧
@@ -774,6 +1010,12 @@ def Value.Form : Value → ByteArray → Prop
       0 < arrayElementSize datatype ∧ elements.size % arrayElementSize datatype = 0 ∧
       Vlq.UInt32Form (UInt32.ofNat (elements.size / arrayElementSize datatype)) countBytes ∧
       elements.size / arrayElementSize datatype < 2 ^ 32
+  | .blobArray values, input => ∃ flags countBytes body, (flags = 0x10 ∨ flags = 0x90) ∧
+      input = bytes #[flags, DataType.blob] ++ countBytes ++ body ∧
+      Vlq.UInt32Form (UInt32.ofNat values.length) countBytes ∧ values.length < 2 ^ 32 ∧
+      BlobsForm values body
+  | .sparse datatype entries, input => ∃ body, input = bytes #[0x40, datatype] ++ body ∧
+      (datatype = DataType.blob ∨ datatype = DataType.wstring) ∧ SparseForm datatype entries body
 
 /-- The bytes the decoder accepts for an item. -/
 def Item.Form : Item → ByteArray → Prop
@@ -857,6 +1099,146 @@ theorem decodeArray_canonical (cursor next : Cursor) (value : Value)
               ByteArray.extract_append_extract_of_le _ (by omega) hle3,
               ByteArray.extract_append_extract_of_le _ (by omega) (by omega)]
 
+theorem decodeBlobElements_canonical (count : Nat) (cursor next : Cursor) (values : List PValue)
+    (h : decodeBlobElements count cursor = .ok (values, next)) :
+    next.data = cursor.data ∧ cursor.offset ≤ next.offset ∧ values.length = count ∧
+      BlobsForm values (cursor.data.extract cursor.offset next.offset) := by
+  induction count generalizing cursor values with
+  | zero =>
+    simp only [decodeBlobElements, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨rfl, Nat.le_refl _, rfl, extract_self _ _⟩
+  | succ count ih =>
+    simp only [decodeBlobElements, bind, Except.bind] at h
+    split at h
+    · contradiction
+    · rename_i _ r1 h1
+      split at h
+      · contradiction
+      · rename_i _ r2 h2
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨hd1, hle1, hblob, hf1⟩ := decodeBlobBody_canonical _ _ _ h1
+        obtain ⟨hd2, hle2, hlen, hf2⟩ := ih _ _ h2
+        rw [hd1] at hf2
+        refine ⟨by rw [hd2, hd1], by omega, by simp [hlen], _, _, ?_, hblob, hf1, hf2⟩
+        rw [ByteArray.extract_append_extract_of_le _ hle1 hle2]
+
+theorem decodeSparseEntries_canonical (datatype : UInt8) (fuel : Nat) (cursor next : Cursor)
+    (entries : List (UInt32 × PValue))
+    (h : decodeSparseEntries datatype fuel cursor = .ok (entries, next)) :
+    next.data = cursor.data ∧ cursor.offset ≤ next.offset ∧
+      SparseForm datatype entries (cursor.data.extract cursor.offset next.offset) := by
+  induction fuel generalizing cursor entries with
+  | zero => simp [decodeSparseEntries, throw, throwThe, MonadExceptOf.throw] at h
+  | succ fuel ih =>
+    simp only [decodeSparseEntries, bind, Except.bind] at h
+    split at h
+    · contradiction
+    · rename_i _ r1 h1
+      obtain ⟨hd1, hle1, hf1⟩ := Vlq.decodeUInt32_form _ _ _ h1
+      split at h
+      · rename_i hkey
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        rw [hkey] at hf1
+        exact ⟨hd1, hle1, hf1⟩
+      · rename_i hkey
+        split at h
+        · contradiction
+        · rename_i _ r2 h2
+          split at h
+          · contradiction
+          · rename_i _ r3 h3
+            simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨hd2, hle2, htype, hf2⟩ := decodePValueBody_canonical _ _ _ _ h2
+            obtain ⟨hd3, hle3, hf3⟩ := ih _ _ h3
+            rw [hd1] at hf2
+            rw [hd2, hd1] at hf3
+            refine ⟨by rw [hd3, hd2, hd1], by omega, _, _, _, ?_, hf1, hkey, htype, hf2, hf3⟩
+            rw [ByteArray.extract_append_extract_of_le _ hle1 hle2,
+              ByteArray.extract_append_extract_of_le _ (by omega) hle3]
+
+theorem decodeBlobArray_canonical (cursor next : Cursor) (value : Value)
+    (h : decodeBlobArray cursor = .ok (value, next)) :
+    next.data = cursor.data ∧ cursor.offset + 1 ≤ next.offset ∧
+      ∃ values countBytes body, value = .blobArray values ∧
+        cursor.data.extract cursor.offset next.offset =
+          cursor.data.extract cursor.offset (cursor.offset + 1) ++ bytes #[DataType.blob] ++
+            countBytes ++ body ∧
+        Vlq.UInt32Form (UInt32.ofNat values.length) countBytes ∧ values.length < 2 ^ 32 ∧
+        BlobsForm values body := by
+  simp only [decodeBlobArray, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ r1 h1
+    split at h
+    · contradiction
+    · rename_i _ r2 h2
+      split at h
+      · simp [throw, throwThe, MonadExceptOf.throw] at h
+      · rename_i hblob
+        simp only [ne_eq, Decidable.not_not] at hblob
+        split at h
+        · contradiction
+        · rename_i _ r3 h3
+          split at h
+          · contradiction
+          · rename_i _ r4 h4
+            simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            obtain ⟨-, -, hn1⟩ := readUInt8_extract _ _ _ h1
+            rw [hn1] at h2
+            obtain ⟨-, hx2, hn2⟩ := readUInt8_extract _ _ _ h2
+            rw [hn2] at h3
+            obtain ⟨hd3, hle3, hf3⟩ := Vlq.decodeUInt32_form _ _ _ h3
+            obtain ⟨hd4, hle4, hlen, hf4⟩ := decodeBlobElements_canonical _ _ _ _ h4
+            simp only at hx2 hd3 hle3 hf3
+            rw [hd3] at hf4
+            refine ⟨by rw [hd4, hd3], by omega, r4.fst,
+              cursor.data.extract (cursor.offset + 1 + 1) r3.snd.offset,
+              cursor.data.extract r3.snd.offset r4.snd.offset, rfl, ?_,
+              by rw [hlen, UInt32.ofNat_toNat]; exact hf3, by rw [hlen]; exact r3.fst.toNat_lt, hf4⟩
+            rw [← hblob, hx2,
+              ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
+              ByteArray.extract_append_extract_of_le _ (by omega) hle3,
+              ByteArray.extract_append_extract_of_le _ (by omega) hle4]
+
+theorem decodeSparse_canonical (cursor next : Cursor) (value : Value)
+    (h : decodeSparse cursor = .ok (value, next)) :
+    next.data = cursor.data ∧ cursor.offset + 1 ≤ next.offset ∧
+      ∃ datatype entries body, value = .sparse datatype entries ∧
+        cursor.data.extract cursor.offset next.offset =
+          cursor.data.extract cursor.offset (cursor.offset + 1) ++ bytes #[datatype] ++ body ∧
+        (datatype = DataType.blob ∨ datatype = DataType.wstring) ∧
+        SparseForm datatype entries body := by
+  simp only [decodeSparse, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ r1 h1
+    split at h
+    · contradiction
+    · rename_i _ r2 h2
+      split at h
+      · rename_i htype
+        split at h
+        · contradiction
+        · rename_i _ r3 h3
+          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨-, -, hn1⟩ := readUInt8_extract _ _ _ h1
+          rw [hn1] at h2
+          obtain ⟨-, hx2, hn2⟩ := readUInt8_extract _ _ _ h2
+          rw [hn2] at h3
+          obtain ⟨hd3, hle3, hf3⟩ := decodeSparseEntries_canonical _ _ _ _ _ h3
+          simp only at hx2 hd3 hle3 hf3
+          refine ⟨hd3, by omega, r2.fst, r3.fst,
+            cursor.data.extract (cursor.offset + 1 + 1) r3.snd.offset, rfl, ?_, htype, hf3⟩
+          rw [hx2, ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
+            ByteArray.extract_append_extract_of_le _ (by omega) hle3]
+      · simp [throw, throwThe, MonadExceptOf.throw] at h
+
 theorem decodeValue_canonical (cursor next : Cursor) (value : Value)
     (h : decodeValue cursor = .ok (value, next)) :
     next.data = cursor.data ∧ cursor.offset ≤ next.offset ∧
@@ -868,14 +1250,27 @@ theorem decodeValue_canonical (cursor next : Cursor) (value : Value)
     obtain ⟨-, hx1, -⟩ := readUInt8_extract _ _ _ h1
     split at h
     · rename_i hflags
-      obtain ⟨hd, hle, datatype, elements, countBytes, rfl, hext, hpos, hmod, hform, hlt⟩ :=
-        decodeArray_canonical _ _ _ h
-      refine ⟨hd, by omega, r1.fst, countBytes, hflags, ?_, hpos, hmod, hform, hlt⟩
-      rw [hext, ← hx1, bytes_pair]
-    · obtain ⟨⟨v, c⟩, he, hf⟩ := Except.map_eq_ok h
-      simp only [Prod.mk.injEq] at hf
-      obtain ⟨rfl, rfl⟩ := hf
-      exact decodePValue_canonical _ _ _ he
+      split at h
+      · contradiction
+      · split at h
+        · obtain ⟨hd, hle, values, countBytes, body, rfl, hext, hform, hlt, hbody⟩ :=
+            decodeBlobArray_canonical _ _ _ h
+          refine ⟨hd, by omega, r1.fst, countBytes, body, hflags, ?_, hform, hlt, hbody⟩
+          rw [hext, ← hx1, bytes_pair]
+        · obtain ⟨hd, hle, datatype, elements, countBytes, rfl, hext, hpos, hmod, hform, hlt⟩ :=
+            decodeArray_canonical _ _ _ h
+          refine ⟨hd, by omega, r1.fst, countBytes, hflags, ?_, hpos, hmod, hform, hlt⟩
+          rw [hext, ← hx1, bytes_pair]
+    · split at h
+      · rename_i hsparse
+        obtain ⟨hd, hle, datatype, entries, body, rfl, hext, htype, hbody⟩ :=
+          decodeSparse_canonical _ _ _ h
+        refine ⟨hd, by omega, body, ?_, htype, hbody⟩
+        rw [hext, ← hx1, hsparse, bytes_pair]
+      · obtain ⟨⟨v, c⟩, he, hf⟩ := Except.map_eq_ok h
+        simp only [Prod.mk.injEq] at hf
+        obtain ⟨rfl, rfl⟩ := hf
+        exact decodePValue_canonical _ _ _ he
 
 /-- The bytes a slot consumed: a struct header, or a value in an accepted form. -/
 def SlotForm : Sum UInt32 Value → ByteArray → Prop
@@ -1165,6 +1560,28 @@ theorem Value.form_encode (value : Value) (hfit : value.Fits) : value.Form value
     obtain ⟨hsize, hmod, hcount⟩ := hfit
     exact ⟨0x10, Vlq.encodeUInt32 (UInt32.ofNat (elements.size / arrayElementSize datatype)),
       .inl rfl, by simp [Value.encode], hsize, hmod, Vlq.uint32Form_encode _, hcount⟩
+  | blobArray values =>
+    obtain ⟨hcount, hvalues⟩ := hfit
+    refine ⟨0x10, Vlq.encodeUInt32 (UInt32.ofNat values.length), encodeBodies values, .inl rfl,
+      by simp [Value.encode], Vlq.uint32Form_encode _, hcount, ?_⟩
+    clear hcount
+    induction values with
+    | nil => rfl
+    | cons value rest ih =>
+      obtain ⟨hblob, hlen⟩ := hvalues value (by simp)
+      exact ⟨_, _, rfl, hblob, PValue.bodyForm_encodeBody value hlen,
+        ih (fun v hv => hvalues v (by simp [hv]))⟩
+  | sparse datatype entries =>
+    obtain ⟨htype, hentries⟩ := hfit
+    refine ⟨encodeSparseEntries entries, by simp [Value.encode], htype, ?_⟩
+    induction entries with
+    | nil => exact Vlq.uint32Form_encode 0
+    | cons entry rest ih =>
+      obtain ⟨key, value⟩ := entry
+      obtain ⟨hkey, hdt, hlen⟩ := hentries (key, value) (by simp)
+      exact ⟨_, _, _, by simp [encodeSparseEntries, ByteArray.append_assoc],
+        Vlq.uint32Form_encode key, hkey, hdt, PValue.bodyForm_encodeBody value hlen,
+        ih (fun e he => hentries e (by simp [he]))⟩
 
 theorem Item.form_encode (item : Item) (hfit : item.Fits) : item.Form item.encode := by
   rcases item with ⟨relationId, classId, classFlags, attributeId, attributeFlags⟩ | _ | ⟨id, value⟩ |
