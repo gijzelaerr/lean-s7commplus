@@ -12,6 +12,7 @@ transport:
     read DB START SIZE                 the bytes as hex
     write DB START HEX
     browse                             "number name" per data block
+    cpu-state                          RUN, STOP or UNKNOWN
     read-lids AREA LID...              the datatype and the value's bytes
     type-of AREA                       the type-info id of an access area
     type-info                          every type object and its members
@@ -92,7 +93,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | cpu-state | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
 
@@ -100,6 +101,7 @@ inductive Command where
   | read (db : UInt16) (start size : UInt32)
   | write (db : UInt16) (start : UInt32) (data : ByteArray)
   | browse
+  | cpuState
   | readLids (area : UInt32) (lids : List UInt32)
   | typeOf (area : UInt32)
   | typeInfo
@@ -135,6 +137,7 @@ def parseCommand : List String → Option Command
   | ["read", db, start, size] => do pure (.read (← parseDb db) (← parseOffset start) (← parseOffset size))
   | ["write", db, start, hex] => do pure (.write (← parseDb db) (← parseOffset start) (← parseHex hex))
   | ["browse"] => some .browse
+  | ["cpu-state"] => some .cpuState
   | "read-lids" :: area :: lids@(_ :: _) => do pure (.readLids (← parseId area) (← lids.mapM parseId))
   | ["type-of", area] => do pure (.typeOf (← parseId area))
   | ["type-info"] => some .typeInfo
@@ -181,6 +184,10 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
     let (session, blocks) ← PlcSession.listDataBlocks session
     for (_, name, number) in blocks do
       IO.println s!"{number} {name}"
+    pure session
+  | .cpuState => do
+    let (session, state) ← PlcSession.readCpuState session
+    IO.println state.name
     pure session
   | .readLids area lids => do
     let (session, value) ← PlcSession.readSymbolic session area lids

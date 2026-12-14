@@ -134,6 +134,9 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 
         browse = cli(port, "browse")
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"browse: {browse.stdout!r}")
+        # cpu-state: the emulator's theCPUexecUnit carries the operating-state struct (RUN).
+        state = cli(port, "cpu-state")
+        expect(state.returncode == 0 and state.stdout.strip() == "RUN", f"cpu-state: {state.stdout!r} {state.stderr!r}")
 
         if sessionkey:
             # Without --emulator the client expects a key-family-01 controller, which ends
@@ -219,6 +222,8 @@ def run_family00_checks() -> None:
         expect(written.returncode == 0 and written.stdout.split() == ["ok", "ok"], f"family 00: write-multi: {written.stdout!r} {written.stderr!r}")
         browse = cli(port, "browse")
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"family 00: browse: {browse.stdout!r}")
+        state = cli(port, "cpu-state")
+        expect(state.returncode == 0 and state.stdout.strip() == "RUN", f"family 00: cpu-state: {state.stdout!r} {state.stderr!r}")
 
         def controller(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
