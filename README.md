@@ -149,6 +149,17 @@ Implemented and proved so far:
   F-1 PN FW V1.8.4 (`fixtures/s7-1500-v1.8-block-properties.json`) seed the differential
   fuzzer against s7commplus's block-properties parser, and the CLI's `block-properties`
   reads them from the emulator.
+- **Device identification** (`LeanS7CommPlus.Identification`): the GetVarSubstreamed
+  replies TIA Portal reads for a CPU's identity, as the datatype and the value bytes
+  s7commplus's variable-reply parser returns; the PLC clock as a Timestamp in nanoseconds;
+  and the PROFINET I&M0 to I&M3 records (block type, length and version, then fixed-width
+  fields): order and serial number, hardware revision and firmware version from I&M0, the
+  plant designation, location, installation date and additional information from I&M1 to
+  I&M3. `decodeImRecord_encode` and `decodeImRecord_canonical`: an I&M record is read back
+  field by field and is the only input that decodes to it; `decodeIm0_encode`: so is an
+  I&M0's identification. The replies of a CPU 1512SP F-1 PN FW V1.8.4 and a refusal of a
+  CPU 1211C FW V4.5.2 are unit tests and seed the differential fuzzer against s7commplus's
+  identification parsers. There is no client operation yet.
 - **Alarm notifications** (`LeanS7CommPlus.Alarm`): a notification head without values
   and, when the next byte is not 0, the alarm subscription id, a reserved word, the return
   value `0x81` and the alarm objects as object trees. `decodeAlarmNotification_encode`:

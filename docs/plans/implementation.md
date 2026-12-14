@@ -1160,6 +1160,9 @@ Phase 1 is done: all four VLQ widths and complete frames.
 | `alarm.parse_alarm_notification` | lenient, lossy | a value list cut off at the frame's end; scalars with any flags byte, arrays with flags `0x20`, sparse arrays of any datatype; an object's attribute flags are not read; only alarm-class objects and named attributes are kept (before gijzelaerr/s7commplus#306 it also reported a change counter of 0 after a timestamp) |
 | `client._parse_cpu_state` | scanner | finds attribute tags anywhere in the bytes, also inside opaque data; never rejects a reply (before gijzelaerr/s7commplus#307 it took the state values only with flags 0x00) |
 | `block_properties.parse_block_properties` | scanner, lossy | finds the block by searching the bytes for `0xA1` and its relation id; steps over unknown elements byte by byte; stops at a value it cannot read and keeps what came before; values of another form are dropped (before gijzelaerr/s7commplus#307 it also read a relation's target bytes as elements) |
+| `identification.parse_variable_reply` | lenient | the zero byte before the PValue is optional; bytes after the PValue are unread; the value is read by `decode_pvalue_to_bytes` (above) |
+| `identification.parse_im0`, `parse_im1`, `parse_im2`, `parse_im3` | lossy | bytes after the record's fields are unread and the block length and version are not checked; text fields are decoded as ASCII (other bytes become U+FFFD) and stripped of spaces and zero bytes; I&M0's vendor id and the reserved fields after the firmware are dropped |
+| `identification.clock_from_reply` | lossy | nanoseconds are cut to microseconds |
 | `typeinfo`, `values` parsers | to classify | when their layer is ported (phases 2–3) |
 
   The recurring pattern is **silent truncation**: Python slices return short

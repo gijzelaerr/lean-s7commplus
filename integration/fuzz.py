@@ -2,8 +2,8 @@
 
 Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions,
 type-information vartype and varname lists, subscription and alarm notifications,
-EXPLORE replies of the CPU execution unit and of blocks (byte changes,
-truncation, extension), decodes each input with both, and counts the
+EXPLORE replies of the CPU execution unit and of blocks, the PLC clock and I&M records
+(byte changes, truncation, extension), decodes each input with both, and counts the
 outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
 the Lean decoders are stricter on purpose: out-of-range VLQs, a continuation flag on
@@ -19,6 +19,7 @@ document (zlib-compressed XML, not modelled).
 usage: fuzz.py [SEED]
 """
 
+import datetime
 import json
 import logging
 import os
@@ -36,6 +37,21 @@ from s7commplus.client import _parse_cpu_state
 from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
+from s7commplus.identification import (
+    _IM0_ORDER,
+    _IM0_SERIAL,
+    _IM1_FUNCTION,
+    _IM1_LOCATION,
+    _IM2_DATE,
+    _IM3_DESCRIPTOR,
+    _text,
+    clock_from_reply,
+    parse_im0,
+    parse_im1,
+    parse_im2,
+    parse_im3,
+    parse_variable_reply,
+)
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
 from s7commplus.protocol import DataType
 from s7commplus.subscription import parse_subscription_notification
@@ -62,7 +78,36 @@ PYTHON = {
     "alarm": lambda data, offset: alarm(data),
     "cpustate": lambda data, offset: cpu_state(data),
     "blockprops": lambda data, offset: block_properties(data),
+    "varreply": lambda data, offset: (lambda r: (f"{r[0]}/{r[1].hex()}", 0))(parse_variable_reply(data, "fuzz")),
+    "clock": lambda data, offset: (clock_microseconds(data), 0),
+    "im0": lambda data, offset: (im0(data), 0),
+    "im1": lambda data, offset: ("/".join(text.encode().hex() for text in parse_im1(data)), 0),
+    "im2": lambda data, offset: (parse_im2(data).encode().hex(), 0),
+    "im3": lambda data, offset: (parse_im3(data).encode().hex(), 0),
 }
+
+_SERIAL = b"S C-ABC123456789".hex()
+_IM0_RECORD = "002000380100002a" + b"6ES7 512-1SK01-0AB0 ".hex() + _SERIAL + "0003560108040000000000000101000e"
+IDENTIFICATION_REPLIES = (
+    "00000014003c" + _IM0_RECORD,
+    (
+        "00000014003c00210038010043505532202d205044202020202020202020202020202020202020202020202043505532202d204c4920"
+        "202020202020202020202020"
+    ),
+    "000000140016002200120100323032362d31312d32362031323a3331",
+    (
+        "00000014003c00230038010043505532202d2041492020202020202020202020202020202020202020202020202020202020"
+        "20202020202020202020202020202020"
+    ),
+    "000000150d" + b"PLC2-1500-V18".hex(),
+    "d7fd90b08089d3ff9c00",
+)
+CLOCK_REPLY = "00001018ecf4e152536000"
+
+# The text fields of each I&M kind, as (start, length) in the record: the Lean oracle prints
+# them raw, s7commplus decodes them as ASCII and strips spaces and zero bytes.
+IM_TEXT_FIELDS = {"im0": (_IM0_ORDER, _IM0_SERIAL), "im1": (_IM1_FUNCTION, _IM1_LOCATION), "im2": (_IM2_DATE,),
+                  "im3": (_IM3_DESCRIPTOR,)}
 
 # Vartype and varname lists of two s7-ground-truth types (Tests.lean, testTypeInfoLists).
 GT_SCRATCH_VARTYPES = "00d40200008009000000b861d3e8018ac008000000000a000000b3d89e43018ac019000000000b0000004fceac7c058ac008020002000c0000002a9e9064078ac008040004000d000000141e3c2a088ac008080008000e00000035967396308ac0080c000c000f000000a8af7114038ac008140014001000000044d5edab139ac008140016001600000016000000110000006842608b3e9ac0080a000c002c0000002c000000120000008e9569f60b8ac00844004400130000005146b3ab018ac0084800480014000000890571f9078ac0084a004a000000"
@@ -119,6 +164,29 @@ def cpu_state(payload: bytes) -> tuple[str, int]:
     """An EXPLORE(theCPUexecUnit) reply payload, read as get_cpu_state() reads it."""
     parse_or_raise_for_return_value(payload, "CPU state read")
     return _parse_cpu_state(payload), 0
+
+
+def clock_microseconds(payload: bytes) -> int:
+    """The PLC clock as clock_from_reply() reads it, in microseconds since 1970."""
+    delta = clock_from_reply(payload) - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
+
+
+def im0(record: bytes) -> str:
+    v = parse_im0(record)
+    assert v.order_number is not None and v.serial_number is not None
+    return f"{v.order_number.encode().hex()}/{v.serial_number.encode().hex()}/{v.hardware_revision}/{v.firmware}"
+
+
+def lean_im_texts(kind: str, line: str) -> str:
+    """Decode the raw text fields the Lean oracle prints as s7commplus does."""
+    parts = line.split(" ")
+    if parts[0] != "ok" or len(parts) != 3:
+        return line
+    fields = parts[1].split("/")
+    count = len(IM_TEXT_FIELDS[kind])
+    texts = [_text(bytes.fromhex(field), (0, len(field) // 2)).encode().hex() for field in fields[:count]]
+    return f"ok {'/'.join(texts + fields[count:])} {parts[2]}"
 
 
 def _texts(texts: dict[str, str]) -> str:
@@ -275,6 +343,14 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("cpustate", bytes.fromhex(hexed)))
     # EXPLORE replies of blocks of a CPU 1512SP F-1 PN FW V1.8.4 (fixtures/s7-1500-v1.8-block-properties.json),
     # each after its relation id.
+    # GetVarSubstreamed replies of a CPU 1512SP F-1 PN FW V1.8.4 to TIA Portal V21: the I&M
+    # records, the module name and the clock, and a refused read of a CPU 1211C FW V4.5.2
+    # (s7commplus tests/test_identification.py; the serial number is made up).
+    for hexed in IDENTIFICATION_REPLIES:
+        out.append(("varreply", bytes.fromhex(hexed)))
+    out.append(("clock", bytes.fromhex(CLOCK_REPLY)))
+    for kind, hexed in zip(("im0", "im1", "im2", "im3"), IDENTIFICATION_REPLIES[:4]):
+        out.append((kind, bytes.fromhex(hexed)[6:]))
     captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
     for reply in captured["replies"]:
         out.append(("blockprops", int(reply["relation_id"], 16).to_bytes(4, "big") + bytes.fromhex(reply["hex"])))
@@ -324,6 +400,8 @@ def main() -> None:
             lean_line = lean_varnames(lean_line)
         if kind == "blockprops":
             lean_line = lean_block_properties(lean_line, python_line)
+        if kind in IM_TEXT_FIELDS:
+            lean_line = lean_im_texts(kind, lean_line)
         if lean_line.startswith("ok") and python_line.startswith("ok"):
             outcome = "both-accept-equal" if lean_line == python_line else "accept-different"
             if outcome == "accept-different":
