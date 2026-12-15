@@ -2,7 +2,8 @@
 
 Prints the port on the first line, then serves until stdin closes. DB1 holds the
 bytes 0..15, DB7 four zero bytes. DB7 has an English and a German title and an
-English comment, and no IdentES document, so its block properties say its kind. The
+English comment, and no IdentES document, so its block properties say its kind. DB1's IdentES
+document says it is an instance DB of the FB Pump, with header fields. The
 program carries comment documents for DB1, DB7, an FB, a UDT and the I area (`DOCUMENTS`). The
 emulator refuses the I&M3 read, as a protected PLC refuses some before a login. With MAX_RESPONSE_PDU, the emulator splits every
 reply after the session setup into fragments of at most that many bytes. With
@@ -98,7 +99,12 @@ def main() -> None:
     numbers = [argument for argument in arguments if argument not in ("--sessionkey", "--family00")]
     max_response_pdu = int(numbers[0]) if numbers else None
     server = make_server(max_response_pdu, fingerprint) if sessionkey else S7CommPlusServer(max_response_pdu=max_response_pdu)
-    server.register_raw_db(1, bytearray(range(16)))
+    db1 = server.register_raw_db(1, bytearray(range(16)))
+    db1.ident_es = (
+        '<IdentES version="1.0"><CoreSubtype>DB</CoreSubtype>'
+        '<DatablockType type="IDBofFB" oftype="FB" ofname="Pump" ofnumber="60" />'
+        '<HeaderData Author="Gijs" Family="Tanks" Name="T1" Version="0.2" /><IsSystem>false</IsSystem></IdentES>'
+    )
     db7 = server.register_raw_db(7, bytearray(4))
     db7.titles = {1033: "Recipe data", 1031: "Rezeptdaten"}
     db7.comments = {1033: "Set by the HMI"}

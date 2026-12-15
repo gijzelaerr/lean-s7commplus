@@ -153,6 +153,29 @@ def comment_checks(port: int, sessionkey: bool) -> None:
     PLAIN_COMMENTS[:] = lines
 
 
+def ident_es_checks(port: int) -> None:
+    """block-properties with the dictionaries: the IdentES fields s7commplus block_properties() reads."""
+    client = Client()
+    client.connect("127.0.0.1", port=port, password=PASSWORD if KEYED else None)
+    try:
+        expected = {number: client.block_properties(number) for number in (1, 7)}
+    finally:
+        client.disconnect()
+    for number, props in expected.items():
+        lean = cli(port, "block-properties", f"0x8A0E{number:04X}", str(DICTIONARIES))
+        fields = dict(line.split(" ", 1) for line in lean.stdout.splitlines())
+        python = {
+            "author": props.author, "family": props.family, "user-defined-id": props.user_defined_id,
+            "version": props.version, "datablock-type": props.datablock_type,
+            "db-kind": None if props.db_kind is None else props.db_kind.value, "db-type-name": props.db_type_name,
+            "db-type-number": None if props.db_type_number is None else str(props.db_type_number),
+        }
+        mine = {key: fields.get(key) for key in python}
+        expect(lean.returncode == 0 and mine == python, f"block-properties DB{number} with IdentES agrees: {mine!r} {python!r}")
+    expect(expected[1].db_kind is not None and expected[1].db_kind.value == "instance" and expected[1].author == "Gijs",
+           f"DB1's IdentES decides its kind: {expected[1]!r}")
+
+
 def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
     global KEYED
     KEYED = sessionkey
@@ -301,6 +324,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         expect(mine.stdout.strip() == "01020304", f"Lean client reads the Python client's write: {mine.stdout!r}")
         expect(python_multi == lean_multi, f"Python db_read_multi agrees with read-multi: {python_multi!r}")
         comment_checks(port, sessionkey)
+        ident_es_checks(port)
         subscription_checks(port, sessionkey)
         alarm_checks(port)
     finally:

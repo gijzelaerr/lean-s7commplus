@@ -22,8 +22,9 @@ sent twice the first one counts. From them:
 
 An attribute of another form counts as absent. The block type comes from the object's
 ClassId. A data block's kind comes from its IdentES document whenever it has one; that
-document is zlib-compressed XML, which is not modelled here, so the kind is decided only
-for a data block without one, from its type info (`kindOfTypeInfo`).
+document is zlib-compressed XML with a preset dictionary, read in `LeanS7CommPlus.IdentEs`
+(`details`), so here the kind is decided only for a data block without one, from its type
+info (`kindOfTypeInfo`).
 
 Which ClassIds, attribute ids and type-info areas mean what is controller evidence, not a
 theorem: replies of S7-1500s on FW V1.8, V2.9 and V3.0 compared with TIA Portal (s7commplus

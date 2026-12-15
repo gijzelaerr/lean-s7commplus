@@ -1,5 +1,6 @@
 import LeanS7CommPlus.Multi
 import LeanS7CommPlus.ProgramComments
+import LeanS7CommPlus.IdentEs
 
 /-!
 # The commands both command-line clients run
@@ -119,7 +120,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | cpu-state | block-properties RID | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
@@ -129,7 +130,7 @@ inductive Command where
   | write (db : UInt16) (start : UInt32) (data : ByteArray)
   | browse
   | cpuState
-  | blockProperties (relationId : UInt32)
+  | blockProperties (relationId : UInt32) (dictionaries : Option String)
   | comments (dictionaries : String)
   | identify
   | clock
@@ -175,7 +176,8 @@ def parseCommand : List String → Option Command
   | ["write", db, start, hex] => do pure (.write (← parseDb db) (← parseOffset start) (← parseHex hex))
   | ["browse"] => some .browse
   | ["cpu-state"] => some .cpuState
-  | ["block-properties", rid] => do pure (.blockProperties (← parseId rid))
+  | ["block-properties", rid] => do pure (.blockProperties (← parseId rid) none)
+  | ["block-properties", rid, dictionaries] => do pure (.blockProperties (← parseId rid) (some dictionaries))
   | ["comments", dictionaries] => some (.comments dictionaries)
   | ["identify"] => some .identify
   | ["clock"] => some .clock
@@ -252,6 +254,17 @@ def readDictionaries (directory : System.FilePath) : IO (List ByteArray) := do
     let data ← IO.FS.readBinFile file
     pure ⟨(data.toList.reverse.dropWhile (· == 0x0a)).reverse.toArray⟩
 
+/-- `blockPropertiesLines` without the kind, then what the IdentES document adds: the
+    header fields, and for a data block its `DatablockType`, its kind and the FB or UDT it
+    copies. -/
+def blockDetailsLines (p : BlockProperties) (d : BlockDetails) : List String :=
+  let field (name : String) (value : Option String) := value.toList.map fun v => s!"{name} {escapeField v}"
+  (blockPropertiesLines p).filter (!·.startsWith "db-kind ") ++
+    field "author" d.author ++ field "family" d.family ++ field "user-defined-id" d.userDefinedId ++
+    field "version" d.version ++ field "datablock-type" d.dataBlockType ++
+    field "db-kind" (d.dataBlockKind.map (·.name)) ++ field "db-type-name" d.typeName ++
+    field "db-type-number" (d.typeNumber.map toString)
+
 /-- An I&M text field as s7commplus reads it: ASCII, other bytes as `?`, without the
     spaces and zero bytes around it. -/
 def imText (field : ByteArray) : String :=
@@ -305,10 +318,20 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
     let (session, state) ← PlcSession.readCpuState session
     IO.println state.name
     pure session
-  | .blockProperties relationId => do
+  | .blockProperties relationId none => do
     let (session, properties) ← PlcSession.readBlockProperties session relationId
     for line in blockPropertiesLines properties do
       IO.println line
+    pure session
+  | .blockProperties relationId (some directory) => do
+    let dictionaries ← readDictionaries directory
+    if dictionaries.isEmpty then throw <| IO.userError s!"no preset dictionaries in {directory}"
+    let (session, items) ← PlcSession.explore session relationId blockPropertyAttributes
+    match blockDetails dictionaries relationId items with
+    | .error message => throw <| IO.userError message
+    | .ok (properties, d) =>
+      for line in blockDetailsLines properties d do
+        IO.println line
     pure session
   | .comments directory => do
     let dictionaries ← readDictionaries directory

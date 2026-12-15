@@ -501,8 +501,14 @@ Module: `LeanS7CommPlus.BlockProperties`.
 The name, number, language,
 memory sizes, change and load times, titles and comments by language, type info and
 block type that TIA Portal shows for a block, from the object tree of an EXPLORE of the
-block, and a data block's kind from its type info when it has no IdentES document (that
-document is zlib-compressed XML and not modelled). `objectAttributes_block` and
+block, and a data block's kind from its type info when it has no IdentES document.
+`LeanS7CommPlus.IdentEs` reads that document with the preset dictionaries passed in at run
+time: the `HeaderData` fields and the `DatablockType` that decides a data block's kind
+(`kindOfDatablockType_shared`, `kindOfDatablockType_instance_iff`,
+`kindOfDatablockType_udt_iff`), with the type info deciding when it has none
+(`details_typeInfo`) and no kind for other blocks (`details_not_db`). The fuzz kind `identes`
+compares these fields with s7commplus for mutated documents, and the five captured replies
+below are read with s7commplus's dictionaries and compared field by field. `objectAttributes_block` and
 `directAttributes_nested`: the block's own attributes are read back and the objects
 inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff` and
 `kindOfTypeInfo_udt_iff` state when each kind is given. Five replies of a CPU 1512SP
