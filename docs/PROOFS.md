@@ -409,8 +409,15 @@ Checked against Python's
 V3 tag, and `ChainedMac.stateResume` the chaining of real S7-1200/1500 firmware.
 All three chaining dialects seal a fragmented response byte for byte as the Python
 emulator and verifier do. `stateResume_first_tag` and
-`sealFragments_stateResume_single`: the chain starts with the standard HMAC. The
-implementation is not proved equal to FIPS 180-4, and is not constant-time.
+`sealFragments_stateResume_single`: the chain starts with the standard HMAC.
+
+The structure is proved: `Hmac.sha256_eq` is RFC 2104's two nested hashes,
+`Hmac.xorPad_get!` the pads byte by byte, `Hmac.blockKey_short` and `Hmac.blockKey_long`
+the block key (zero-padded, or hashed first), and `Hmac.sha256_zero_extend` that zero
+bytes appended to a short key leave the MAC unchanged. The message padding is FIPS
+180-4's: `Sha256.zeroCount_spec` (the fewest zeros that fill the block),
+`Sha256.pad_prefix` and `Sha256.pad_length` (the big-endian bit count last). The
+compression function is not proved equal to FIPS 180-4, and is not constant-time.
 
 ### SessionKey sessions, wire layer
 
