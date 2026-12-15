@@ -42,7 +42,8 @@ a Lean server.
 Every theorem cited below, in [docs/PROOFS.md](docs/PROOFS.md) and in
 [docs/COMPLETENESS.md](docs/COMPLETENESS.md) is checked by `lake exe
 lean-s7commplus-axioms`, which also fails if any project theorem depends on an axiom
-beyond `propext`, `Classical.choice` and `Quot.sound` (no `sorry`).
+beyond `propext`, `Classical.choice` and `Quot.sound` (no `sorry`), or if a codec
+appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.md).
 
 | Area | Modules | Main theorems |
 | --- | --- | --- |
@@ -131,6 +132,7 @@ sessions; the plain CLI reports their SERVICE_TLS_ONLY refusal.
 ## Documentation
 
 - [docs/PROOFS.md](docs/PROOFS.md): the theorem catalogue, module by module.
+- [docs/COVERAGE.md](docs/COVERAGE.md): the proof gaps and trust boundaries, checked in CI.
 - [docs/COMPLETENESS.md](docs/COMPLETENESS.md): the completeness contract, a feature and
   assurance matrix and its gates.
 - [docs/plans/implementation.md](docs/plans/implementation.md): the phases, their results,

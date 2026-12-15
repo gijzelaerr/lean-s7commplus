@@ -10,8 +10,10 @@ owner's decisions.
 - `LeanS7CommPlus/`: the library. `LeanS7CommPlus.lean` imports every module.
 - `Tests.lean`: deterministic unit and fixture tests (`lean-s7commplus-tests`).
 - `AxiomAuditMain.lean`: fails if a project theorem depends on anything beyond
-  `propext`, `Classical.choice` and `Quot.sound`, or if the README cites a theorem
-  that does not exist (`lean-s7commplus-axioms`).
+  `propext`, `Classical.choice` and `Quot.sound`, if the README, `docs/PROOFS.md` or
+  `docs/COMPLETENESS.md` cites a theorem that does not exist, or if a codec (`decode*`,
+  `encode*`, `parse*`) appears in no theorem and is not listed in `docs/COVERAGE.md`
+  (`lean-s7commplus-axioms`).
 - `CliMain.lean`, `DecodeMain.lean`: the command-line client and the decoder oracle used by
   `integration/run.py` and `integration/fuzz.py`. The commands of both CLIs (this one and
   `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
