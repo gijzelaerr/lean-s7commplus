@@ -13,7 +13,8 @@ in the Python reference's representation:
 - `level`: a GetVarSubstreamed reply payload, as the protection level
   `_parse_protection_level_response` returns; CONSUMED is always 0.
 - `mode`: a ServerSessionVersion, as the legitimation exchange `extract_session_version_string`
-  and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.- `vartypes`: a vartype list (after its `0xAB` tag), as `LID:CRC:SDT:FLAGS:BITFLAGS` per
+  and `decide_legitimation_mode` pick (`legacy`, `new` or `none`); never `err`.
+- `vartypes`: a vartype list (after its `0xAB` tag), as `LID:CRC:SDT:FLAGS:BITFLAGS` per
   element (decimal, the fields s7commplus `parse_vartype_list` reads), joined by `;`;
 - `varnames`: a varname list (after its `0xAC` tag), as the hex of each name, joined by `,`.
 - `notification`: a subscription notification from its opcode, as
@@ -48,6 +49,15 @@ in the Python reference's representation:
   the LID count as a byte and the LIDs as UInt32, all big-endian), as the hex of
   `Subscription.encodeSubscriptionRequest`; `subdel`: an object id (UInt32) and a form byte
   (0 fixed, 1 VLQ), as the hex of `Subscription.encodeDeleteSubscription`.
+- `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
+  value, value list, error list), as `refused` for a request refused as a whole
+  (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
+  and the hex of the bytes `decode_pvalue_to_bytes` returns, or `-` for an item with an error;
+  CONSUMED is always 0.
+- `writereply`: an item count (a byte, at least 1) and a SetMultiVariables reply payload (return
+  value, error list), as `refused` for a request refused as a whole (`WriteReply.perItem`),
+  otherwise each item's error (`WriteReply.itemErrors`) joined by `,`: decimal, or `-` for an
+  item the PLC accepted; CONSUMED is always 0.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -277,6 +287,24 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       c.finish
       if form > 1 then throw (.invalidField 4 "form")
       pure (toHex (Subscription.encodeDeleteSubscription id (if form = 0 then .fixed else .vlq)), 0)
+    | "readreply" => do
+      let (count, c) ← cursor.readUInt8
+      if count = 0 then throw (.invalidField 0 "no items")
+      let (reply, _) ← decodeReadReply c
+      if reply.refused then pure ("refused", 0)
+      else
+        let results ← reply.results count.toNat
+        pure (",".intercalate (results.map fun
+          | .ok value => "v" ++ toHex (pythonValueRaw value)
+          | .error _ => "-"), 0)
+    | "writereply" => do
+      let (count, c) ← cursor.readUInt8
+      if count = 0 then throw (.invalidField 0 "no items")
+      let (reply, _) ← decodeWriteReply c
+      if !reply.perItem then pure ("refused", 0)
+      else
+        let errors ← reply.itemErrors count.toNat
+        pure (",".intercalate (errors.map fun error => error.elim "-" fun e => toString e.toNat), 0)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"
