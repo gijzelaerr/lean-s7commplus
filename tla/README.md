@@ -24,8 +24,7 @@ frames in flight, sessions that end and come back. TLC checks them in CI
   restored with the live ones. A subscription that `resubscribe()` could not restore was lost
   once the next session ended with other subscriptions live. `ResubscribeBug.cfg` keeps the old
   behaviour (`KeepPending = FALSE`). Fixed in gijzelaerr/s7commplus-python#317. The Lean
-  `SubscriptionRegistry.Registry.clear` mirrors s7commplus and follows once the fuzzer's
-  s7commplus pin includes the fix.
+  `SubscriptionRegistry.Registry.clear` mirrors s7commplus and was fixed the same way.
 
 ## Assumptions
 

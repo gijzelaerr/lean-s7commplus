@@ -55,7 +55,7 @@ jobs:
       # CreateObject replies carrying the IntegrityId after the body, from #294. Pinned here
       # to the merge commit of #307 on master, which fixes three decoding bugs this
       # fuzzer found: re-pin to a release once out.
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@417562bae54fa0d720e7b9d81e854b4dd0de1986"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@db571f54df2a32619a06329e76def93c6aa4e28f"
       - name: Lean client against the Python emulator
         run: python integration/run.py
       - name: Differential fuzzer against the Python decoders
@@ -90,7 +90,7 @@ jobs:
       # does, from gijzelaerr/s7commplus#284 (merged, unreleased), and sends a real PLC's reply
       # IntegrityIds from gijzelaerr/s7commplus#288; pinned to the merge
       # commit of gijzelaerr/s7commplus#307 like the job above (re-pin to a release once out).
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@417562bae54fa0d720e7b9d81e854b4dd0de1986" cryptography
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@db571f54df2a32619a06329e76def93c6aa4e28f" cryptography
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py

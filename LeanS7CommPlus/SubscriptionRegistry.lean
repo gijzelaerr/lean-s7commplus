@@ -13,8 +13,9 @@ What a client does with the data notifications of its subscriptions, as s7commpl
   the credits but one, the client must send a new credit limit;
 - `pop` takes the oldest queued notification, `diagnostics` reports the queue and the
   counters, `unregister` deletes a subscription and `clear` forgets every subscription
-  (after a lost session), remembering the live ones, with their variables and cycle, for
-  `resubscribe` (`Client.resubscribe`).
+  (after a lost session), adding the live ones, with their variables and cycle, to those
+  still waiting for `resubscribe` (`Client.resubscribe`); `markRestored` takes the first
+  waiting one with that id (ids are per session, so two can share one).
 
 Of a notification the routing reads its subscription, change counter, sequence number and
 credit tick (`Note`); the message travels with it and is decoded by `decodeNotification`
@@ -148,7 +149,7 @@ def Registry.unregister (registry : Registry) (id : Nat) : Registry :=
 
 def Registry.clear (registry : Registry) : Registry :=
   { states := [], orphans := [], retired := [], unmatched := registry.unmatched,
-    restorable := if registry.states.isEmpty then registry.restorable else
+    restorable := registry.restorable ++
       registry.states.map fun (id, state) =>
         { subscriptionId := id, changeCounter := state.changeCounter, creditLimit := state.creditLimit,
           creditStep := state.creditStep, queueSize := state.queueSize, variables := state.variables,
@@ -186,7 +187,7 @@ def Registry.diagnostics (registry : Registry) (id : Nat) : Option (Nat × Nat �
   (registry.find? id).map fun state => (state.queue.length, state.dropped, state.missed)
 
 def Registry.markRestored (registry : Registry) (id : Nat) : Registry :=
-  { registry with restorable := registry.restorable.filter (·.subscriptionId != id) }
+  { registry with restorable := registry.restorable.eraseP (·.subscriptionId == id) }
 
 /-! ## Scripts, as the fuzzer runs them -/
 
