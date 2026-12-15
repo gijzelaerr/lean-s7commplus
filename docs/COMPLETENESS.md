@@ -55,6 +55,10 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
 - read the CPU's identification (the I&M0 to I&M3 records and the module name, a refused
   read left out) and its clock (GetVarSubstreamed of objects 49 and 50,
   `PlcSession.readIdentification`, `PlcSession.readClock`);
+- read the comments typed in TIA Portal on data block members and process-area tags, as
+  s7commplus `get_comments()` resolves them, with the LGPL preset dictionaries passed in at run
+  time (one EXPLORE of the program, `Comments.collect`; the CLI's `comments`); also in
+  SessionKey sessions, which s7commplus does not explore for comments;
 - renew the SessionKey;
 - close.
 
@@ -67,9 +71,7 @@ decisions for the owner, not unfinished work:
 - subscriptions and alarms over TLS, changing a subscription, acknowledging an alarm, and the
   interpolation of an alarm text's `@N%fmt@` tokens, which s7commplus does with Python's `%`
   formatting (the Lean records keep the raw texts and the associated values);
-- reading comments from a controller (`get_comments()`: the resolution is in
-  `LeanS7CommPlus.CommentResolution`, the client does not explore for it yet) and a block's
-  IdentES document (the inflate, XML reading and block interfaces they need are in `LeanS7CommPlus.Inflate`,
+- a block's IdentES document (the inflate, XML reading and block interfaces they need are in `LeanS7CommPlus.Inflate`,
   `LeanS7CommPlus.Xml`, `LeanS7CommPlus.Comments` and `LeanS7CommPlus.BlockInterface`), and the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;

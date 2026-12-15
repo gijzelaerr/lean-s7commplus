@@ -103,7 +103,7 @@ Module: `LeanS7CommPlus.Tree`.
 
 Objects, attributes, relations, fixed-size
 arrays, arrays of BLOBs (flags `0x10`), sparse BLOB and WSTRING arrays (flags `0x40`, a
-nonzero key per entry and a closing key 0) and nested structs, read as a flat item sequence with a stack.
+nonzero key per entry, no key twice, and a closing key 0) and nested structs, read as a flat item sequence with a stack.
 `decodeValue_encode` and `decodeTree_encode`: any well-nested tree, inside arbitrary
 surrounding bytes, decodes to exactly its items. `decodeTree_canonical`: an accepted
 tree is a well-nested item sequence that closes the outermost object (`Closes [] items`),
@@ -318,7 +318,7 @@ Modules: `LeanS7CommPlus.Xml`, `LeanS7CommPlus.Comments`. `Xml.document` reads t
 documents controllers send (comments, interfaces, IdentES) into the tree Python's
 `ElementTree.fromstring` gives: tags, attributes in order, `text` and `tail`. It follows
 expat's line-end, attribute-value and reference rules and refuses what the controller
-documents do not use (namespaces, processing instructions, a document type declaration,
+documents do not use (namespaces, processing instructions, a document type declaration with more than a name,
 names outside ASCII). `Xml.references_escape`: escaping a string and reading its
 references back gives the string. `Xml.attributes_nodup`: the attributes of an element
 have distinct names. `Xml.normalizeNewlines_noCR`: no carriage return survives line-end
@@ -377,6 +377,30 @@ documents and small limits), collects them as `CommentCollector.add()` would and
 resolved comments, the languages and `find()` and `languages()` answers with s7commplus. The
 generator mutates only with ASCII tokens: a block whose interface the Lean XML reader refuses
 (a name outside ASCII) is left out, which changes the result.
+
+### Comments of the program
+
+Module: `LeanS7CommPlus.ProgramComments`. `Comments.collect` is s7commplus
+`collect_comments()`: it reads the objects of the program's EXPLORE reply breadth first, as
+`CommentCollector.add()` takes them from its queue (`Comments.breadthFirst_prefix`), keeps
+every process area and every named data block, FB and UDT (`Comments.candidate_unnamed`), the
+data blocks in the DB area as the names to resolve from (`Comments.candidate_root`), inflates
+the documents of their name, interface and comment attributes with the preset dictionaries
+passed in at run time, and resolves them with `Comments.resolve`. Names are read as `add()`
+reads them, UTF-16BE with Python's replacement characters when they hold a zero byte
+(`Comments.utf16be_pair`, `Comments.utf16be_odd`), and attributes keep the last of two with
+the same id (`Comments.setAttribute_keys_nodup`). The CLI's `comments ZLIB_DICTS_DIR` explores
+the program and prints every comment.
+
+The fuzz kind `commentobjects` builds EXPLORE replies of nested blocks, areas and other
+objects with names in WSTRINGs and in UTF-16 or Latin-1 BLOBs and documents in BLOBs and
+sparse BLOB arrays, mutates them, and compares the objects `add()` takes with s7commplus.
+Where s7commplus is lenient the Lean reader refuses: an unknown object element, an object
+cut short, objects that do not start right after the return value. `integration/run.py`
+compares the CLI's `comments` with `get_comments()` against the emulator with documents for a
+DB with a UDT member and an inline Struct, an instance DB, an FB, a UDT and the I area, in
+whole and split replies, and in SessionKey sessions (which s7commplus does not explore for
+comments) with the same result.
 
 ### Typed tag writes
 
