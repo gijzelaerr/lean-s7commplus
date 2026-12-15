@@ -91,6 +91,15 @@ in the Python reference's representation:
 - `xml`: a UTF-8 document, as the root element `(TAG,NAME=VALUE,...,TEXT,CHILD,...,TAIL)`
   with every string in hex of its UTF-8, `TEXT` and `TAIL` `-` when absent or `t` and the hex
   (`Xml.document`, Python's `ElementTree.fromstring`); CONSUMED is always 0.
+- `resolve`: the comment limit (UInt32), the depth limit (UInt8), a record count (UInt8) and
+  records, each a kind (UInt8: 0 a data block, 1 another block, 2 a process area) then for a
+  block its name, interface and `LineComm` documents, for an area its index into
+  `Comments.areaNames` and its `IntfDescTag` and `TagLineComm` documents (each a UInt16 length
+  and UTF-8, empty when absent); then a query count (UInt8) and queries (a name and a
+  language, empty for none). The comments as `NAME=LANG:TEXT,...` joined by `;`, `|`, the
+  languages, `|`, for each query the text `find` gives (or `-`) `/` the texts by language,
+  joined by `,`, all strings in hex (`Comments.resolve`, s7commplus `CommentCollector`);
+  CONSUMED is always 0.
 - `interface`: the member limit (UInt16), the depth limit (UInt8) and a UTF-8
   `<BlockInterface>` document, as `[MEMBER...];SOURCE;KIND;REFERENCES` with each member
   `(NAME:TYPE:LID:OFFSET:RID:SECTION:ID:REFERENCED,FIELD,...)`, strings in hex, absent ones
@@ -394,6 +403,73 @@ def readUtf8 (data : ByteArray) : Except DecodeError String :=
   | some t => pure t
   | none => throw (.invalidField 0 "not UTF-8")
 
+/-- A UInt16 length and that many bytes of UTF-8. -/
+def readStr16 (data : ByteArray) (pos : Nat) : Except DecodeError (String × Nat) := do
+  if pos + 2 > data.size then throw (.invalidField pos "string length")
+  let n := (data.get! pos).toNat * 256 + (data.get! (pos + 1)).toNat
+  if pos + 2 + n > data.size then throw (.invalidField pos "string")
+  let text ← readUtf8 (data.extract (pos + 2) (pos + 2 + n))
+  pure (text, pos + 2 + n)
+
+def textsText (texts : Comments.Texts) : String :=
+  ",".intercalate (texts.map fun (l, t) => strHex l ++ ":" ++ strHex t)
+
+/-- The `resolve` input: limits, blocks and areas as `add` would collect them, and queries. -/
+def resolveLine (data : ByteArray) : Except DecodeError String := do
+  if data.size < 6 then throw (.invalidField 0 "limits")
+  let maxComments := (data.get! 0).toNat * 0x1000000 + (data.get! 1).toNat * 0x10000 +
+    (data.get! 2).toNat * 0x100 + (data.get! 3).toNat
+  let maxDepth := (data.get! 4).toNat
+  let count := (data.get! 5).toNat
+  let mut pos := 6
+  let mut roots : List (String × Unit) := []
+  let mut blocks : List (String × Comments.BlockComments) := []
+  let mut areas : List (String × Comments.BlockComments) := []
+  let opt := fun (t : String) => if t.isEmpty then none else some t
+  for _ in [0:count] do
+    if pos ≥ data.size then throw (.invalidField pos "record")
+    let kind := (data.get! pos).toNat
+    pos := pos + 1
+    if kind ≤ 1 then
+      let (name, p) ← readStr16 data pos
+      let (iface, p) ← readStr16 data p
+      let (lc, p) ← readStr16 data p
+      pos := p
+      if name.isEmpty then continue
+      if kind == 0 then roots := Comments.dictSet roots name ()
+      if iface.isEmpty && lc.isEmpty then continue
+      match Comments.forBlock (opt iface) (opt lc) with
+      | .ok b => blocks := Comments.dictSet blocks name b
+      | .error _ => pure ()
+    else if kind == 2 then
+      if pos ≥ data.size then throw (.invalidField pos "area")
+      let idx := (data.get! pos).toNat
+      let (tags, p) ← readStr16 data (pos + 1)
+      let (tlc, p) ← readStr16 data p
+      pos := p
+      let some areaName := Comments.areaNames[idx]? | throw (.invalidField pos "area index")
+      if tags.isEmpty && tlc.isEmpty then continue
+      match Comments.forArea (opt tags) (opt tlc) with
+      | .ok a => areas := Comments.dictSet areas areaName a
+      | .error _ => pure ()
+    else throw (.invalidField pos "record kind")
+  if pos ≥ data.size then throw (.invalidField pos "queries")
+  let queryCount := (data.get! pos).toNat
+  pos := pos + 1
+  let mut queries : List (String × Option String) := []
+  for _ in [0:queryCount] do
+    let (name, p) ← readStr16 data pos
+    let (language, p) ← readStr16 data p
+    pos := p
+    queries := queries ++ [(name, opt language)]
+  match Comments.resolve { maxComments, maxDepth } blocks (roots.map (·.1)) areas with
+  | .error _ => throw (.invalidField 0 "comments do not resolve")
+  | .ok r =>
+    let entries := ";".intercalate (r.entries.map fun (n, t) => strHex n ++ "=" ++ textsText t)
+    let answers := ",".intercalate (queries.map fun (n, l) =>
+      ((r.find n l).map strHex).getD "-" ++ "/" ++ textsText (r.textsOf n))
+    pure (entries ++ "|" ++ ",".intercalate (r.languages.map strHex) ++ "|" ++ answers)
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -465,6 +541,9 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "xml" => do
       let e ← readDocument data
       pure (xmlText e, 0)
+    | "resolve" => do
+      let text ← resolveLine data
+      pure (if text.isEmpty then "none" else text, 0)
     | "interface" => do
       let (maxMembers, c) ← cursor.readUInt16BE
       let (maxDepth, _) ← c.readUInt8

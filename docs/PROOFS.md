@@ -358,6 +358,26 @@ inflated with s7commplus's dictionaries at run time) and resolves the 56 `LineCo
 those blocks: all equal. Where Python accepts digits or white space outside ASCII, the Lean
 reader refuses the number or the path segment.
 
+### Comments on variable names
+
+Module: `LeanS7CommPlus.CommentResolution`. `Comments.resolve` resolves the `LineComm` and
+`TagLineComm` comments of the collected blocks and process areas onto `browse()` names, as
+s7commplus `CommentCollector.resolve()` and `_Resolver` do: a member typed with a UDT or FB
+takes that block's comments, a DB those of the FB or UDT it copies, a block's own comments
+win language by language, blocks are resolved once, a block on the way down is not entered
+again, and the comment and depth limits raise where Python raises. `Resolved.find` is
+`Comments.find()`: a name falls back to the array it is an element of and to its field in
+every element, dropping the fewest and innermost indexes first
+(`Comments.splitIndexes_example`). Comment maps keep Python's dict order and unique keys
+(`Comments.dictSet_keys_nodup`).
+
+The fuzz kind `resolve` builds small programs (UDTs typed with each other, arrays of UDTs,
+inline Structs, an instance DB of an FB, a process area with a UDT-typed tag, mutated
+documents and small limits), collects them as `CommentCollector.add()` would and compares the
+resolved comments, the languages and `find()` and `languages()` answers with s7commplus. The
+generator mutates only with ASCII tokens: a block whose interface the Lean XML reader refuses
+(a name outside ASCII) is left out, which changes the result.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.
