@@ -143,6 +143,8 @@ sessions; the plain CLI reports their SERVICE_TLS_ONLY refusal.
   assurance matrix and its gates.
 - [docs/plans/implementation.md](docs/plans/implementation.md): the phases, their results,
   hardware evidence and the owner's decisions.
+- [docs/plans/coverage.md](docs/plans/coverage.md): the plan to full coverage of the protocol and
+  its implementations, with the owner's decisions.
 - [docs/releases/](docs/releases/): release notes.
 
 ## Relation to other projects

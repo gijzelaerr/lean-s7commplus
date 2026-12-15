@@ -1,0 +1,124 @@
+# Plan: full coverage of S7CommPlus
+
+Status (2026-12-15): the owner decided all five questions below. Phase 1 is done (#80:
+the axiom audit's codec coverage check and [COVERAGE.md](../COVERAGE.md)). Phase 2 has
+started (#80: the identification replies, `decodeName` and five other codecs; #81: the
+batch loops in a pure trace, `MultiAssurance`). Phase 3 has started (#73: the conformance
+corpus; #82: read and write replies in the differential fuzzer and the corpus).
+
+## What 100% means
+
+Decision 1 accepts this definition. Coverage is complete when all four hold:
+
+1. **Surface.** Every message, structure and exchange that the Python client (the
+   reference, and a superset of the ports) sends or parses has a Lean model, or is out of
+   scope by decision 2.
+2. **Proof.** Every Lean decoder has a round-trip theorem plus a canonical-form,
+   proved-leniency or lossy characterisation; every encoder the client uses is byte-equal
+   to Python on the corpus; every state machine has its safety theorems. Nothing depends
+   on `sorry`, and the axiom audit allows only `propext`, `Classical.choice` and
+   `Quot.sound`.
+3. **Implementation.** The Lean client's IO is proved to send exactly the planned request
+   sequence through the proved state machines (lean-s7's `IOPlan` pattern). Every other
+   implementation (s7commplus-python and the C, Go, Rust and Java ports) runs the
+   Lean-generated conformance corpus and the differential fuzzer for every decoder kind in
+   CI.
+4. **Named trust boundaries.** What is not proved is listed by name with its evidence:
+   controller facts (captures), crypto primitives' equality to their standards (known-answer
+   vectors) and the TCP and TLS libraries.
+
+Hardware gates (H2 to H4 in [COMPLETENESS.md](../COMPLETENESS.md)) are evidence, not
+proof, and stay outside this definition.
+
+## Gaps: proofs missing in existing modules
+
+| Gap | What to prove | Size |
+| --- | --- | --- |
+| `decodeVariableReply`, `decodeClockReply`, `decodeName` | Canonical forms and which input picks which reading | done (#80) |
+| `Multi` batch loops | They send exactly the planned requests and map replies back one per item | done (#81) |
+| Tag-name resolution (`Symbols`, `parseName`) | For every leaf of a type tree, resolving its printed name gives its LID path; distinct leaves get distinct names | 2 PRs |
+| AES-128, AES-256-CBC, PRESENT-80 | Decrypt after encrypt is the identity; CBC and PKCS#7 padding inverse; key schedule sizes | 1 to 2 PRs |
+| SHA-1, SHA-256, HMAC | HMAC equals the RFC 2104 definition; padding is FIPS 180-4's | 1 PR |
+| Blob assembly | The 180-byte blob is the documented layout of its parts; header fields round-trip | 1 PR |
+| SystemEvent between fragments | Reassembly skips a SystemEvent anywhere in a fragment run | 1 PR |
+| Curve ladder, GF(2^128) checksum | The ladder step agrees with the affine group law on the 160-bit curve; the checksum is GF multiplication | 2 PRs, hardest item |
+
+Decision 3: structural properties only. Equality of SHA, AES and PRESENT to their FIPS
+or published definitions stays a known-answer trust boundary. `native_decide` and
+`bv_decide` stay out: they add `Lean.ofReduceBool`, which the audit refuses.
+
+## Gaps: protocol surface not modelled
+
+Decision 2: model everything the ports ship. Out of scope: a Lean server or emulator,
+and block upload and download (not implemented in Python either).
+
+| Python operation | Lean today | What it takes | Size |
+| --- | --- | --- | --- |
+| `write_tag`, `write_value` typed forms | The caller passes the PValue type | The datatype to PValue table; the chosen form encodes the software datatype | 1 PR |
+| `protection_level`, session info getters, `device_info` | Partly (#61) | Decoders for the SetupSession reply attributes, with canonical theorems | 1 to 2 PRs |
+| `read_area`, `write_area` | Data blocks only | Area ids in the item address | 1 PR |
+| `set_plc_time`, `set_plc_operating_state`, `request_operating_state` | None | Request encoders byte-equal to Python, reply decoders with theorems, behind an explicit flag | 2 PRs |
+| Subscriptions as client operations, `resubscribe` | Payloads and notifications only | Subscription state (credit, sequence numbers, resubscribe after reconnect); see TLA+ | 2 to 3 PRs |
+| Alarm subscriptions, `read_alarms`, alarm texts | Notifications only | Alarm subscription payloads, the `read_alarms` EXPLORE, text decoding | 2 PRs |
+| `get_comments`, `explore_xml`, IdentES, `program_objects` | None | zlib inflate with preset dictionaries in Lean (dictionaries loaded at runtime: LGPL), then LineComm and XML extraction | 3 PRs |
+| `reconnect`, `auto_reconnect`, `refresh_caches_if_program_changed` | None | Client lifecycle model; TLA+ | 1 to 2 PRs |
+| PLCSIM key family 03 | None | AES-GCM, P-256, 216 and 284-byte blobs (s7commplus-rust #9 is the template) | 3 PRs |
+| Legacy S7-1500 FW V1.8 option | Connects only | The other request and reply variants it changes | 1 PR |
+| EXPLORE elements A5 to AA, VLQ-element arrays, packed structs | None | Waits for a capture that contains them | blocked |
+
+## Gaps: implementations
+
+**The Lean client.** Write the client operations once over any monad, as lean-s7's
+`IOPlan` and this repository's `Multi` do, and prove per public operation that the frames
+sent are the pure encoders' output in order (through `Session.send_spec` and
+`Session.sendKeyed_spec`), that every reply byte goes through a proved decoder and an
+error stops the operation without a further send, and that a batch's results are
+`readBatch_one_per_item`'s. Then the same for the `tls/` record framing. About 4 PRs.
+
+**Python and the ports.** Run `conformance.py check-python` in s7commplus-python's CI and
+pin the ports to the merged corpus; fuzz every decoder kind (frames, fragments, headers
+and requests are in the corpus but not the fuzzer); extend the corpus from decoders to
+encoders (request bytes for every operation) and to session traces; add a corpus entry
+for every operation phase 4 models.
+
+## Lean and TLA+
+
+Lean stays the main tool: almost everything proved is about bytes, which TLA+ cannot
+state usefully, and the proved code is the client that runs on controllers. Decision 4
+adds TLA+ specs in `tla/` of this repository for behaviour with concurrency
+or time, checked by TLC in CI:
+
+| Behaviour | Property |
+| --- | --- |
+| Async client request lock and reconnect | No reply reaches the wrong task; no request runs on a closed session; waiting tasks finish or fail |
+| SessionKey renewal with requests in flight | No request is sealed with a key the PLC no longer accepts; counters never repeat across the switch |
+| Subscriptions: credit ticks, sequence numbers, resubscribe | No notification is lost or duplicated unreported; resubscribe restores every active subscription once |
+| Session lifecycle: connect, legitimate, renew, reconnect, close | Every path ends closed or ready; a failed legitimation never leaves a session legitimated |
+| IntegrityId counters across a 16-bit sequence wrap | The reply id rule holds after the wrap |
+
+A spec checks a design, not code: trace validation ties it to the implementations, with
+s7commplus-python's tests logging their session events and TLC checking each log is a
+behaviour of the spec.
+
+## Phases
+
+1. **Measure it.** Done (#80).
+2. **Close proof gaps in existing modules** (about 7 PRs): the gap table above, curve and
+   GF(2^128) last.
+3. **Hold every implementation to the model** (about 4 PRs, across repositories).
+4. **Model the missing surface** (about 12 PRs), in the order of the surface table.
+5. **Prove the Lean client's IO** (about 4 PRs).
+6. **TLA+ for concurrency and time** (about 3 PRs), in parallel with phases 4 and 5.
+7. **Declare the boundary.** COMPLETENESS.md: every row proved, or a named trust boundary
+   with its evidence. That is the 100% point.
+
+## Decisions
+
+1. **Definition of 100%.** The four parts above; hardware gates separate.
+2. **Scope.** Everything the ports ship, including subscriptions and alarms as client
+   operations, comments and XML with a Lean inflate, CPU control and the clock, PLCSIM
+   family 03 and the V1.8 option. Out: a server and block upload and download.
+3. **Crypto.** Structural proofs only; the three-axiom audit stays, without `bv_decide`.
+4. **TLA+.** Yes, in `tla/` of this repository, TLC in CI, trace validation from
+   s7commplus-python's tests.
+5. **This plan in the repository.** Yes, this file.
