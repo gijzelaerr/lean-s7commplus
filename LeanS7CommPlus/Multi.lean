@@ -24,7 +24,9 @@ namespace LeanS7CommPlus
 
 open LeanS7
 
-private def orThrow [Repr ε] (label : String) (result : Except ε α) : IO α :=
+/-- The value of `result`, or `label` and the error thrown in `m`. -/
+def orThrow {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {ε α : Type} [Repr ε]
+    (label : String) (result : Except ε α) : m α :=
   match result with
   | .ok value => pure value
   | .error error => throw <| IO.userError s!"{label}: {reprStr error}"
@@ -44,21 +46,33 @@ def planWrites (limits : BatchLimits) (overhead : Nat) (form : QualifierForm)
   (planRequests limits overhead (fun chunk => ((build chunk).encode none).size) items).map
     (·.map build)
 
+/-- The planned requests, or the planner's message thrown in `m`. -/
+def planOrThrow {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {ρ : Type}
+    (plan : Except String (List ρ)) : m (List ρ) :=
+  match plan with
+  | .ok requests => pure requests
+  | .error message => throw <| IO.userError message
+
+/-- Send `requests` one after the other, each once and in order, and collect each reply
+    with the number of items its request held. -/
+def readEach {m : Type → Type} [Monad m] {σ : Type} (exchange : σ → ReadRequest → m (σ × ReadReply)) :
+    σ → List ReadRequest → m (σ × List (Nat × ReadReply))
+  | state, [] => pure (state, [])
+  | state, request :: rest => do
+    let (state, reply) ← exchange state request
+    let (state, replies) ← readEach exchange state rest
+    pure (state, (request.addresses.length, reply) :: replies)
+
 /-- Read `addresses` in as few requests as `limits` allow, with `exchange` sending one
-    GetMultiVariables request and decoding its reply. -/
-def readBatchWith {σ : Type} (state : σ) (exchange : σ → ReadRequest → IO (σ × ReadReply))
+    GetMultiVariables request and decoding its reply. It runs in any monad that can
+    throw an `IO.Error`: `IO` for the clients, a pure trace for the theorems below. -/
+def readBatchWith {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {σ : Type} (state : σ)
+    (exchange : σ → ReadRequest → m (σ × ReadReply))
     (limits : BatchLimits) (overhead : Nat) (form : QualifierForm) (addresses : List ItemAddress) :
-    IO (σ × List ItemResult) := do
-  let requests ← match planReads limits overhead form addresses with
-    | .ok requests => pure requests
-    | .error message => throw <| IO.userError message
-  let mut state := state
-  let mut replies : Array (Nat × ReadReply) := #[]
-  for request in requests do
-    let (next, reply) ← exchange state request
-    state := next
-    replies := replies.push (request.addresses.length, reply)
-  pure (state, ← orThrow "read results" (batchReadResults replies.toList))
+    m (σ × List ItemResult) := do
+  let requests ← planOrThrow (planReads limits overhead form addresses)
+  let (state, replies) ← readEach exchange state requests
+  pure (state, ← orThrow "read results" (batchReadResults replies))
 
 /-- The message for a batch write that `error` stopped after `answered` of `total` items,
     with `count` items in the request in flight (s7commplus `_write_interrupted`). -/
@@ -69,29 +83,36 @@ def writeInterrupted (answered count total : Nat) (error : IO.Error) : String :=
   s!"Write interrupted after {answered} of {total} items were answered: items " ++
     s!"{answered + 1}-{answered + count} may or may not have been written{notSent} ({error})"
 
-/-- Write `items` in as few requests as `limits` allow, with `exchange` sending one
-    SetMultiVariables request and decoding its reply. -/
-def writeBatchWith {σ : Type} (state : σ) (exchange : σ → WriteRequest → IO (σ × WriteReply))
-    (limits : BatchLimits) (overhead : Nat) (form : QualifierForm)
-    (items : List (ItemAddress × Value)) : IO (σ × List (Option UInt64)) := do
-  let requests ← match planWrites limits overhead form items with
-    | .ok requests => pure requests
-    | .error message => throw <| IO.userError message
-  let mut state := state
-  let mut replies : Array (Nat × WriteReply) := #[]
-  let mut answered := 0
-  for request in requests do
+/-- Send `requests` one after the other, each once and in order, checking each reply's
+    item errors before the next request. A failure before any item was answered is
+    rethrown; a later one becomes `writeInterrupted`'s message. -/
+def writeEach {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {σ : Type}
+    (exchange : σ → WriteRequest → m (σ × WriteReply)) (total : Nat) :
+    σ → Nat → List WriteRequest → m (σ × List (Nat × WriteReply))
+  | state, _, [] => pure (state, [])
+  | state, answered, request :: rest => do
     let count := request.addresses.length
-    try
-      let (next, reply) ← exchange state request
-      let _ ← orThrow "write results" (reply.itemErrors count)
-      state := next
-      replies := replies.push (count, reply)
-      answered := answered + count
-    catch error =>
-      if answered == 0 then throw error
-      throw <| IO.userError (writeInterrupted answered count items.length error)
-  pure (state, ← orThrow "write results" (batchWriteErrors replies.toList))
+    let (state, reply) ← tryCatch
+      (do
+        let (next, reply) ← exchange state request
+        let _ ← orThrow (m := m) "write results" (reply.itemErrors count)
+        pure (next, reply))
+      (fun error =>
+        if answered == 0 then throw error
+        else throw <| IO.userError (writeInterrupted answered count total error))
+    let (state, replies) ← writeEach exchange total state (answered + count) rest
+    pure (state, (count, reply) :: replies)
+
+/-- Write `items` in as few requests as `limits` allow, with `exchange` sending one
+    SetMultiVariables request and decoding its reply, in any monad that can throw an
+    `IO.Error`. -/
+def writeBatchWith {m : Type → Type} [Monad m] [MonadExcept IO.Error m] {σ : Type} (state : σ)
+    (exchange : σ → WriteRequest → m (σ × WriteReply))
+    (limits : BatchLimits) (overhead : Nat) (form : QualifierForm)
+    (items : List (ItemAddress × Value)) : m (σ × List (Option UInt64)) := do
+  let requests ← planOrThrow (planWrites limits overhead form items)
+  let (state, replies) ← writeEach exchange items.length state 0 requests
+  pure (state, ← orThrow "write results" (batchWriteErrors replies))
 
 /-- The bytes of a read result, as s7commplus returns them (`decode_pvalue_to_bytes`). -/
 def ItemResult.bytes (result : ItemResult) : Except UInt64 ByteArray :=

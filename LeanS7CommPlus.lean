@@ -33,5 +33,6 @@ import LeanS7CommPlus.Client
 import LeanS7CommPlus.Symbols
 import LeanS7CommPlus.Batch
 import LeanS7CommPlus.Multi
+import LeanS7CommPlus.MultiAssurance
 import LeanS7CommPlus.Cli
 import LeanS7CommPlus.Subscription
