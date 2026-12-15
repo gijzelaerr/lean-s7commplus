@@ -345,7 +345,7 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
         server.keylog = directory / f"keylog-{port}"
         server._ssl_context.keylog_filename = str(server.keylog)
         try:
-            result = cli(["--insecure"], port, "browse", options=options)
+            result = cli(["--insecure"], port, "browse", options=("--emulator", *options))
             expect(result.returncode == code, f"{label}: exits {code}", result)
             expect(message in result.stderr, f"{label}: reports {message!r}", result)
             expect(server.responses == responses, f"{label}: the emulator got the expected response", result)
@@ -358,7 +358,7 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
     stock.start(port=0, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
     port = stock.port
     try:
-        result = cli(["--insecure"], port, "browse", options=("--password", "secret"))
+        result = cli(["--insecure"], port, "browse", options=("--emulator", "--password", "secret"))
         expect(result.returncode == 1, "stock emulator: --password exits 1", result)
         expect(
             "does not report a protection level" in result.stderr,
