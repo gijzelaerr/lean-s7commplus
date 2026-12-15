@@ -158,6 +158,7 @@ PYTHON = {
     "resolve": lambda data, offset: (resolve_comments(data), 0),
     "commentobjects": lambda data, offset: (comment_objects(data), 0),
     "identes": lambda data, offset: (ident_es(data), 0),
+    "programobjects": lambda data, offset: (program_objects(data), 0),
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
 }
@@ -654,6 +655,84 @@ def _str16(data: bytes, pos: int) -> tuple[str, int]:
     if pos + 2 + n > len(data):
         raise ValueError("string")
     return data[pos + 2 : pos + 2 + n].decode("utf-8"), pos + 2 + n
+
+
+class _Warnings(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.seen = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.seen = True
+
+
+def program_objects(data: bytes) -> str:
+    """The objects _parse_program_objects() lists, as the Lean oracle prints them. A reply it reads only in part
+    (it logs a warning: an undecodable value, or objects left open) is a quirk: the Lean reader refuses it."""
+    from s7commplus.client import _parse_program_objects
+
+    handler = _Warnings()
+    log = logging.getLogger("s7commplus.client")
+    log.addHandler(handler)
+    try:
+        objects = _parse_program_objects(data)
+    finally:
+        log.removeHandler(handler)
+    if handler.seen:
+        raise PythonQuirk()
+
+    def opt(value: object) -> str:
+        return "-" if value is None else str(value)
+
+    def language(name: str | None) -> str:
+        from s7commplus.protocol import BlockLanguage
+
+        if name is None:
+            return "-"
+        return name.removeprefix("language ") if name.startswith("language ") else str(BlockLanguage[name].value)
+
+    return ";".join(
+        f"{o.rid}:{o.class_id}:{o.name.encode().hex()}:{language(o.language)}:{int(o.knowhow_protected)}:{int(o.unlinked)}:{opt(o.block_number)}"
+        for o in objects
+    ) or "none"
+
+
+def random_program_objects(rng: random.Random) -> bytes:
+    """An EXPLORE reply of the program with names, numbers, languages, know-how and unlinked flags in several forms."""
+
+    def number() -> bytes:
+        return rng.choice([
+            b"\x00\x03" + struct.pack(">H", rng.randrange(65536)), b"\x00\x04" + vlq.encode_uint32_vlq(rng.randrange(1 << 20)),
+            b"\x00\x02" + bytes([rng.randrange(256)]), b"\x10\x03\x01\x00\x05", _wstring("7"),
+        ])
+
+    def language() -> bytes:
+        return rng.choice([
+            b"\x00\x02" + bytes([rng.choice([1, 2, 3, 4, 5, 0x80, 200])]), b"\x00\x03" + struct.pack(">H", rng.choice([5, 300])),
+            b"\x00\x0b" + struct.pack(">H", 4), b"\x10\x02\x01\x05", b"\x00\x03\x00\x00", _blob_value(b""),
+        ])
+
+    def flag() -> bytes:
+        return rng.choice([b"\x00\x01" + bytes([rng.randrange(2)]), b"\x00\x02\x00", _blob_value(b""), _blob_value(b"\x01")])
+
+    def struct_value() -> bytes:
+        members = b"".join(vlq.encode_uint32_vlq(key) + b"\x00\x02" + bytes([rng.randrange(256)]) for key in range(1, rng.randrange(1, 4)))
+        return b"\x00\x17" + struct.pack(">I", 0x00000D77) + members + b"\x00"
+
+    def make(depth: int) -> bytes:
+        attributes = []
+        for _ in range(rng.randrange(5)):
+            attribute = rng.choice([233, 2521, 2523, 0x9DC, 0x9DF, 1])
+            value = {
+                233: lambda: rng.choice([_wstring(rng.choice(["DB1", "Pump", "", "A\u00e9"])), _blob_value("Motor".encode("utf-16-be"))]),
+                2521: number, 2523: language, 0x9DC: lambda: rng.choice([struct_value(), flag()]), 0x9DF: flag, 1: struct_value,
+            }[attribute]()
+            attributes.append((attribute, value))
+        children = [make(depth + 1) for _ in range(rng.randrange(3))] if depth < 3 else []
+        rid = rng.choice([0x8A0E0001, 0x8A120001, 0x89FD0001, 3, 0x8A130002])
+        return _explore_object(rid, rng.choice([2574, 2578, 2579, 3932, 2647]), attributes, children)
+
+    return vlq.encode_uint64_vlq(0) + b"".join(make(0) for _ in range(rng.randrange(1, 4))) + b"\x00" * rng.randrange(3)
 
 
 def ident_es(data: bytes) -> str:
@@ -1558,6 +1637,7 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("resolve", random_program(random.Random(k))))
         out.append(("commentobjects", random_comment_objects(random.Random(k))))
         out.append(("identes", random_ident_es(random.Random(k))))
+        out.append(("programobjects", random_program_objects(random.Random(k))))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1689,6 +1769,7 @@ def main() -> None:
     inputs += [("resolve", random_program(rng)) for _ in range(800)]
     inputs += [("commentobjects", random_comment_objects(rng)) for _ in range(800)]
     inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
+    inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,

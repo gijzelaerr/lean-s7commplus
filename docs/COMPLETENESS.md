@@ -60,6 +60,8 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   s7commplus `get_comments()` resolves them, with the LGPL preset dictionaries passed in at run
   time (one EXPLORE of the program, `Comments.collect`; the CLI's `comments`); also in
   SessionKey sessions, which s7commplus does not explore for comments;
+- list the program's blocks with their numbers, languages, know-how protection and unlinked
+  flags (one EXPLORE of the program, `programObjects`; the CLI's `program-objects`);
 - renew the SessionKey;
 - close.
 

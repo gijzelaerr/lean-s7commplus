@@ -178,7 +178,7 @@ def decodeSecurityKey (cursor : Cursor) : Except DecodeError (SecurityKey × Cur
 
 /-! ## Round trip of the SecurityKey -/
 
-theorem decodeSlot_structHeader (structId : UInt32) (pre suffix : ByteArray) :
+theorem decodeSlot_structHeader (structId : UInt32) (hpacked : packedStructId structId = false) (pre suffix : ByteArray) :
     decodeSlot { data := pre ++ (structHeader structId ++ suffix), offset := pre.size } =
       .ok (.inl structId,
         { data := pre ++ (structHeader structId ++ suffix), offset := pre.size + 6 }) := by
@@ -198,6 +198,7 @@ theorem decodeSlot_structHeader (structId : UInt32) (pre suffix : ByteArray) :
   rw [show pre.size + 1 = pre.size + 1 from rfl, r1]
   simp only [and_self, ite_true]
   rw [show pre.size + 1 + 1 = pre.size + (1 + 1) by omega, r2]
+  simp [hpacked]
 
 theorem SecurityKey.closes (key : SecurityKey) : Closes [.struct] key.items := by
   simp [SecurityKey.items, KeyDescriptor.items, Closes, step]
@@ -208,7 +209,7 @@ theorem SecurityKey.fits (key : SecurityKey) (hblob : key.blob.size < 2 ^ 32) :
   simp only [SecurityKey.items, KeyDescriptor.items, List.cons_append, List.nil_append,
     List.mem_cons, List.mem_nil_iff, or_false] at hitem
   rcases hitem with h | h | h | h | h | h | h | h | h | h | h | h | h | h <;> subst h <;>
-    simp_all [Item.Fits, Value.Fits, PValue.LengthsFit]
+    simp_all [Item.Fits, Value.Fits, PValue.LengthsFit, packedStructId] <;> decide
 
 theorem SecurityKey.ofItems_items (key : SecurityKey) : SecurityKey.ofItems? key.items = some key := by
   rfl
@@ -222,7 +223,7 @@ theorem decodeSecurityKey_encode (key : SecurityKey) (hblob : key.blob.size < 2 
     simp [SecurityKey.encode, ByteArray.append_assoc]
   rw [hdata]
   unfold decodeSecurityKey
-  rw [decodeSlot_structHeader]
+  rw [decodeSlot_structHeader _ (by decide)]
   simp only [ne_eq, not_true_eq_false, ite_false, StructId.securityKey]
   have hitems := decodeItems_encode key.items [.struct] key.closes (key.fits hblob)
     ((pre ++ (structHeader 1800 ++ (encodeItems key.items ++ suffix))).size - (pre.size + 6))
