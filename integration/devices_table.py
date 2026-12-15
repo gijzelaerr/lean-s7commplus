@@ -51,11 +51,11 @@ def render() -> str:
 def main() -> None:
     text = render()
     if "--check" in sys.argv[1:]:
-        if MODULE.read_text() != text:
+        if MODULE.read_text(encoding="utf-8") != text:
             raise SystemExit(f"{MODULE.relative_to(ROOT)} differs from s7commplus: run integration/devices_table.py")
         print(f"{MODULE.relative_to(ROOT)} matches s7commplus ({text.count(chr(10) + '  (')} devices)")
         return
-    MODULE.write_text(text)
+    MODULE.write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
