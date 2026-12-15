@@ -3060,7 +3060,7 @@ def testInflate : IO Unit := do
     | .truncated => "truncated"
     | .invalid message => s!"invalid {message}"
   check (result (Inflate.inflate ByteArray.empty (hexBytes "010300fcff616263")) == "done abc 8") "stored block"
-  check (result (Inflate.inflate ByteArray.empty (hexBytes "cb48cdc9c957c8409000")) == "done hello hello hello 9")
+  check (result (Inflate.inflate ByteArray.empty (hexBytes "cb48cdc9c957c8409000")) == "done hello hello hello 10")
     "fixed Huffman block with a back-reference"
   check (result (Inflate.inflate ByteArray.empty (hexBytes "cb48cdc9c957c840")) == "truncated") "truncated stream"
   check (result (Inflate.inflate ByteArray.empty (hexBytes "07")) == "invalid invalid block type") "block type 3"
@@ -3167,6 +3167,25 @@ def testBlockInterface : IO Unit := do
   match BlockInterface.fromXml doc { maxMembers := 2 } with
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
+
+def testExploreXml : IO Unit := do
+  let doc := "<a>hi</a>".toUTF8
+  let stored := ByteArray.mk #[0x01, 0x09, 0x00, 0xf6, 0xff] ++ doc
+  let adler := Inflate.adler32 doc
+  let trailer := ByteArray.mk #[(adler >>> 24).toUInt8, (adler >>> 16).toUInt8, (adler >>> 8).toUInt8, adler.toUInt8]
+  let standard := ByteArray.mk #[0x78, 0x01] ++ stored ++ trailer
+  let junk := ByteArray.mk #[0x00, 0x78, 0x02, 0xa1]
+  check ((ExploreXml.findAndDecompress [] (junk ++ standard)).toOption == some (some "<a>hi</a>")) "standard stream"
+  let wrongAdler := ByteArray.mk #[0x78, 0x01] ++ stored ++ ByteArray.mk #[0, 0, 0, 0]
+  check ((ExploreXml.findAndDecompress [] (junk ++ wrongAdler)).toOption == some none) "a wrong Adler-32 gives no document"
+  let dict := "<a>".toUTF8
+  let da := Inflate.adler32 dict
+  let header := ByteArray.mk #[0x78, 0x7d, (da >>> 24).toUInt8, (da >>> 16).toUInt8, (da >>> 8).toUInt8, da.toUInt8]
+  let preset := header ++ stored
+  check ((ExploreXml.findAndDecompress [dict] (preset ++ standard)).toOption == some (some "<a>hi</a>")) "preset stream first"
+  check ((ExploreXml.findAndDecompress [] (preset ++ standard)).toOption == some (some "<a>hi</a>")) "unknown dictionary: next magic"
+  check ((ExploreXml.findAndDecompress [dict] (header ++ stored.extract 0 8)).toOption == none) "a preset stream cut short is refused"
+  IO.println "explore XML: ok"
 
 def testProgramObjects : IO Unit := do
   let o : ProgramObject := ⟨0x8A0E0001, 2574, "", none, false, false, none⟩
@@ -3321,4 +3340,5 @@ def main : IO Unit := do
   testProgramComments
   testIdentEs
   testProgramObjects
+  testExploreXml
   IO.println "All s7commplus-lean tests passed."

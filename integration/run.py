@@ -210,6 +210,22 @@ def ident_es_checks(port: int) -> None:
            f"DB1's IdentES decides its kind: {expected[1]!r}")
 
 
+def explore_xml_checks(port: int) -> None:
+    """explore-xml: the first document s7commplus explore_xml() finds in an EXPLORE reply."""
+    client = Client()
+    client.connect("127.0.0.1", port=port, password=PASSWORD if KEYED else None)
+    try:
+        expected = {rid: client.explore_xml(rid) for rid in (0x8A0E0001, 0x8A0E0007, 0x8A120001, 0x89FD0001, 3)}
+    finally:
+        client.disconnect()
+    for rid, text in expected.items():
+        lean = cli(port, "explore-xml", f"0x{rid:08X}", str(DICTIONARIES))
+        python = "none" if text is None else text.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+        expect(lean.returncode == 0 and lean.stdout.rstrip("\n") == python,
+               f"explore-xml 0x{rid:08X} agrees with explore_xml(): {lean.stdout[:80]!r} {python[:80]!r} {lean.stderr!r}")
+    expect(any(text for text in expected.values()), f"explore_xml() finds a document: {expected!r}")
+
+
 def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
     global KEYED
     KEYED = sessionkey
@@ -359,6 +375,8 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         expect(python_multi == lean_multi, f"Python db_read_multi agrees with read-multi: {python_multi!r}")
         comment_checks(port, sessionkey)
         ident_es_checks(port)
+        if not sessionkey:
+            explore_xml_checks(port)
         program_object_checks(port, sessionkey)
         subscription_checks(port, sessionkey)
         alarm_checks(port)

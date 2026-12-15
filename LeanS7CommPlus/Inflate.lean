@@ -116,10 +116,10 @@ def Window.copy (w : Window) (distance length : Nat) : Window :=
 
 /-- One symbol of a Huffman block: a literal or a back-reference with the window after it,
     or `none` at the end of the block. -/
-def symbol (lit dist : Huffman) (b : Bits) (w : Window) : Except Error (Option (Bits × Window)) := do
+def symbol (lit dist : Huffman) (b : Bits) (w : Window) : Except Error (Bits × Window × Bool) := do
   let (sym, b) ← lit.decode b
-  if sym < 256 then return some (b, { w with history := w.history.push (UInt8.ofNat sym) })
-  if sym = 256 then return none
+  if sym < 256 then return (b, { w with history := w.history.push (UInt8.ofNat sym) }, true)
+  if sym = 256 then return (b, w, false)
   let i := sym - 257
   if i ≥ 29 then throw (.invalid "invalid literal/length code")
   let (extra, b) ← b.read lengthExtra[i]!
@@ -129,7 +129,7 @@ def symbol (lit dist : Huffman) (b : Bits) (w : Window) : Except Error (Option (
   let (dextra, b) ← b.read distExtra[dsym]!
   let distance := distBase[dsym]! + dextra
   if distance > w.history.size then throw (.invalid "invalid distance too far back")
-  return some (b, w.copy distance length)
+  return (b, w.copy distance length, true)
 
 /-- Decode the symbols of one Huffman block until end of block. `fuel` bounds the
     symbols; every symbol takes at least one bit. -/
@@ -137,8 +137,8 @@ def codes (lit dist : Huffman) : Nat → Bits → Window → Except Error (Bits 
   | 0, _, _ => .error .truncated
   | fuel + 1, b, w => do
     match ← symbol lit dist b w with
-    | none => pure (b, w)
-    | some (b', w') => codes lit dist fuel b' w'
+    | (b', w', false) => pure (b', w')
+    | (b', w', true) => codes lit dist fuel b' w'
 
 def fixedLit : Huffman :=
   (Huffman.build ((Array.replicate 144 8) ++ (Array.replicate 112 9) ++ (Array.replicate 24 7) ++
@@ -321,18 +321,20 @@ theorem Window.Extends.push (w : Window) (byte : UInt8) :
 theorem Window.Extends.append (w : Window) (data : ByteArray) :
     w.Extends { w with history := w.history ++ data } := ⟨rfl, data, rfl⟩
 
-theorem symbol_extends (lit dist : Huffman) (b b' : Bits) (w w' : Window)
-    (h : symbol lit dist b w = .ok (some (b', w'))) : w.Extends w' := by
+theorem symbol_extends (lit dist : Huffman) (b b' : Bits) (w w' : Window) (more : Bool)
+    (h : symbol lit dist b w = .ok (b', w', more)) : w.Extends w' := by
   unfold symbol at h
   rcases hd : lit.decode b with _ | ⟨sym, b₁⟩ <;> simp only [hd, bind, Except.bind] at h
   · cases h
   by_cases h256 : sym < 256
-  · simp only [h256, ↓reduceIte, pure, Except.pure, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨-, rfl⟩ := h
+  · simp only [h256, ↓reduceIte, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, -⟩ := h
     exact Window.Extends.push _ _
   simp only [h256, ↓reduceIte] at h
   by_cases he : sym = 256
-  · simp [he, pure, Except.pure] at h
+  · simp only [he, ↓reduceIte, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, -⟩ := h
+    exact Window.Extends.refl _
   simp only [he, ↓reduceIte] at h
   by_cases hi : sym - 257 ≥ 29
   · simp [hi, throw, throwThe, MonadExceptOf.throw, Except.bind] at h
@@ -348,8 +350,8 @@ theorem symbol_extends (lit dist : Huffman) (b b' : Bits) (w w' : Window)
   · cases h
   by_cases hfar : distBase[dsym]! + dextra > w.history.size
   · simp [hfar, throw, throwThe, MonadExceptOf.throw, Except.bind] at h
-  simp only [hfar, ↓reduceIte, pure, Except.pure, Except.ok.injEq, Option.some.injEq, Prod.mk.injEq] at h
-  obtain ⟨-, rfl⟩ := h
+  simp only [hfar, ↓reduceIte, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+  obtain ⟨-, rfl, -⟩ := h
   obtain ⟨hs, x, hx, -⟩ := Window.copy_extends w (distBase[dsym]! + dextra) (lengthBase[sym - 257]! + extra)
   exact ⟨hs, x, hx⟩
 
@@ -359,12 +361,12 @@ theorem codes_extends (lit dist : Huffman) (fuel : Nat) (b b' : Bits) (w w' : Wi
   | zero => simp [codes] at h
   | succ fuel ih =>
     unfold codes at h
-    rcases hs : symbol lit dist b w with _ | _ | ⟨b₁, w₁⟩ <;> simp only [hs, bind, Except.bind] at h
+    rcases hs : symbol lit dist b w with _ | ⟨b₁, w₁, _ | _⟩ <;> simp only [hs, bind, Except.bind] at h
     · cases h
     · simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
       obtain ⟨-, rfl⟩ := h
-      exact Window.Extends.refl _
-    · exact (symbol_extends _ _ _ _ _ _ hs).trans (ih _ _ h)
+      exact symbol_extends _ _ _ _ _ _ _ hs
+    · exact (symbol_extends _ _ _ _ _ _ _ hs).trans (ih _ _ h)
 
 theorem stored_extends (b b' : Bits) (w w' : Window) (h : stored b w = .ok (b', w')) :
     w.Extends w' := by
