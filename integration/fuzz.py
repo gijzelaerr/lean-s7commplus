@@ -23,6 +23,9 @@ item as the clients use them. The Lean decoders reject a value or error list wit
 terminating zero, values in a form they do not accept, and a non-zero return value followed
 by lists they cannot read, which s7commplus takes as a request refused as a whole; inputs
 that s7commplus reads as an S7-1200 single-byte value are counted as "python-quirk".
+Whole fragmented responses (`reassemble`) are compared with s7commplus's receive path
+outside SessionKey sessions. s7commplus rejects V3 fragments there (it checks their HMAC,
+which the Lean reassembly leaves to the session layer), and accepts bytes after the trailer.
 
 It then builds random data subscriptions and checks that the Lean encoders write the
 CreateObject and DeleteObject payloads of s7commplus `build_subscription_request` and
@@ -48,6 +51,7 @@ from s7commplus.block_properties import language_tag, parse_block_properties
 from s7commplus.client import _parse_cpu_state, _parse_read_response, _write_errors_or_refusal
 from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
+from s7commplus._session_core import SessionCore
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.identification import (
     _IM0_ORDER,
@@ -106,6 +110,7 @@ PYTHON = {
     "im3": lambda data, offset: (parse_im3(data).encode().hex(), 0),
     "readreply": lambda data, offset: (read_reply(data), 0),
     "writereply": lambda data, offset: (write_reply(data), 0),
+    "reassemble": lambda data, offset: (reassemble(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -303,6 +308,26 @@ def write_reply(data: bytes) -> str:
     if errors is None:
         return "refused"
     return ",".join(str(errors[item]) if item in errors else "-" for item in range(1, count + 1))
+
+
+class _PlainSession:
+    """What `SessionCore._reassemble` reads of a session without a SessionKey."""
+
+    _session_key = None
+    legacy_s7_1500 = False
+    _MAX_REASSEMBLED_BYTES = SessionCore._MAX_REASSEMBLED_BYTES
+    _MAX_REASSEMBLED_FRAGMENTS = SessionCore._MAX_REASSEMBLED_FRAGMENTS
+
+
+def reassemble(data: bytes) -> str:
+    """A whole fragmented response, reassembled as s7commplus's receive path does it outside SessionKey sessions."""
+    reader = SessionCore._reassemble(_PlainSession(), data)  # type: ignore[arg-type]
+    try:
+        next(reader)
+    except StopIteration as done:
+        version = data[1]
+        return f"{version}:{done.value.hex()}"
+    raise ValueError("incomplete response")
 
 
 def notification(body: bytes) -> tuple[str, int]:
@@ -504,6 +529,20 @@ def seeds() -> list[tuple[str, bytes]]:
         (1, u64(partial_write) + b"\x00" + trailer),
     ]:
         out.append(("writereply", bytes([count]) + reply))
+    # Fragmented responses (`reassemble`): one V1 frame, one V2 frame, a V1 response in three
+    # fragments, a V3 frame (s7commplus needs a session key for it) and fragments with a
+    # SystemEvent between them, which s7commplus skips (seen on S7-1200 FW V4.2).
+    def fragment(version: int, data: bytes) -> bytes:
+        return bytes([0x72, version]) + struct.pack(">H", len(data)) + data
+
+    def last(version: int) -> bytes:
+        return bytes([0x72, version, 0, 0])
+
+    out.append(("reassemble", fragment(1, bytes.fromhex("3200000001020304")) + last(1)))
+    out.append(("reassemble", fragment(2, bytes.fromhex("3200000005")) + last(2)))
+    out.append(("reassemble", fragment(1, b"\x32\x00") + fragment(1, b"\x01\x02\x03") + fragment(1, b"\x04") + last(1)))
+    out.append(("reassemble", fragment(3, bytes(40)) + last(3)))
+    out.append(("reassemble", fragment(1, b"\x32\x00") + fragment(0xFE, bytes.fromhex("0000000000")) + fragment(1, b"\x05") + last(1)))
     return out
 
 

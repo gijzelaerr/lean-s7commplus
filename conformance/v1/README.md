@@ -48,6 +48,7 @@ the decoder read. This is the protocol of the Lean oracle,
 | `alarm` | an alarm notification from its opcode, which must take the whole input | `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:ALARMS`, as DecodeMain.lean describes |
 | `readreply` | an item count (a byte, at least 1) and a GetMultiVariables reply | `refused`, or per item `v` and the hex of its value's bytes or `-` for an item error, joined by `,`; CONSUMED is 0 |
 | `writereply` | an item count (a byte, at least 1) and a SetMultiVariables reply | `refused`, or per item its error, decimal, or `-`, joined by `,`; CONSUMED is 0 |
+| `reassemble` | a whole S7CommPlus response: fragments `72 VV LLLL DATA` and the trailer `72 VV 0000` | the version byte, decimal, `:` and the hex of the joined fragment data; CONSUMED is 0 |
 
 Run an oracle against the corpus with:
 

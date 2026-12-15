@@ -305,6 +305,8 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       else
         let errors ← reply.itemErrors count.toNat
         pure (",".intercalate (errors.map fun error => error.elim "-" fun e => toString e.toNat), 0)
+    | "reassemble" => (reassemble data).map fun (version, payload) =>
+      (s!"{version.toByte.toNat}:{toHex payload}", 0)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"
