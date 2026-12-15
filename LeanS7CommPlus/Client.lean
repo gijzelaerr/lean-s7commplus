@@ -12,6 +12,7 @@ import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
 import LeanS7CommPlus.Identification
 import LeanS7CommPlus.SessionInfo
+import LeanS7CommPlus.Control
 
 /-!
 # A plain V1 client
@@ -650,6 +651,8 @@ class PlcSession (σ : Type) where
   frameOverhead : σ → Nat
   /-- One GetVarSubstreamed of an address of an object: the reply body. -/
   getVariable : σ → UInt32 → UInt32 → IO (σ × ByteArray)
+  /-- One SetVariable of an encoded value to an address of an object: the reply body. -/
+  setVariable : σ → UInt32 → UInt32 → ByteArray → IO (σ × ByteArray)
 
 /-- EXPLORE with this session's reply layout: a controller sends an ExploreId, and in a
     session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
@@ -667,6 +670,7 @@ instance : PlcSession Client where
   qualifierForm := Client.qualifierForm
   frameOverhead := Client.frameOverhead
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
+  setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
 
 namespace PlcSession
 
@@ -810,6 +814,53 @@ def readClock (session : σ) : IO (σ × UInt64) := do
   match decodeClockReply payload with
   | .ok nanoseconds => pure (session, nanoseconds)
   | .error error => throw <| IO.userError s!"clock reply: {reprStr error}"
+
+/-- Set the PLC clock to `nanoseconds` since 1970-01-01 UTC (s7commplus `set_plc_time`).
+    Throws when the PLC refuses the write, e.g. for lack of access. -/
+def setClock (session : σ) (nanoseconds : UInt64) : IO σ := do
+  let (session, reply) ← setVariable session cpuCommonObject clockAddress
+    (clockWritePayloadValue nanoseconds)
+  match decodeReturnValue reply with
+  | .ok 0 => pure session
+  | .ok returnValue => throw <| IO.userError s!"Write of the PLC time failed: PLC returned {showCode returnValue}"
+  | .error error => throw <| IO.userError s!"clock write reply: {reprStr error}"
+
+/-- Send an operating-state request and return the PLC's return value without judging
+    it (s7commplus `request_operating_state`). This stops or starts the PLC program. -/
+def requestOperatingState (session : σ) (request : OperatingStateRequest) : IO (σ × UInt64) := do
+  let (session, reply) ← setVariable session cpuExecUnitId operatingStateRequestAddress
+    (PValue.dint request.code).encode
+  match decodeReturnValue reply with
+  | .ok returnValue => pure (session, returnValue)
+  | .error error => throw <| IO.userError s!"operating-state reply: {reprStr error}"
+
+/-- Change the operating state to STOP or RUN and wait, polling `readCpuState` every
+    `pollMs`, until the CPU reports it (s7commplus `set_plc_operating_state`). A PLC that
+    reported UNKNOWN before the request is not waited for. RESET_RETENTIVE and
+    RUN_REDUNDANT are refused before anything is sent. This stops or starts the PLC
+    program: use it only on a controller where that is safe. -/
+def setOperatingState (session : σ) (request : OperatingStateRequest)
+    (timeoutMs : Option Nat := some 20000) (pollMs : Nat := 200) : IO σ := do
+  let some target := request.target
+    | throw <| IO.userError s!"operating-state request {reprStr request} is untested and refused"
+  let (session, before) ← match timeoutMs with
+    | some _ => readCpuState session
+    | none => pure (session, CpuState.unknown)
+  let reportsState := timeoutMs.isSome && before != .unknown
+  let (session, returnValue) ← requestOperatingState session request
+  if returnValue != 0 then
+    throw <| IO.userError s!"operating-state request failed: PLC returned {showCode returnValue}"
+  let some timeout := timeoutMs | return session
+  let start ← IO.monoMsNow
+  let mut session := session
+  repeat
+    let (next, reached) ← readCpuState session
+    session := next
+    if reached == target || (reached == .unknown && !reportsState) then return session
+    if (← IO.monoMsNow) - start ≥ timeout then
+      throw <| IO.userError s!"the CPU did not report {target.name} within {timeout} ms"
+    IO.sleep pollMs.toUInt32
+  return session
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
     sends it) and return its type objects. The reply spans many fragments. -/

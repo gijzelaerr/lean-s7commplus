@@ -248,6 +248,7 @@ instance : PlcSession TlsClient where
   qualifierForm := fun _ => .vlq
   frameOverhead := fun _ => TlsClient.frameOverhead
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
+  setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
 
 /-- Read `size` bytes at `start` of data block `db` (`PlcSession.readDb`). -/
 def TlsClient.readDb (client : TlsClient) (db : UInt16) (start size : UInt32) :

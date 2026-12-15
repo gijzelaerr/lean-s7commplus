@@ -56,6 +56,11 @@ in the Python reference's representation:
   (UInt32); `dbwrite`: an item count, then per item the data block, start, a UInt16 length and
   the bytes; `arearead`: the area's object id, start and size (UInt32); `areawrite`: the area's
   object id and start (UInt32), a UInt16 length and the bytes. All big-endian.
+- `subregistry`: not a decoder but a script of subscription registry operations (op 1
+  register: id UInt32, change counter, credit limit Int16, credit step, queue size UInt16; 2
+  unregister, 4 pop, 5 diagnostics, 8 mark restored: an id; 3 route: id, change counter,
+  sequence UInt32, credit tick; 6 clear; 7 pending), as the results of
+  `SubscriptionRegistry.runScript` joined by `;`.
 - `sessioninfo`: a ServerSessionVersion, as `SYSTEM/PROJECT` (s7commplus
   `extract_session_oms_version`, `-` for none) and `|` and the device information
   (`parse_device_string` of the device string: order number, firmware and module name as
@@ -64,6 +69,9 @@ in the Python reference's representation:
   ServerSessionVersion, the fingerprint and the challenge in hex and the Role and Roles
   attributes, joined by `/` (`-` for one not sent); `err` without an object id or a
   ServerSessionVersion.
+- `opstate`, `clockset`: not decoders but encoder checks: a request value (a signed 32-bit
+  code, or nanoseconds since 1970 as UInt64, big-endian), as the hex of the SetVariable payload
+  of an operating-state request (`operatingStatePayload`) or a clock write (`clockWritePayload`).
 - `tagwrite`: not a decoder but the encoder check of typed tag writes: a software datatype
   (a byte) and a tag's raw bytes, as the hex of the value s7commplus `write_tags` sends
   (`writeForm`, `typedValue`, `Value.encode`), or a rejection when the datatype has no
@@ -246,6 +254,38 @@ def readSubscriptionSpec (cursor : Cursor) : Except DecodeError Subscription.Req
   cursor.finish
   pure { containerId, relationId, items, cycleMs, creditLimit, changeCounter, routeMode }
 
+/-- A script of registry operations (`subregistry`): until the input ends, an operation
+    byte and its fields, big-endian. `fuel` bounds the recursion; each operation takes a byte. -/
+def readRegistryOps : Nat → Cursor → Except DecodeError (List SubscriptionRegistry.Op)
+  | 0, _ => pure []
+  | fuel + 1, cursor => do
+    if cursor.offset ≥ cursor.data.size then return []
+    let (op, cursor) ← cursor.readUInt8
+    let (op, cursor) ← match op with
+      | 1 => do
+        let (id, cursor) ← cursor.readUInt32BE
+        let (counter, cursor) ← cursor.readUInt8
+        let (limit, cursor) ← cursor.readUInt16BE
+        let (step, cursor) ← cursor.readUInt8
+        let (size, cursor) ← cursor.readUInt16BE
+        pure (.register id.toNat counter.toNat limit.toInt16.toInt step.toNat size.toNat, cursor)
+      | 2 => do let (id, cursor) ← cursor.readUInt32BE; pure (.unregister id.toNat, cursor)
+      | 3 => do
+        let (id, cursor) ← cursor.readUInt32BE
+        let (counter, cursor) ← cursor.readUInt8
+        let (sequence, cursor) ← cursor.readUInt32BE
+        let (tick, cursor) ← cursor.readUInt8
+        let note : SubscriptionRegistry.Note :=
+          ⟨id.toNat, counter.toNat, sequence.toNat, tick.toNat⟩
+        pure (.route note, cursor)
+      | 4 => do let (id, cursor) ← cursor.readUInt32BE; pure (.pop id.toNat, cursor)
+      | 5 => do let (id, cursor) ← cursor.readUInt32BE; pure (.diagnostics id.toNat, cursor)
+      | 6 => pure (.clear, cursor)
+      | 7 => pure (.pending, cursor)
+      | 8 => do let (id, cursor) ← cursor.readUInt32BE; pure (.markRestored id.toNat, cursor)
+      | _ => throw (.invalidField cursor.offset "registry operation")
+    pure (op :: (← readRegistryOps fuel cursor))
+
 def readForm (cursor : Cursor) : Except DecodeError (QualifierForm × Cursor) := do
   let (form, cursor) ← cursor.readUInt8
   match form with
@@ -394,6 +434,17 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       pure (toHex (WriteRequest.encode
         { addresses := [ItemAddress.area rid start (UInt32.ofNat payload.size)],
           values := [.scalar (.blob 0 payload)], form, keyQualifier := 0 } none), 0)
+    | "subregistry" => do
+      let ops ← readRegistryOps data.size cursor
+      pure (SubscriptionRegistry.runScript ops, 0)
+    | "opstate" => do
+      let (code, c) ← cursor.readUInt32BE
+      c.finish
+      pure (toHex (operatingStatePayload code.toInt32), 0)
+    | "clockset" => do
+      let (nanoseconds, c) ← cursor.readUInt64BE
+      c.finish
+      pure (toHex (clockWritePayload nanoseconds), 0)
     | "tagwrite" => do
       let (softdatatype, c) ← cursor.readUInt8
       let some form := writeForm softdatatype | throw (.invalidField 0 "no write form")

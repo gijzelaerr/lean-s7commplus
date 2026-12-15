@@ -36,6 +36,12 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   `Client.sessionOmsVersion`, `Client.deviceInfo`);
 - read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
   `PlcSession.readCpuState`);
+- route data notifications to subscriptions as s7commplus does: orphans, change counters,
+  bounded queues, missed sequence numbers and credit updates (`SubscriptionRegistry`,
+  `SubscriptionRegistry.apply_wellFormed`, `SubscriptionRegistry.creditUpdate_range`; fuzzed against s7commplus's registry);
+- set the clock and switch the CPU to STOP or RUN, behind `--allow-control` (`clockWritePayload`,
+  `operatingStatePayload`, `PlcSession.setOperatingState`; payloads fuzzed byte for byte, not
+  run against a controller);
 - read a block's properties, except what its IdentES document holds (author, family,
   version and the data block kind it decides) (EXPLORE of the block,
   `PlcSession.readBlockProperties`);

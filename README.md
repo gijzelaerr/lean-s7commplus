@@ -129,6 +129,7 @@ Commands:
 | `symbols` | Every tag of every data block, with its access sequence and datatype, as s7commplus's browse() prints it |
 | `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
 | `cpu-state`, `block-properties RID`, `identify`, `clock` | The CPU's operating state, a block's properties, the I&M records and module name, the PLC clock |
+| `set-clock NS --allow-control`, `set-operating-state STOP\|RUN --allow-control` | Set the PLC clock (nanoseconds since 1970, UTC) or switch the CPU to STOP or RUN and wait until it gets there. Refused without `--allow-control` |
 
 `s7commplus-lean-tls-cli` in [`tls/`](tls/README.md) runs the same commands over TLS 1.3,
 using [tls13-lean](https://github.com/gijzelaerr/tls13-lean) (pure Lean over HACL*; needs
