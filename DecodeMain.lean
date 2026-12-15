@@ -91,6 +91,17 @@ in the Python reference's representation:
 - `xml`: a UTF-8 document, as the root element `(TAG,NAME=VALUE,...,TEXT,CHILD,...,TAIL)`
   with every string in hex of its UTF-8, `TEXT` and `TAIL` `-` when absent or `t` and the hex
   (`Xml.document`, Python's `ElementTree.fromstring`); CONSUMED is always 0.
+- `interface`: the member limit (UInt16), the depth limit (UInt8) and a UTF-8
+  `<BlockInterface>` document, as `[MEMBER...];SOURCE;KIND;REFERENCES` with each member
+  `(NAME:TYPE:LID:OFFSET:RID:SECTION:ID:REFERENCED,FIELD,...)`, strings in hex, absent ones
+  `-`, the references sorted and joined by `,` (`BlockInterface.fromXml`, s7commplus
+  `BlockInterface.from_xml`); CONSUMED is always 0.
+- `tagxml`: a UTF-8 `IntfDescTag` document, as `interface` prints it (`BlockInterface.fromTagXml`,
+  `BlockInterface.from_tag_xml`).
+- `idpath`: a path length (UInt8), a `LineComm` id path, a document length (UInt16), a
+  `<BlockInterface>` document and optionally a second one whose members are the types every
+  reference of the first names; the resolved name in hex or `none` (`BlockInterface.resolveIdPath`,
+  s7commplus `resolve_id_path`); CONSUMED is always 0.
 - `linecomments`: a key length (UInt8), the key and a UTF-8 document, as its comments
   `VALUE=LANG:TEXT,...` joined by `;` in hex, or `none` (`Comments.lineComments`, s7commplus
   `_parse_comments`); CONSUMED is always 0.
@@ -362,6 +373,27 @@ def readDocument (data : ByteArray) : Except DecodeError Xml.Element :=
     | .ok e => pure e
     | .error _ => throw (.invalidField 0 "not well-formed XML")
 
+mutual
+/-- A member as `(NAME:TYPE:LID:OFFSET:RID:SECTION:ID:REFERENCED,FIELD,...)`, strings in hex,
+    REFERENCED `-` when absent. -/
+def memberText : BlockInterface.Member → String
+  | ⟨name, dataType, lid, offset, rid, sect, fields, id, referenced⟩ =>
+    "(" ++ ":".intercalate [strHex name, strHex dataType, toString lid, toString offset, toString rid,
+      strHex sect, toString id, (referenced.map strHex).getD "-"] ++ memberListText fields ++ ")"
+def memberListText : List BlockInterface.Member → String
+  | [] => ""
+  | m :: ms => "," ++ memberText m ++ memberListText ms
+end
+
+def interfaceText (i : BlockInterface.Interface) : String :=
+  "[" ++ String.join (i.members.map memberText) ++ "];" ++ ((i.source.map strHex).getD "-") ++ ";" ++
+    ((i.kind.map strHex).getD "-") ++ ";" ++ ",".intercalate (i.references.map strHex)
+
+def readUtf8 (data : ByteArray) : Except DecodeError String :=
+  match String.fromUTF8? data with
+  | some t => pure t
+  | none => throw (.invalidField 0 "not UTF-8")
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -433,6 +465,34 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "xml" => do
       let e ← readDocument data
       pure (xmlText e, 0)
+    | "interface" => do
+      let (maxMembers, c) ← cursor.readUInt16BE
+      let (maxDepth, _) ← c.readUInt8
+      let text ← readUtf8 (data.extract 3 data.size)
+      match BlockInterface.fromXml text { maxMembers := maxMembers.toNat, maxDepth := maxDepth.toNat } with
+      | .ok i => pure (interfaceText i, 0)
+      | .error _ => throw (.invalidField 0 "invalid interface")
+    | "tagxml" => do
+      let text ← readUtf8 data
+      match BlockInterface.fromTagXml [text] with
+      | .ok i => pure (interfaceText i, 0)
+      | .error _ => throw (.invalidField 0 "invalid tag interface")
+    | "idpath" => do
+      let (n, c) ← cursor.readUInt8
+      let path ← readUtf8 (data.extract 1 (1 + n.toNat))
+      let (m, _) ← ({ c with offset := 1 + n.toNat } : Cursor).readUInt16BE
+      let start := 3 + n.toNat
+      if start + m.toNat > data.size then throw (.invalidField start "document length")
+      let main ← readUtf8 (data.extract start (start + m.toNat))
+      let typesText ← readUtf8 (data.extract (start + m.toNat) data.size)
+      match BlockInterface.fromXml main with
+      | .error _ => throw (.invalidField 0 "invalid interface")
+      | .ok i =>
+        let types ← if typesText.isEmpty then pure [] else
+          match BlockInterface.fromXml typesText with
+          | .ok t => pure (i.references.map fun r => (r, t.members))
+          | .error _ => throw (.invalidField 0 "invalid types interface")
+        pure (((BlockInterface.resolveIdPath i.members path types).map strHex).getD "none", 0)
     | "linecomments" => do
       let (n, c) ← cursor.readUInt8
       if 1 + n.toNat > data.size then throw (.invalidField 0 "key length")

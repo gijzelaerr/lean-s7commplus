@@ -42,6 +42,7 @@ import json
 import logging
 import os
 import random
+import re
 import struct
 import subprocess
 import sys
@@ -153,6 +154,9 @@ PYTHON = {
     "xml": lambda data, offset: (xml_text(ET.fromstring(data.decode("utf-8"))), 0),
     "linecomments": lambda data, offset: (line_comments(data), 0),
     "presets": lambda data, offset: (presets(data), 0),
+    "interface": lambda data, offset: (block_interface(data), 0),
+    "tagxml": lambda data, offset: (tag_interface(data), 0),
+    "idpath": lambda data, offset: (id_path(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -412,7 +416,8 @@ XML_TOKENS = [
     "\r\n", "\r", "\n", "\t", "<!--", "-->", "--", "<!---->", "<![CDATA[", "]]>", "<![CDATA[x]]>", "<?pi x?>",
     "<!DOCTYPE a>", "</a>", "<b/>", "<a>", ' xmlns="u"', "a:b", "\u00e9", "\u4e2d", "\x00", "\x01", "\x7f",
     "\ufffe", "\ufeff", "\U0001f600", "/", "?>", '<?xml version="1.0"?>', ' encoding="latin-1"', ' standalone="yes"',
-    "<?xml", "x", "1", ".", "-", "_", ":", "/>",
+    "<?xml", "x", "1", ".", "-", "_", ":", "/>", ' xmlns:p="u"', "p:", ' xml:lang="en"', ' xmlns=""', ' p:x="1"',
+    ' xmlns:p=""', ' xmlns:xml="v"', "<p:a/>", "</p:a>",
 ]
 
 
@@ -466,6 +471,178 @@ def xml_inputs(rng: random.Random, count: int) -> list[tuple[str, bytes]]:
         key = rng.choice([b"Path", b"RefID", b"Language", b"", b"n"])
         out.append(("linecomments", bytes([len(key)]) + key + data))
     return out
+
+
+def member_text(m) -> str:
+    referenced = "-" if m.referenced_type is None else m.referenced_type.encode().hex()
+    head = ":".join([m.name.encode().hex(), m.data_type.encode().hex(), str(m.lid), str(m.offset), str(m.rid),
+                     m.section.encode().hex(), str(m.id), referenced])
+    return "(" + head + "".join("," + member_text(f) for f in m.fields) + ")"
+
+
+def interface_text(i) -> str:
+    source = "-" if i.source is None else i.source.encode().hex()
+    kind = "-" if i.kind is None else i.kind.encode().hex()
+    refs = ",".join(r.encode().hex() for r in sorted(i.references))
+    return "[" + "".join(member_text(m) for m in i.members) + f"];{source};{kind};{refs}"
+
+
+def block_interface(data: bytes) -> str:
+    """Limits and a <BlockInterface> document, read by s7commplus BlockInterface.from_xml."""
+    from s7commplus.block_interface import BlockInterface
+
+    max_members, max_depth = struct.unpack_from(">HB", data)
+    return interface_text(BlockInterface.from_xml(data[3:].decode("utf-8"), max_members, max_depth))
+
+
+def tag_interface(data: bytes) -> str:
+    from s7commplus.block_interface import BlockInterface
+
+    return interface_text(BlockInterface.from_tag_xml([data.decode("utf-8")]))
+
+
+def id_path(data: bytes) -> str:
+    """A LineComm id path resolved by s7commplus resolve_id_path against an interface, with a second
+    interface's members as the type of every reference of the first."""
+    from s7commplus.block_interface import BlockInterface, resolve_id_path
+
+    n = data[0]
+    path = data[1 : 1 + n].decode("utf-8")
+    (m,) = struct.unpack_from(">H", data, 1 + n)
+    start = 3 + n
+    if start + m > len(data):
+        raise ValueError("document length")
+    main = BlockInterface.from_xml(data[start : start + m].decode("utf-8"))
+    rest = data[start + m :].decode("utf-8")
+    types = {}
+    if rest:
+        members = BlockInterface.from_xml(rest).members
+        types = {r: members for r in main.references}
+    resolved = resolve_id_path(main.members, path, types=types)
+    return "none" if resolved is None else resolved.encode().hex()
+
+
+INTERFACE_SEEDS = [
+    '<BlockInterface><Part Kind="DBSource" Block="DB1"><Payload><Root>'
+    '<Member Name="arr" Type=\'Array[0..1] of "Motor"\' RID="0x02010011" ID="60" LID="1" StdO="0" SubPartIndex="0" />'
+    '<Member Name="speed" RID="0x02000005" ID="61" LID="2" StdO="4" />'
+    '<Member Name="s" RID="0x12345678" ID="62" LID="3" StdO="6" SubPartIndex="1" />'
+    '</Root></Payload><SubParts><Part Kind="DataTypeSource" Block="Motor"><Payload><Root>'
+    '<Member Name="on" RID="0x02000001" ID="51" LID="1" StdO="0" /></Root></Payload></Part>'
+    '<Part Kind="Structure"><Payload><Member><Member Name="x" RID="0x02000030" ID="3" LID="9" StdO="0" />'
+    '</Member></Payload></Part></SubParts></Part><ExternalType Name="Other" /></BlockInterface>',
+    '<BlockInterface><Part Kind="BlockSource" Block="FB1"><Payload><Root>'
+    '<Member Name="Input" SubPartIndex="0" /><Member Name="Static" SubPartIndex="1" />'
+    '<Member Name="Return"><Member Name="Ret_Val" RID="0x02000005" ID="9" LID="1" StdO="0" /></Member>'
+    '</Root></Payload><SubParts><Part Kind="InputSection"><Payload><Member>'
+    '<Member Name="start" RID="0x02000001" ID="1" LID="1" StdO="0" /></Member></Payload></Part>'
+    '<Part Kind="StaticSection"><Payload><Member><Member Name="t" Type="IEC_TIMER" RID="0x0200001f" ID="2" LID="2" '
+    'StdO="0" SubPartIndex="3" /></Member></Payload></Part><Part Kind="ConstantSection"><Payload><Member>'
+    '<Member Name="N" RID="0x02000005" ID="3" LID="3" StdO="0" /></Member></Payload></Part>'
+    '<Part Block="IEC_TIMER" /></SubParts></Part></BlockInterface>',
+    '<BlockInterface><Part Kind="Values" Block="IDB"><SubParts><Part Kind="BlockSource" Block="FB1"><Payload><Root>'
+    '<Member Name="v" RID="0x02000005" ID="5" LID="1" StdO="0" /></Root></Payload></Part></SubParts></Part>'
+    '</BlockInterface>',
+]
+
+TAG_SEEDS = [
+    '<Tags><Ident Name="Start" LID="12"><UserDataType>UDT_A</UserDataType></Ident><Ident Name="Stop" LID="13" />'
+    '<Ident Name="" LID="14" /><Ident Name="Bad" LID="x" /><Group><Ident Name="Deep" LID="007"><UserDataType />'
+    '</Ident></Group></Tags>',
+]
+
+INTERFACE_TOKENS = [
+    ' RID="0x02000005"', ' RID=""', ' RID="zz"', ' RID="-0x5"', ' RID="0x_2000001"', ' RID="0X02000011"',
+    ' Type="Int"', ' Type=\'"Motor"\'', ' Type="Array[0..1, 0..2] of Int"', ' Type=\'Array[0.."N"] of Bool\'',
+    ' Type="Struct"', ' ID="0"', ' ID="51"', ' ID=" 7 "', ' ID="1_0"', ' ID="+7"', ' ID="x"', ' LID="-3"',
+    ' SubPartIndex="0"', ' SubPartIndex="1"', ' SubPartIndex="2"', ' SubPartIndex="9"', ' SubPartIndex="-1"',
+    ' Kind="Structure"', ' Kind="Values"', ' Kind="BlockSource"', ' Kind="DataTypeSource"', ' Kind="StaticSection"',
+    ' Kind=""', ' Block="Motor"', ' Block=""', '<Member Name="m" RID="0x02000001" ID="7" />', "<Member>", "</Member>",
+    "<Part>", "</Part>", "<SubParts>", "</SubParts>", "<Payload>", "</Payload>", '<ExternalType Name="E" />',
+]
+
+ID_PATHS = ["60", "61", "62", "60[0]", "60[0]:51", "60:51", "60[0,1]:51", "62:3", "51", "1", "2", "2:1", "5", "9",
+            "0", "x", "", "60[-1]", "12345678901", "60:51:1", "3", "61[0]"]
+
+
+def random_interface(rng: random.Random) -> str:
+    """A seed with attributes and elements added, replaced or removed where they stay well-formed."""
+    text = rng.choice(INTERFACE_SEEDS)
+    for _ in range(rng.randrange(5)):
+        choice = rng.randrange(3)
+        if choice == 0:
+            token = rng.choice(INTERFACE_TOKENS)
+            spots = [m.start() for m in re.finditer(r" ?/?>", text)] if token.startswith(" ") else \
+                [m.end() for m in re.finditer(r">", text)]
+            if spots:
+                i = rng.choice(spots)
+                text = text[:i] + token + text[i:]
+        elif choice == 1:
+            attrs = list(re.finditer(r' [A-Za-z]+="[^"]*"', text))
+            if attrs:
+                m = rng.choice(attrs)
+                text = text[: m.start()] + text[m.end():]
+        else:
+            attrs = list(re.finditer(r' (RID|ID|SubPartIndex|Kind|Type|Block)="[^"]*"', text))
+            same = [t for t in INTERFACE_TOKENS if attrs and t.startswith(" ")]
+            if attrs and same:
+                m = rng.choice(attrs)
+                text = text[: m.start()] + rng.choice(same) + text[m.end():]
+    return text
+
+
+def interface_inputs(rng: random.Random, count: int, real: list[str]) -> list[tuple[str, bytes]]:
+    """Generated, mutated and captured interface documents for interface, tagxml and idpath."""
+    out: list[tuple[str, bytes]] = []
+    for i in range(count):
+        text = rng.choice(real) if real and i % 4 == 0 else random_interface(rng)
+        if i % 3 == 0:
+            text = mutate_xml(rng, text)
+        limits = struct.pack(">HB", rng.choice([250, 250, 60000, 3, 0]), rng.choice([64, 64, 2, 1]))
+        out.append(("interface", limits + text.encode()))
+        path = rng.choice(ID_PATHS).encode()
+        types = random_interface(rng).encode() if rng.random() < 0.5 else b""
+        main = text.encode()
+        out.append(("idpath", bytes([len(path)]) + path + struct.pack(">H", len(main)) + main + types))
+        tags = mutate_xml(rng, TAG_SEEDS[0]) if i % 2 else TAG_SEEDS[0]
+        out.append(("tagxml", tags.encode()))
+    return out
+
+
+def real_interfaces() -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """The interface documents and LineComm paths of the captured blocks, inflated with s7commplus's
+    dictionaries at run time (they are LGPL-3.0 and not in the corpus)."""
+    from s7commplus.blob_decompressor import iter_preset_streams
+
+    captured = json.loads((ROOT / "fixtures" / "s7-1200-1500-block-interfaces.json").read_text())
+    docs, pairs = [], []
+    for reply in captured["replies"]:
+        streams = list(iter_preset_streams(bytes.fromhex(reply["hex"])))
+        interfaces = [s.text for s in streams if s.preset.kind in ("DebugInfo IntfDesc", "IntfDesc")]
+        paths = [c.get("Path") for s in streams if s.preset.kind == "LineComm" for c in s.xml.iter("Comment") if c.get("Path")]
+        docs += interfaces[:1]
+        if interfaces:
+            pairs.append((interfaces[0], paths))
+    return docs, pairs
+
+
+def check_real_interfaces() -> None:
+    """Every captured block interface and every LineComm path in its block, read by the Lean oracle and
+    by s7commplus. They must be equal."""
+    docs, pairs = real_interfaces()
+    cases = [("interface", struct.pack(">HB", 60000, 64) + doc.encode()) for doc in docs]
+    for doc, paths in pairs:
+        main = doc.encode()
+        cases += [("idpath", bytes([len(p.encode())]) + p.encode() + struct.pack(">H", len(main)) + main) for p in paths]
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [kind for (kind, data), line in zip(cases, lean) if line != python_decode(kind, data)]
+    resolved = sum(1 for (kind, data), line in zip(cases, lean) if kind == "idpath" and not line.startswith("ok none"))
+    print(f"{len(docs)} captured block interfaces and {len(cases) - len(docs)} LineComm paths ({resolved} resolved) read, {len(wrong)} differ")
+    if len(lean) != len(cases) or wrong or not docs:
+        raise SystemExit(f"{len(wrong)} captured interfaces or paths differ")
 
 
 def alarm_records(data: bytes) -> tuple[str, int]:
@@ -1034,6 +1211,12 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("xml", text.encode()))
         for key in (b"Path", b"RefID"):
             out.append(("linecomments", bytes([len(key)]) + key + text.encode()))
+    for text in INTERFACE_SEEDS:
+        out.append(("interface", struct.pack(">HB", 250, 64) + text.encode()))
+        for path in ("60[0]:51", "62:3", "2", "5"):
+            out.append(("idpath", bytes([len(path)]) + path.encode() + struct.pack(">H", len(text.encode())) + text.encode()))
+    for text in TAG_SEEDS:
+        out.append(("tagxml", text.encode()))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1161,6 +1344,7 @@ def main() -> None:
         for _ in range(60):
             inputs.append((kind, mutate(rng, seed)))
     inputs += xml_inputs(rng, 1500)
+    inputs += interface_inputs(rng, 1000, real_interfaces()[0])
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,
@@ -1199,6 +1383,7 @@ def main() -> None:
     check_encoders(rng, 300)
     check_registry(rng, 300)
     check_preset_streams()
+    check_real_interfaces()
 
 
 if __name__ == "__main__":
