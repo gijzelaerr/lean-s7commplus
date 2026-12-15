@@ -3168,6 +3168,34 @@ def testBlockInterface : IO Unit := do
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
 
+def testProgramComments : IO Unit := do
+  -- names as add() reads them: UTF-16BE with a zero byte, one byte per character otherwise
+  check (Comments.objectName (ByteArray.mk #[0x00, 0x44, 0x00, 0x42, 0x00, 0x00]) == "DB") "UTF-16 name"
+  check (Comments.objectName (ByteArray.mk #[0xff, 0x41]) == "\u00ffA") "Latin-1 name"
+  check (Comments.objectName (ByteArray.mk #[0xd8, 0x00, 0x00, 0x42]) == "\uFFFDB") "lone surrogate"
+  check (Comments.objectName (ByteArray.mk #[0x00, 0x41, 0xd8, 0x00, 0x41]) == "A\uFFFD") "surrogate and odd byte"
+  let name (text : String) : Item := .attribute 233 (.scalar (.wstring text.toUTF8))
+  -- the program with DB1 (with an FB child), an unnamed UDT, the I area, an OB
+  let items : List Item := [
+    .objectStart 3 0 0 0 0,
+    .objectStart 0x8A0E0001 2574 0 0 0, name "DB1",
+    .objectStart 0x8A120001 2578 0 0 0, name "Pump", .objectEnd, .objectEnd,
+    .objectStart 0x89FD0001 3932 0 0 0, .objectEnd,
+    .objectStart 80 0 0 0 0, .objectEnd,
+    .objectStart 0x8A140001 2577 0 0 0, name "Main", .objectEnd,
+    .objectEnd]
+  let found := (Comments.candidates items).map fun c => (c.name, c.area, c.root)
+  check (found == [("DB1", false, true), ("", true, false), ("Pump", false, false)]) "objects add takes, breadth first"
+  -- a sparse array with a key twice is refused
+  let twice := ByteArray.mk #[0x40, 0x14, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00]
+  check (decodeValue { data := twice } |>.toOption |>.isNone) "repeated sparse key"
+  let once := ByteArray.mk #[0x40, 0x14, 0x01, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00]
+  check (decodeValue { data := once } |>.toOption |>.isSome) "distinct sparse keys"
+  -- a document type declaration with only a name
+  check ((Xml.document "<!DOCTYPE a><a/>").toOption.map (·.tag) == some "a") "DOCTYPE name"
+  check ((Xml.document "<!DOCTYPE a SYSTEM \"x\"><a/>").toOption.isNone) "DOCTYPE with an identifier"
+  IO.println "program comments: ok"
+
 def testCommentResolution : IO Unit := do
   let motor := "<BlockInterface><Part Kind=\"DataTypeSource\" Block=\"Motor\"><Payload><Root>" ++
     "<Member Name=\"speed\" RID=\"0x02000005\" ID=\"51\" /></Root></Payload></Part></BlockInterface>"
@@ -3257,4 +3285,5 @@ def main : IO Unit := do
   testXml
   testBlockInterface
   testCommentResolution
+  testProgramComments
   IO.println "All s7commplus-lean tests passed."

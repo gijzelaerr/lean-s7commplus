@@ -129,6 +129,7 @@ Commands:
 | `symbols` | Every tag of every data block, with its access sequence and datatype, as s7commplus's browse() prints it |
 | `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
 | `cpu-state`, `block-properties RID`, `identify`, `clock` | The CPU's operating state, a block's properties, the I&M records and module name, the PLC clock |
+| `comments ZLIB_DICTS_DIR` | The comments typed in TIA Portal on every data block member and process-area tag, one `NAME<TAB>LANGUAGE<TAB>TEXT` line each (tabs, line ends and backslashes escaped), as s7commplus `get_comments()` resolves them. The preset dictionaries are LGPL-3.0 and not shipped: pass the zlib_dicts directory of the s7commplus package |
 | `subscribe COUNT AREA:LID:LID...` | Subscribe to the variables, print COUNT notifications (`REF=HEX` or `REF=error STATUS` per item) and unsubscribe. Plain and SessionKey sessions |
 | `alarms`, `subscribe-alarms COUNT` | The active alarms, one line per alarm after a count, or subscribe to alarms, print COUNT alarm notifications and unsubscribe. Plain and SessionKey sessions |
 | `set-clock NS --allow-control`, `set-operating-state STOP\|RUN --allow-control` | Set the PLC clock (nanoseconds since 1970, UTC) or switch the CPU to STOP or RUN and wait until it gets there. Refused without `--allow-control` |

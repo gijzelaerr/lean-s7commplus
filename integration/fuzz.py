@@ -156,6 +156,7 @@ PYTHON = {
     "presets": lambda data, offset: (presets(data), 0),
     "interface": lambda data, offset: (block_interface(data), 0),
     "resolve": lambda data, offset: (resolve_comments(data), 0),
+    "commentobjects": lambda data, offset: (comment_objects(data), 0),
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
 }
@@ -652,6 +653,87 @@ def _str16(data: bytes, pos: int) -> tuple[str, int]:
     if pos + 2 + n > len(data):
         raise ValueError("string")
     return data[pos + 2 : pos + 2 + n].decode("utf-8"), pos + 2 + n
+
+
+def comment_objects(data: bytes) -> str:
+    """The objects `CommentCollector.add` takes from an EXPLORE reply, as the Lean oracle prints them."""
+    from s7commplus.comments import _AREAS, _BLOCK_CLASS_IDS
+    from s7commplus.typeinfo import START_OF_OBJECT, parse_object_list
+
+    _return_value, offset = vlq.decode_uint64_vlq(data, 0)
+    offset = data.find(START_OF_OBJECT, offset)
+    pending = deque(parse_object_list(data, offset)[0] if offset >= 0 else [])
+    out = []
+    while pending:
+        obj = pending.popleft()
+        pending.extend(obj.objects)
+        rid = obj.relation_id
+        raw_name = obj.attributes.get(Ids.OBJECT_VARIABLE_TYPE_NAME, b"")
+        name = raw_name.decode("utf-16-be" if b"\x00" in raw_name else "latin-1", errors="replace").rstrip("\x00")
+        if rid not in _AREAS and not (name and obj.class_id in _BLOCK_CLASS_IDS):
+            continue
+        root = obj.class_id == Ids.DB_CLASS_RID and rid & 0xFFFF0000 == Ids.DB_ACCESS_AREA_BASE
+        documents = [obj.attributes.get(attribute, b"").hex() for attribute in COMMENT_ATTRIBUTES]
+        out.append(":".join([str(rid), str(obj.class_id), name.encode().hex(), str(int(rid in _AREAS)), str(int(root)), *documents]))
+    return ";".join(out) or "none"
+
+
+COMMENT_ATTRIBUTES = (Ids.OBJECT_VARIABLE_TYPE_NAME, Ids.DATA_INTERFACE_INTERFACE_DESCRIPTION, Ids.DATA_INTERFACE_LINE_COMMENTS)
+
+
+def _explore_object(rid: int, class_id: int, attributes: list[tuple[int, bytes]], children: list[bytes] = ()) -> bytes:
+    out = b"\xa1" + struct.pack(">I", rid) + vlq.encode_uint32_vlq(class_id) + b"\x00\x00"
+    for attribute, value in attributes:
+        out += b"\xa3" + vlq.encode_uint32_vlq(attribute) + value
+    return out + b"".join(children) + b"\xa2"
+
+
+def _wstring(text: str) -> bytes:
+    raw = text.encode()
+    return b"\x00\x15" + vlq.encode_uint32_vlq(len(raw)) + raw
+
+
+def _blob_value(data: bytes) -> bytes:
+    return b"\x00\x14\x00" + vlq.encode_uint32_vlq(len(data)) + data
+
+
+def _sparse_blobs(parts: list[bytes]) -> bytes:
+    out = b"\x40\x14"
+    for key, part in enumerate(parts, 1):
+        out += vlq.encode_uint32_vlq(key) + b"\x00" + vlq.encode_uint32_vlq(len(part)) + part
+    return out + b"\x00"
+
+
+def random_comment_objects(rng: random.Random) -> bytes:
+    """An EXPLORE reply of the program: blocks, areas and other objects, some nested, with names and documents."""
+    names = ["DB1", "Motor", "Pump", "", "A\u00e9", "\u00ff", "x" * 3]
+    rids = [0x8A0E0001, 0x8A0E0002, 0x8A120001, 0x89FD0001, 80, 81, 82, 83, 84, 85, 3, 0x8A0E0001]
+    classes = [Ids.DB_CLASS_RID, Ids.FB_CLASS_RID, Ids.UDT_CLASS_RID, 2577, 0]
+
+    def name_value() -> bytes:
+        choice = rng.randrange(6)
+        name = rng.choice(names)
+        if choice == 0:
+            return _blob_value(name.encode("utf-16-be") + b"\x00" * rng.randrange(3))
+        if choice == 1:
+            return _blob_value(bytes(rng.randrange(256) for _ in range(rng.randrange(5))))
+        if choice == 2:
+            return _blob_value(name.encode("latin-1"))
+        return _wstring(name)
+
+    def document() -> bytes:
+        data = bytes(rng.randrange(256) for _ in range(rng.randrange(8))) + bytes.fromhex(rng.choice(["787d66052b13", "787d3c55436a", ""]))
+        return _sparse_blobs([data, data[:3]]) if rng.randrange(3) == 0 else _blob_value(data)
+
+    def make(depth: int) -> bytes:
+        attributes = []
+        for attribute in COMMENT_ATTRIBUTES + (Ids.OBJECT_VARIABLE_TYPE_NAME, 1):
+            if rng.randrange(3):
+                attributes.append((attribute, name_value() if attribute == Ids.OBJECT_VARIABLE_TYPE_NAME else document()))
+        children = [make(depth + 1) for _ in range(rng.randrange(3))] if depth < 3 else []
+        return _explore_object(rng.choice(rids), rng.choice(classes), attributes, children)
+
+    return vlq.encode_uint64_vlq(rng.choice([0, 0, 0, 5])) + b"".join(make(0) for _ in range(rng.randrange(1, 4)))
 
 
 def resolve_comments(data: bytes) -> str:
@@ -1375,6 +1457,7 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("tagxml", text.encode()))
     for k in range(6):
         out.append(("resolve", random_program(random.Random(k))))
+        out.append(("commentobjects", random_comment_objects(random.Random(k))))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1504,6 +1587,7 @@ def main() -> None:
     inputs += xml_inputs(rng, 1500)
     inputs += interface_inputs(rng, 1000, real_interfaces()[0])
     inputs += [("resolve", random_program(rng)) for _ in range(800)]
+    inputs += [("commentobjects", random_comment_objects(rng)) for _ in range(800)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,

@@ -100,6 +100,12 @@ in the Python reference's representation:
   languages, `|`, for each query the text `find` gives (or `-`) `/` the texts by language,
   joined by `,`, all strings in hex (`Comments.resolve`, s7commplus `CommentCollector`);
   CONSUMED is always 0.
+- `commentobjects`: an EXPLORE reply as the emulator sends it (a VLQ return value, then the
+  objects), as the objects `add` takes, in its order, `RID:CLASS:NAME:AREA:ROOT:NAMEATTR:INTERFACE:COMMENTS`
+  joined by `;` (ids in decimal, `AREA` and `ROOT` 0 or 1, the name and the bytes of the three
+  attributes in hex), or `none` (`Comments.candidates`, s7commplus `CommentCollector.add`). A
+  reply whose objects do not start right after the return value is refused (s7commplus scans
+  for them); the return value itself is not checked, as `add` does not check it; CONSUMED is always 0.
 - `interface`: the member limit (UInt16), the depth limit (UInt8) and a UTF-8
   `<BlockInterface>` document, as `[MEMBER...];SOURCE;KIND;REFERENCES` with each member
   `(NAME:TYPE:LID:OFFSET:RID:SECTION:ID:REFERENCED,FIELD,...)`, strings in hex, absent ones
@@ -541,6 +547,17 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "xml" => do
       let e ← readDocument data
       pure (xmlText e, 0)
+    | "commentobjects" => do
+      let (_, c) ← Vlq.decodeUInt64 cursor
+      if c.offset < data.size && data.get! c.offset != 0xa1 &&
+          (data.extract c.offset data.size).toList.contains 0xa1 then
+        throw (.invalidField c.offset "objects do not start after the return value")
+      let (items, _) ← decodeTrees c.remaining c
+      let bit (b : Bool) := if b then "1" else "0"
+      let text := ";".intercalate ((Comments.candidates items).map fun o =>
+        ":".intercalate ([toString o.relationId.toNat, toString o.classId.toNat,
+          toHex o.name.toUTF8, bit o.area, bit o.root] ++ o.documents.map toHex))
+      pure (if text.isEmpty then "none" else text, 0)
     | "resolve" => do
       let text ← resolveLine data
       pure (if text.isEmpty then "none" else text, 0)

@@ -41,7 +41,8 @@ def cli(port: int, *args: str, flags: tuple[str, ...] = ()) -> subprocess.Comple
     # sequence number (gijzelaerr/s7commplus#288).
     prefix = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD] if KEYED else ["--emulator"]
     return subprocess.run(
-        [str(CLI), *prefix, *flags, "127.0.0.1", str(port), *args], capture_output=True, text=True, timeout=60, check=False
+        [str(CLI), *prefix, *flags, "127.0.0.1", str(port), *args],
+        capture_output=True, text=True, encoding="utf-8", timeout=60, check=False,
     )
 
 
@@ -119,6 +120,37 @@ def subscription_checks(port: int, sessionkey: bool) -> None:
         if process.poll() is None:
             process.kill()
             process.wait()
+
+
+DICTIONARIES = Path(__import__("s7commplus").__file__).resolve().parent / "zlib_dicts"
+PLAIN_COMMENTS: list[str] = []
+
+
+def unescape(field: str) -> str:
+    return re.sub(r"\\(.)", lambda m: {"t": "\t", "n": "\n", "r": "\r"}.get(m.group(1), m.group(1)), field)
+
+
+def comment_checks(port: int, sessionkey: bool) -> None:
+    """comments: the Lean client resolves the emulator's documents as s7commplus get_comments() does."""
+    lean = cli(port, "comments", str(DICTIONARIES))
+    expect(lean.returncode == 0, f"comments: {lean.stderr!r}")
+    lines = lean.stdout.splitlines()
+    if sessionkey:
+        # s7commplus does not explore for comments in a V1 SessionKey session; the Lean client does
+        expect(lines == PLAIN_COMMENTS, f"comments in a SessionKey session agree with a plain one: {lines!r}")
+        return
+    client = Client()
+    client.connect("127.0.0.1", port=port)
+    try:
+        comments = client.get_comments()
+    finally:
+        client.disconnect()
+    python = [(name, language, text) for name in comments for language, text in comments._entries[name].items()]
+    entries = [tuple(unescape(field) for field in line.split("\t")) for line in lines]
+    expect(entries == python, f"comments agree with get_comments(): {entries!r} {python!r}")
+    expect(("DB1.limits", "en-US", "Limits\ttab & line\nfeed") in entries and ("IArea.Drive.speed", "de-DE", "Drehzahl") in entries,
+           f"comments resolve UDTs, FBs and areas: {entries!r}")
+    PLAIN_COMMENTS[:] = lines
 
 
 def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
@@ -268,6 +300,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         mine = cli(port, "read", "7", "0", "4")
         expect(mine.stdout.strip() == "01020304", f"Lean client reads the Python client's write: {mine.stdout!r}")
         expect(python_multi == lean_multi, f"Python db_read_multi agrees with read-multi: {python_multi!r}")
+        comment_checks(port, sessionkey)
         subscription_checks(port, sessionkey)
         alarm_checks(port)
     finally:

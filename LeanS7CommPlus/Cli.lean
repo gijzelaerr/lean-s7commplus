@@ -1,4 +1,5 @@
 import LeanS7CommPlus.Multi
+import LeanS7CommPlus.ProgramComments
 
 /-!
 # The commands both command-line clients run
@@ -118,7 +119,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | cpu-state | block-properties RID | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | cpu-state | block-properties RID | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
@@ -129,6 +130,7 @@ inductive Command where
   | browse
   | cpuState
   | blockProperties (relationId : UInt32)
+  | comments (dictionaries : String)
   | identify
   | clock
   | readLids (area : UInt32) (lids : List UInt32)
@@ -174,6 +176,7 @@ def parseCommand : List String → Option Command
   | ["browse"] => some .browse
   | ["cpu-state"] => some .cpuState
   | ["block-properties", rid] => do pure (.blockProperties (← parseId rid))
+  | ["comments", dictionaries] => some (.comments dictionaries)
   | ["identify"] => some .identify
   | ["clock"] => some .clock
   | "read-lids" :: area :: lids@(_ :: _) => do pure (.readLids (← parseId area) (← lids.mapM parseId))
@@ -233,6 +236,22 @@ def blockPropertiesLines (p : BlockProperties) : List String :=
     p.typeInfoRid.toList.map (fun rid => s!"type-info {showCode rid.toUInt64}") ++
     p.dataBlockKind.toList.map (fun kind => s!"db-kind {kind.name}")
 
+/-- A comment field on one line: backslash, tab, line feed and carriage return escaped. -/
+def escapeField (text : String) : String :=
+  String.join (text.toList.map fun c =>
+    if c == '\\' then "\\\\" else if c == '\t' then "\\t" else if c == '\n' then "\\n"
+    else if c == '\r' then "\\r" else c.toString)
+
+/-- The preset dictionaries: every `.xml` file in `directory` (s7commplus/zlib_dicts/, which
+    is LGPL-3.0 and not part of this package), without the line feeds that end the file, as
+    s7commplus loads them. -/
+def readDictionaries (directory : System.FilePath) : IO (List ByteArray) := do
+  let entries ← directory.readDir
+  let files := (entries.toList.map (·.path)).filter (·.extension == some "xml")
+  files.mapM fun file => do
+    let data ← IO.FS.readBinFile file
+    pure ⟨(data.toList.reverse.dropWhile (· == 0x0a)).reverse.toArray⟩
+
 /-- An I&M text field as s7commplus reads it: ASCII, other bytes as `?`, without the
     spaces and zero bytes around it. -/
 def imText (field : ByteArray) : String :=
@@ -290,6 +309,17 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
     let (session, properties) ← PlcSession.readBlockProperties session relationId
     for line in blockPropertiesLines properties do
       IO.println line
+    pure session
+  | .comments directory => do
+    let dictionaries ← readDictionaries directory
+    if dictionaries.isEmpty then throw <| IO.userError s!"no preset dictionaries in {directory}"
+    let (session, items) ← PlcSession.explore session 3 Comments.attributes
+    match Comments.collect dictionaries items with
+    | .error message => throw <| IO.userError s!"comments: {message}"
+    | .ok resolved =>
+      for (name, texts) in resolved.entries do
+        for (language, text) in texts do
+          IO.println s!"{escapeField name}\t{escapeField language}\t{escapeField text}"
     pure session
   | .identify => do
     let (session, identification) ← PlcSession.readIdentification session

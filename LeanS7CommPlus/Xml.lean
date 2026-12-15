@@ -27,7 +27,7 @@ It follows expat where it accepts:
 
 It refuses, where expat may accept: names with a character outside ASCII or with two colons,
 declaring the `xml` or `xmlns` prefix or binding their URIs, processing instructions other
-than the declaration, a document type declaration, and an encoding other than UTF-8. None
+than the declaration, a document type declaration with more than a name, and an encoding other than UTF-8. None
 of these has been seen in a controller document.
 -/
 
@@ -419,6 +419,16 @@ def document (input : String) : Except String Element := do
       if isSpace c then declaration (c :: rest) else throw "processing instructions are not supported"
     | _ => pure cs
   let cs ← misc fuel cs
+  -- A document type declaration with only a name declares nothing (expat reads it as well).
+  let cs ← match cs with
+    | '<' :: '!' :: 'D' :: 'O' :: 'C' :: 'T' :: 'Y' :: 'P' :: 'E' :: c :: rest =>
+      if isSpace c then do
+        let (_, after) ← name (skipSpaces rest)
+        match skipSpaces after with
+        | '>' :: after => misc fuel after
+        | _ => throw "document type declarations with an identifier or subset are not supported"
+      else throw "markup declarations are not supported"
+    | _ => pure cs
   match cs with
   | '<' :: '!' :: _ => throw "markup declarations are not supported"
   | '<' :: '?' :: _ => throw "processing instructions are not supported"

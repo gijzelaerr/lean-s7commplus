@@ -133,7 +133,8 @@ def Value.Fits : Value → Prop
     values.length < 2 ^ 32 ∧ ∀ value ∈ values, value.datatype = DataType.blob ∧ value.LengthsFit
   | .sparse datatype entries =>
     (datatype = DataType.blob ∨ datatype = DataType.wstring) ∧
-      ∀ entry ∈ entries, entry.1 ≠ 0 ∧ entry.2.datatype = datatype ∧ entry.2.LengthsFit
+      (∀ entry ∈ entries, entry.1 ≠ 0 ∧ entry.2.datatype = datatype ∧ entry.2.LengthsFit) ∧
+      (entries.map (·.1)).Nodup
 
 def decodeArray (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (_, cursor) ← cursor.readUInt8
@@ -182,7 +183,9 @@ def decodeSparse (cursor : Cursor) : Except DecodeError (Value × Cursor) := do
   let (datatype, cursor) ← cursor.readUInt8
   if datatype = DataType.blob ∨ datatype = DataType.wstring then
     let (entries, cursor) ← decodeSparseEntries datatype cursor.remaining cursor
-    pure (.sparse datatype entries, cursor)
+    -- a key twice is ambiguous; s7commplus refuses it too (`decode_pvalue_sparse_array`)
+    if (entries.map (·.1)).Nodup then pure (.sparse datatype entries, cursor)
+    else throw (.invalidField cursor.offset "sparse array key repeated")
   else
     throw (.invalidField (cursor.offset - 1) s!"unsupported sparse array datatype {datatype}")
 
@@ -513,7 +516,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
     simp only [Cursor.mk.injEq, true_and]
     omega
   | sparse datatype entries =>
-    obtain ⟨htype, hentries⟩ := hfit
+    obtain ⟨htype, hentries, hnodup⟩ := hfit
     have hshape : Value.encode (.sparse datatype entries) ++ suffix =
         bytes #[0x40] ++ (bytes #[datatype] ++ (encodeSparseEntries entries ++ suffix)) := by
       simp only [Value.encode, ByteArray.append_assoc]
@@ -537,7 +540,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
       List.size_toArray, List.length_cons, List.length_nil]
     rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega] at r2 ⊢
     rw [r2]
-    simp only [pure, Except.pure, Value.encode, ByteArray.size_append, bytes_size,
+    simp only [hnodup, ite_true, pure, Except.pure, Value.encode, ByteArray.size_append, bytes_size,
       List.size_toArray, List.length_cons, List.length_nil]
     congr 2
     simp only [Cursor.mk.injEq, true_and]
@@ -1225,6 +1228,9 @@ theorem decodeSparse_canonical (cursor next : Cursor) (value : Value)
         split at h
         · contradiction
         · rename_i _ r3 h3
+          split at h
+          rotate_left
+          · simp [throw, throwThe, MonadExceptOf.throw] at h
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨-, -, hn1⟩ := readUInt8_extract _ _ _ h1
@@ -1572,7 +1578,7 @@ theorem Value.form_encode (value : Value) (hfit : value.Fits) : value.Form value
       exact ⟨_, _, rfl, hblob, PValue.bodyForm_encodeBody value hlen,
         ih (fun v hv => hvalues v (by simp [hv]))⟩
   | sparse datatype entries =>
-    obtain ⟨htype, hentries⟩ := hfit
+    obtain ⟨htype, hentries, -⟩ := hfit
     refine ⟨encodeSparseEntries entries, by simp [Value.encode], htype, ?_⟩
     induction entries with
     | nil => exact Vlq.uint32Form_encode 0
