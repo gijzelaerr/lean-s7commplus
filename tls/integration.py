@@ -345,7 +345,7 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
         server.keylog = directory / f"keylog-{port}"
         server._ssl_context.keylog_filename = str(server.keylog)
         try:
-            result = cli(["--insecure"], port, "browse", options=options)
+            result = cli(["--insecure"], port, "browse", options=(*options, "--emulator"))
             expect(result.returncode == code, f"{label}: exits {code}", result)
             expect(message in result.stderr, f"{label}: reports {message!r}", result)
             expect(server.responses == responses, f"{label}: the emulator got the expected response", result)
@@ -358,7 +358,7 @@ def legitimation(directory: Path, key_path: Path, cert_path: Path) -> None:
     stock.start(port=0, use_tls=True, tls_cert=str(cert_path), tls_key=str(key_path))
     port = stock.port
     try:
-        result = cli(["--insecure"], port, "browse", options=("--password", "secret"))
+        result = cli(["--insecure"], port, "browse", options=("--password", "secret", "--emulator"))
         expect(result.returncode == 1, "stock emulator: --password exits 1", result)
         expect(
             "does not report a protection level" in result.stderr,
@@ -443,7 +443,8 @@ def main() -> None:
         try:
             for check in (["--pin", pin], ["--insecure"]):
                 label = check[0]
-                browse = cli(check, port, "browse")
+                # The emulator sends no ExploreId before the objects of an EXPLORE reply.
+                browse = cli(check, port, "browse", options=("--emulator",))
                 expect(browse.returncode == 0, f"{label}: browse exits 0", browse)
                 expect("connected over TLSv1.3" in browse.stderr, f"{label}: the session runs over TLS 1.3", browse)
                 if label == "--insecure":

@@ -2986,6 +2986,29 @@ def testTypedWrites : IO Unit := do
     some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
     "each tag gets the value of its own form"
 
+/-- Session information from the handshake: OMS versions and the device string, as
+    s7commplus `extract_session_oms_version` and `parse_device_string` read them. -/
+def testSessionInfo : IO Unit := do
+  let element (key value : UInt32) := udintElement key value
+  let device := "1;6ES7 512-1SK01-0AB0 ;V1.8".toUTF8
+  let ssv := structHeader 0x13a ++ element 315 384 ++ Vlq.encodeUInt32 319 ++ bytes #[0x00, 0x15] ++
+    Vlq.encodeUInt32 (UInt32.ofNat device.size) ++ device ++ element 316 192 ++ bytes #[0x00]
+  check (sessionOmsVersion ssv == some (384, some 192)) "the walk steps over the device string to ProjectOMS"
+  check (sessionOmsVersion (structHeader 0x13a ++ element 315 448 ++ bytes #[0x00]) == some (448, none))
+    "a missing ProjectOMS is none, not 0"
+  check (sessionOmsVersion (bytes #[0x00, 0x04, 0x02]) == none) "a bare UDInt has no OMS versions"
+  check (sessionOmsVersion (structHeader 0x13a ++ Vlq.encodeUInt32 320 ++ bytes #[0x10, 0x04, 0x00] ++
+      element 315 64 ++ bytes #[0x00]) == none) "the walk stops at an element it cannot size"
+  match deviceInfo ssv with
+  | some info =>
+    check (info.orderNumber == "6ES7 512-1SK01-0AB0" && info.firmware == "V1.8") "the fields are stripped"
+    check (info.name == some "CPU 1512SP F-1 PN" && info.family == some "s7-1500-sp") "the table names the CPU"
+  | none => check false "the device string parses"
+  check ((parseDeviceString "1;;V1.0").isNone) "an empty order number is refused"
+  check ((parseDeviceString "1;6ES7 999-9ZZ99-9ZZ9").isNone) "two fields are refused"
+  check (((parseDeviceString "1;6ES7 999-9ZZ99-9ZZ9;x;V9").map (·.firmware)) == some "V9") "the firmware is the last field"
+  check (pythonStrip "\u3000 x \u00a0" == "x") "strip removes what Python's isspace accepts"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -3043,4 +3066,5 @@ def main : IO Unit := do
   testBlockProperties
   testIdentification
   testTypedWrites
+  testSessionInfo
   IO.println "All s7commplus-lean tests passed."

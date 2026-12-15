@@ -205,6 +205,28 @@ as a whole. `Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
 given), and `TlsClient.readDbMulti` and `writeDbMulti`, use them. The payloads and splits
 equal s7commplus's byte for byte.
 
+### Session information
+
+Modules: `LeanS7CommPlus.SessionInfo`, `LeanS7CommPlus.Devices`, `LeanS7CommPlus.Session`.
+
+What s7commplus reports about a session without an extra request. `Client.serverSessionRoles`
+and `Client.serverSessionRole` are attributes 305 and 299 of the CreateObject reply, the last
+scalar UDInt of each as s7commplus keeps them (`decodeCreateObjectReply_canonical` states
+them). `Client.sessionOmsVersion` walks the ServerSessionVersion struct at its element
+boundaries (`structElements`): `sessionOmsVersion_omsVersionStruct` reads back the SystemOMS
+and ProjectOMS of a struct built with them, `structElementsFrom_udint` and
+`structElementsFrom_terminator` are its steps. `Client.deviceInfo` splits the device string:
+`parseDeviceString_spec` (the order number is the second field, stripped as Python strips,
+and nonempty) and `parseDeviceString_name` (name and family come only from the table). The
+table is generated from s7commplus's (`integration/devices_table.py`, checked in CI).
+
+`decodeCreateObjectReply` now refuses a reply whose ServerSessionVersion is not in canonical
+form: the session echoes the value it re-encodes, and s7commplus echoes the bytes as sent,
+so the two would differ on the wire. EXPLORE replies of a controller must end their objects
+with zero bytes, or an IntegrityId and zero bytes (`exploreItems`, `zeroTrailer`); s7commplus scans whatever follows, so a byte that closes
+an object early no longer makes the two read different CPU states. The fuzzer kinds
+`sessioninfo` and `createobj` compare both with s7commplus.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.

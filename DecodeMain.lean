@@ -56,6 +56,14 @@ in the Python reference's representation:
   (UInt32); `dbwrite`: an item count, then per item the data block, start, a UInt16 length and
   the bytes; `arearead`: the area's object id, start and size (UInt32); `areawrite`: the area's
   object id and start (UInt32), a UInt16 length and the bytes. All big-endian.
+- `sessioninfo`: a ServerSessionVersion, as `SYSTEM/PROJECT` (s7commplus
+  `extract_session_oms_version`, `-` for none) and `|` and the device information
+  (`parse_device_string` of the device string: order number, firmware and module name as
+  hex, and the family, joined by `/`, or `-`); never `err`.
+- `createobj`: a CreateObject reply payload from its return value on, as the
+  ServerSessionVersion, the fingerprint and the challenge in hex and the Role and Roles
+  attributes, joined by `/` (`-` for one not sent); `err` without an object id or a
+  ServerSessionVersion.
 - `tagwrite`: not a decoder but the encoder check of typed tag writes: a software datatype
   (a byte) and a tag's raw bytes, as the hex of the value s7commplus `write_tags` sends
   (`writeForm`, `typedValue`, `Value.encode`), or a rejection when the datatype has no
@@ -277,6 +285,20 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "level" => (decodeProtectionLevel data).map fun level => (toString level.toNat, 0)
     | "mode" =>
       .ok (((sessionVersionString data).bind decideLegitimationMode).elim "none" LegitimationMode.name, 0)
+    | "sessioninfo" =>
+      let oms := match sessionOmsVersion data with
+        | none => "-"
+        | some (system, project) => s!"{system.toNat}/{project.elim "-" (toString ·.toNat)}"
+      let device := match deviceInfo data with
+        | none => "-"
+        | some info =>
+          s!"{toHex info.orderNumber.toUTF8}/{toHex info.firmware.toUTF8}/" ++
+            s!"{info.name.elim "-" (toHex ·.toUTF8)}/{info.family.getD "-"}"
+      .ok (s!"{oms}|{device}", 0)
+    | "createobj" => (decodeCreateObjectReply data).map fun reply =>
+      let number (value : Option UInt32) := value.elim "-" (toString ·.toNat)
+      (s!"{toHex reply.serverSessionVersion}/{reply.fingerprint.elim "-" (toHex ·.toUTF8)}/" ++
+        s!"{reply.challenge.elim "-" toHex}/{number reply.role}/{number reply.roles}", 0)
     | "vartypes" => (decodeVartypeList cursor).map fun (list, c) =>
       (";".intercalate (list.elements.map fun e =>
         s!"{e.lid.toNat}:{e.symbolCrc.toNat}:{e.softdatatype.toNat}:{e.attributeFlags.toNat}:{e.bitOffsetFlags.toNat}"),

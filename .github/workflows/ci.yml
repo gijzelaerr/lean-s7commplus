@@ -68,6 +68,8 @@ jobs:
         run: python integration/conformance.py check-oracle .lake/build/bin/s7commplus-lean-decode${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: The Python decoders against the conformance corpus
         run: python integration/conformance.py check-python
+      - name: The device table equals s7commplus's
+        run: python integration/devices_table.py --check
 
   tls:
     name: Optional TLS package (ubuntu-latest)

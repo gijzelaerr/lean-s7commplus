@@ -31,6 +31,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   `writeDbMulti`); `writeTags` writes each tag's bytes in the PValue form of its software
   datatype, as s7commplus `write_tags()` (`typedValue_spec`, fuzzed byte for byte);
 - list the data blocks (EXPLORE);
+- report the session's roles, OMS versions and device (order number, firmware, module name and
+  family) from the handshake, as s7commplus does (`Client.serverSessionRoles`,
+  `Client.sessionOmsVersion`, `Client.deviceInfo`);
 - read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
   `PlcSession.readCpuState`);
 - read a block's properties, except what its IdentES document holds (author, family,

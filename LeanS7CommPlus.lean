@@ -41,3 +41,5 @@ import LeanS7CommPlus.MultiAssurance
 import LeanS7CommPlus.Cli
 import LeanS7CommPlus.Subscription
 import LeanS7CommPlus.TypedWrite
+import LeanS7CommPlus.Devices
+import LeanS7CommPlus.SessionInfo

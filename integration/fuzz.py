@@ -62,7 +62,14 @@ from s7commplus.client import (
 )
 from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.catalog import _WIRE_TYPES, _WRITE_FORMS
-from s7commplus.codec import PValueArray, decode_pvalue_to_bytes, encode_pvalue_array, encode_pvalue_typed
+from s7commplus.codec import (
+    PValueArray,
+    decode_pvalue_to_bytes,
+    encode_pvalue_array,
+    encode_pvalue_typed,
+    parse_create_object_attributes,
+)
+from s7commplus.devices import parse_device_string
 from s7commplus._session_core import SessionCore
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.identification import (
@@ -80,7 +87,7 @@ from s7commplus.identification import (
     parse_im3,
     parse_variable_reply,
 )
-from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
+from s7commplus.legitimation import decide_legitimation_mode, extract_session_oms_version, extract_session_version_string
 from s7commplus.protocol import DataType, Ids, ProtocolVersion
 from s7commplus.server import _parse_subscription_object
 from s7commplus.subscription import (
@@ -123,6 +130,8 @@ PYTHON = {
     "readreply": lambda data, offset: (read_reply(data), 0),
     "writereply": lambda data, offset: (write_reply(data), 0),
     "reassemble": lambda data, offset: (reassemble(data), 0),
+    "sessioninfo": lambda data, offset: (session_info(data), 0),
+    "createobj": lambda data, offset: (create_object(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -331,6 +340,42 @@ class _PlainSession:
     _MAX_REASSEMBLED_FRAGMENTS = SessionCore._MAX_REASSEMBLED_FRAGMENTS
 
 
+def session_info(raw: bytes) -> str:
+    """What s7commplus reports from a ServerSessionVersion: `session_oms_version` and `device_info`."""
+    versions = extract_session_oms_version(raw)
+    oms = "-" if versions is None else f"{versions[0]}/{'-' if versions[1] is None else versions[1]}"
+    device_string = extract_session_version_string(raw)
+    info = None if device_string is None else parse_device_string(device_string)
+    if info is None:
+        return f"{oms}|-"
+    name = "-" if info.name is None else info.name.encode().hex()
+    return f"{oms}|{info.order_number.encode().hex()}/{info.firmware.encode().hex()}/{name}/{info.family or '-'}"
+
+
+def create_object(payload: bytes) -> str:
+    """The session attributes s7commplus keeps from a CreateObject reply payload (from the return value on)."""
+    _, offset = vlq.decode_uint64_vlq(payload, 0)
+    if offset >= len(payload) or payload[offset] == 0:
+        raise ValueError("no object id")
+    count = payload[offset]
+    offset += 1
+    for _ in range(count):
+        _, consumed = vlq.decode_uint32_vlq(payload, offset)
+        offset += consumed
+    attributes = parse_create_object_attributes(payload[offset:])
+    if attributes.server_session_version is None:
+        raise ValueError("no ServerSessionVersion")
+
+    def number(value: int | None) -> str:
+        return "-" if value is None else str(value)
+
+    fingerprint = attributes.public_key_fingerprint
+    challenge = attributes.session_challenge
+    return (f"{attributes.server_session_version.hex()}/{'-' if fingerprint is None else fingerprint.encode().hex()}/"
+            f"{'-' if challenge is None else challenge.hex()}/{number(attributes.server_session_role)}/"
+            f"{number(attributes.server_session_roles)}")
+
+
 def reassemble(data: bytes) -> str:
     """A whole fragmented response, reassembled as s7commplus's receive path does it outside SessionKey sessions."""
     reader = SessionCore._reassemble(_PlainSession(), data)  # type: ignore[arg-type]
@@ -511,6 +556,31 @@ def seeds() -> list[tuple[str, bytes]]:
                    "1;6ES7 212-1AE50-0XB0 ;V1.0", "1;6ES7 672-7FC01-0YA0;V21.9", "1;6ES7 SIM-01500-APLC;S4.1"]:
         paom = device.encode()
         out.append(("mode", bytes.fromhex("00170000013a823f0015") + bytes([len(paom)]) + paom + b"\x00"))
+    # ServerSessionVersions with SystemOMS (315), ProjectOMS (316) and a device string (319)
+    # between them, as real PLCs send it; one without a project, one with a bare UDInt.
+    def udint(key: int, value: int) -> bytes:
+        return vlq.encode_uint32_vlq(key) + b"\x00\x04" + vlq.encode_uint32_vlq(value)
+
+    def wstring(key: int, text: str) -> bytes:
+        return vlq.encode_uint32_vlq(key) + b"\x00\x15" + vlq.encode_uint32_vlq(len(text.encode())) + text.encode()
+
+    for device, project in [("1;6ES7 512-1SK01-0AB0;V1.8", 192), ("1;6ES7 214-1AG40-0XB0 ;V4.2", 0),
+                            ("1;6ES7 SIM-01500-VPLC;V3.1", 320), ("1;6ES7 999-9ZZ99-9ZZ9;V9.9", 64)]:
+        out.append(("sessioninfo", b"\x00\x17" + bytes.fromhex("0000013a") + udint(315, 384) + wstring(319, device)
+                    + udint(316, project) + b"\x00"))
+    out.append(("sessioninfo", b"\x00\x17" + bytes.fromhex("0000013a") + udint(315, 448) + b"\x00"))
+    out.append(("sessioninfo", b"\x00\x04" + vlq.encode_uint32_vlq(2)))
+    # CreateObject replies from the return value on: a CPU 1214C FW V4.2.2 with a SessionKey
+    # (fixtures/s7-1200-v4.2-sessionkey-session.json) and the same with a second Role and a Roles
+    # attribute added to its ServerSession object.
+    session = json.loads((ROOT / "fixtures" / "s7-1200-v4.2-sessionkey-session.json").read_text())
+    for frame in session["frames"]:
+        if frame["label"] == "CreateObject" and frame["direction"] == "plc-to-client":
+            body = bytes.fromhex(frame["hex"])[4:-4][10:]
+            out.append(("createobj", body))
+            end = body.rindex(b"\xa2")  # the end of the ServerSession object
+            out.append(("createobj", body[:end] + b"\xa3\x82\x2b\x00\x04\x81\x80\x80\x80\x02"
+                        + b"\xa3\x82\x31\x00\x04\x83\x7f" + body[end:]))
     for hexed in [GT_SCRATCH_VARTYPES, GT_TIME_VARTYPES, "0000", "0014" + "00000000" + "0900000000000000018ac000" + "08000800" + "0000"]:
         out.append(("vartypes", bytes.fromhex(hexed)))
     for hexed in [GT_SCRATCH_VARNAMES, "0000", "0005034142430000"]:

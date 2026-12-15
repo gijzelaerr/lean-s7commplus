@@ -138,6 +138,10 @@ def activationPayload (sessionId : UInt32) (sequence : UInt16) : ByteArray :=
     Vlq.encodeUInt32 5 ++ encodeObjectQualifier .fixed sequence.toUInt32 ++ bytes #[0, 0, 0]
 
 def AttributeId.effectiveProtectionLevel : UInt32 := 1842
+/-- ServerSession.Role and ServerSession.Roles (s7commplus `SERVER_SESSION_ROLE_ID`,
+    `SERVER_SESSION_ROLES_ID`). -/
+def AttributeId.serverSessionRole : UInt32 := 299
+def AttributeId.serverSessionRoles : UInt32 := 305
 
 /-- GetVarSubstreamed of one address of an object, with a request field and four
     fill bytes. -/
@@ -210,15 +214,33 @@ structure CreateObjectReply where
   fingerprint : Option String
   /-- The 20-byte session challenge a SessionKey controller sends in attribute 303. -/
   challenge : Option ByteArray
+  /-- ServerSession.Role (attribute 299), a UDInt: the role of this session. -/
+  role : Option UInt32 := none
+  /-- ServerSession.Roles (attribute 305), a UDInt: every role the session may take. -/
+  roles : Option UInt32 := none
 
-/-- The first text value of attribute 233 that looks like a key fingerprint. -/
+/-- The last text value of attribute 233 that looks like a key fingerprint: s7commplus
+    `parse_create_object_attributes` keeps the last one. -/
 def findFingerprint : List Item → Option String
   | [] => none
   | .attribute 233 (.scalar (.wstring text)) :: rest =>
-    match String.fromUTF8? text with
-    | some value => if value.length = 19 ∧ value.toList[2]? = some ':' then some value else findFingerprint rest
-    | none => findFingerprint rest
+    match findFingerprint rest with
+    | some later => some later
+    | none =>
+      match String.fromUTF8? text with
+      | some value => if value.length = 19 ∧ value.toList[2]? = some ':' then some value else none
+      | none => none
   | _ :: rest => findFingerprint rest
+
+/-- The last scalar UDInt of attribute `id`, as s7commplus keeps ServerSession.Role and
+    Roles. -/
+def findUDInt (id : UInt32) : List Item → Option UInt32
+  | [] => none
+  | .attribute attributeId (.scalar (.udint value)) :: rest =>
+    match findUDInt id rest with
+    | some later => some later
+    | none => if attributeId = id then some value else none
+  | _ :: rest => findUDInt id rest
 
 /-- The first USINT array of attribute 303: the session challenge. -/
 def findChallenge : List Item → Option ByteArray
@@ -226,7 +248,15 @@ def findChallenge : List Item → Option ByteArray
   | .attribute 303 (.array 0x02 elements) :: _ => some elements
   | _ :: rest => findChallenge rest
 
-/-- Decode a CreateObject reply payload: return value, object ids, then the tree. -/
+/-- Whether `needle` occurs in `haystack` as contiguous bytes. -/
+def containsBytes (haystack needle : ByteArray) : Bool :=
+  (List.range (haystack.size + 1)).any fun start => haystack.extract start (start + needle.size) == needle
+
+/-- Decode a CreateObject reply payload: return value, object ids, then the tree. The
+    session echoes the ServerSessionVersion in SetupSession as s7commplus does, as the
+    bytes the PLC sent; the decoder re-encodes the value, so a reply whose attribute 306
+    is not in canonical form (leading zero VLQ groups, flags `0x90`) is refused rather
+    than echoed differently. -/
 def decodeCreateObjectReply (payload : ByteArray) : Except DecodeError CreateObjectReply := do
   let cursor : Cursor := { data := payload }
   let (returnValue, cursor) ← Vlq.decodeUInt64 cursor
@@ -238,9 +268,12 @@ def decodeCreateObjectReply (payload : ByteArray) : Except DecodeError CreateObj
   let some sessionId := ids.head? | throw (.invalidField 0 "no object id")
   let some version := attributeBytes AttributeId.serverSessionVersion items
     | throw (.invalidField 0 "CreateObject reply has no ServerSessionVersion")
+  unless containsBytes payload (Vlq.encodeUInt32 AttributeId.serverSessionVersion ++ version) do
+    throw (.invalidField 0 "the ServerSessionVersion is not in canonical form")
   pure
     { returnValue, sessionId, serverSessionVersion := version, fingerprint := findFingerprint items,
-      challenge := findChallenge items }
+      challenge := findChallenge items, role := findUDInt AttributeId.serverSessionRole items,
+      roles := findUDInt AttributeId.serverSessionRoles items }
 
 /-! ## The session state machine -/
 
@@ -473,7 +506,10 @@ theorem decodeCreateObjectReply_canonical (payload : ByteArray) (reply : CreateO
       VlqListForm ids idsBytes ∧ ids.head? = some reply.sessionId ∧
       Closes [] items ∧ ItemsForm items treeBytes ∧
       attributeBytes AttributeId.serverSessionVersion items = some reply.serverSessionVersion ∧
-      reply.fingerprint = findFingerprint items ∧ reply.challenge = findChallenge items := by
+      reply.fingerprint = findFingerprint items ∧ reply.challenge = findChallenge items ∧
+      reply.role = findUDInt AttributeId.serverSessionRole items ∧
+      reply.roles = findUDInt AttributeId.serverSessionRoles items ∧
+      containsBytes payload (Vlq.encodeUInt32 AttributeId.serverSessionVersion ++ reply.serverSessionVersion) := by
   simp only [decodeCreateObjectReply, bind, Except.bind] at h
   split at h
   · contradiction
@@ -500,11 +536,14 @@ theorem decodeCreateObjectReply_canonical (payload : ByteArray) (reply : CreateO
             · rename_i sessionId hsession
               split at h
               · rename_i version hversion
-                simp only [pure, Except.pure, Except.ok.injEq] at h
+                cases hc : containsBytes payload (Vlq.encodeUInt32 AttributeId.serverSessionVersion ++ version)
+                · simp [hc, throw, throwThe, MonadExceptOf.throw] at h
+                simp only [hc, pure, Except.pure] at h
+                simp only [↓reduceIte, Except.ok.injEq] at h
                 subst h
                 rw [hd1] at hx2 hd3 hf3
                 refine ⟨r4.snd.offset, _, r2.fst, r3.fst, _, r4.fst, _, ?_, hf1, hcount, hlen3, hf3,
-                  hsession, hc4, hf4, hversion, rfl, rfl⟩
+                  hsession, hc4, hf4, hversion, rfl, rfl, rfl, rfl, hc⟩
                 rw [hx2, ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
                   ByteArray.extract_append_extract_of_le _ (by omega) hle3,
                   ByteArray.extract_append_extract_of_le _ (by omega) hle4]
@@ -569,28 +608,29 @@ def createObjectRefusal (returnValue : UInt64) : Option String :=
 
 /-- Consecutive object trees, each starting with `A1`, until the next byte is not `A1`.
     `fuel` bounds their number. s7commplus 0.3.0 sends the data blocks of an EXPLORE
-    reply as consecutive top-level objects. -/
-def decodeTrees : Nat → Cursor → Except DecodeError (List Item)
-  | 0, _ => .ok []
+    reply as consecutive top-level objects. Returns their items and the cursor after them. -/
+def decodeTrees : Nat → Cursor → Except DecodeError (List Item × Cursor)
+  | 0, cursor => .ok ([], cursor)
   | fuel + 1, cursor =>
     match cursor.readUInt8 with
     | .ok (0xa1, _) => do
       let (items, cursor) ← decodeTree cursor
-      pure (items ++ (← decodeTrees fuel cursor))
-    | _ => .ok []
+      let (rest, cursor) ← decodeTrees fuel cursor
+      pure (items ++ rest, cursor)
+    | _ => .ok ([], cursor)
 
 /-- `decodeTrees` returns the items of consecutive well-nested trees, each in an
     accepted form, back to back from the cursor. It does not read what follows them. -/
-theorem decodeTrees_canonical (fuel : Nat) (cursor : Cursor) (items : List Item)
-    (h : decodeTrees fuel cursor = .ok items) :
-    ∃ trees stop, items = trees.flatten ∧ cursor.offset ≤ stop ∧
+theorem decodeTrees_canonical (fuel : Nat) (cursor next : Cursor) (items : List Item)
+    (h : decodeTrees fuel cursor = .ok (items, next)) :
+    ∃ trees, items = trees.flatten ∧ cursor.offset ≤ next.offset ∧ next.data = cursor.data ∧
       JoinForm (fun tree input => Closes [] tree ∧ ItemsForm tree input) trees
-        (cursor.data.extract cursor.offset stop) := by
-  induction fuel generalizing cursor items with
+        (cursor.data.extract cursor.offset next.offset) := by
+  induction fuel generalizing cursor items next with
   | zero =>
-    simp only [decodeTrees, Except.ok.injEq] at h
-    subst h
-    exact ⟨[], cursor.offset, rfl, Nat.le_refl _, extract_self _ _⟩
+    simp only [decodeTrees, Except.ok.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨[], rfl, Nat.le_refl _, rfl, extract_self _ _⟩
   | succ fuel ih =>
     unfold decodeTrees at h
     split at h
@@ -602,14 +642,14 @@ theorem decodeTrees_canonical (fuel : Nat) (cursor : Cursor) (items : List Item)
         split at h
         · contradiction
         · rename_i _ r2 h2
-          simp only [pure, Except.pure, Except.ok.injEq] at h
-          subst h
-          obtain ⟨trees, stop, hflat, hstop, hform⟩ := ih _ _ h2
-          rw [hd1] at hform
-          exact ⟨r1.fst :: trees, stop, by simp [hflat], by omega, _, _,
+          simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          obtain ⟨trees, hflat, hstop, hdata, hform⟩ := ih _ _ _ h2
+          rw [hd1] at hform hdata
+          exact ⟨r1.fst :: trees, by simp [hflat], by omega, hdata, _, _,
             (ByteArray.extract_append_extract_of_le _ hle1 hstop).symm, ⟨hc1, hf1⟩, hform⟩
-    · simp only [Except.ok.injEq] at h
-      subst h
-      exact ⟨[], cursor.offset, rfl, Nat.le_refl _, extract_self _ _⟩
+    · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨[], rfl, Nat.le_refl _, rfl, extract_self _ _⟩
 
 end LeanS7CommPlus
