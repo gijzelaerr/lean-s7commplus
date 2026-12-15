@@ -463,6 +463,11 @@ blinding bytes at 88 to 108 and the IV at 108 to 124, and the session key is
 the bytes, through `leNat_natLe`. The curve, PRESENT and the checksum arithmetic stay
 known-answer.
 
+PRESENT's building blocks are proved (`LeanS7CommPlus.PresentAssurance`): the S-box and
+the P-layer are permutations (`Present.sbox_perm`, `Present.pLayerBit_perm`), the key
+schedule gives 32 round keys (`Present.roundKeys_length`), and the byte reversal around
+the block and the key register is an involution (`Present.byteReverse_byteReverse`).
+
 ### The AES inverse
 
 Module: `LeanS7CommPlus.AesInverse`.
