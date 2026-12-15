@@ -45,7 +45,7 @@ import random
 import struct
 import subprocess
 import sys
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 
 from s7commplus import vlq
@@ -64,6 +64,7 @@ from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.catalog import _WIRE_TYPES, _WRITE_FORMS
 from s7commplus.codec import (
     PValueArray,
+    decode_header,
     decode_pvalue_to_bytes,
     encode_pvalue_array,
     encode_pvalue_typed,
@@ -71,7 +72,7 @@ from s7commplus.codec import (
 )
 from s7commplus.devices import parse_device_string
 from s7commplus._handshake import _build_set_operating_state_payload
-from s7commplus._session_core import SessionCore
+from s7commplus._session_core import SessionCore, _Incoming, _ReplyWait
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.identification import (
     _IM0_ORDER,
@@ -137,6 +138,7 @@ PYTHON = {
     "reassemble": lambda data, offset: (reassemble(data), 0),
     "sessioninfo": lambda data, offset: (session_info(data), 0),
     "createobj": lambda data, offset: (create_object(data), 0),
+    "incoming": lambda data, offset: (incoming(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -379,6 +381,36 @@ def create_object(payload: bytes) -> str:
     return (f"{attributes.server_session_version.hex()}/{'-' if fingerprint is None else fingerprint.encode().hex()}/"
             f"{'-' if challenge is None else challenge.hex()}/{number(attributes.server_session_role)}/"
             f"{number(attributes.server_session_roles)}")
+
+
+class _IncomingSession:
+    """What `SessionCore._sort_incoming` reads of a session without a SessionKey."""
+
+    _session_key = None
+
+    def __init__(self) -> None:
+        self._notification_frames: deque[bytes] = deque(maxlen=1000)
+        self._notification_frame_overflows = 0
+
+    def _authenticated_data(self, frame: bytes) -> bytes:
+        return SessionCore._authenticated_data(self, frame)  # type: ignore[arg-type]
+
+
+def incoming(data: bytes) -> str:
+    """What s7commplus does with a frame while waiting for the reply with the sequence number in the
+    first two bytes: `reply`, `stale`, `skip` (a SystemEvent) or `note:HEX` (a notification's data)."""
+    expected, frame = int.from_bytes(data[:2], "big"), data[2:]
+    session = _IncomingSession()
+    outcome = SessionCore._sort_incoming(session, frame, expected, _ReplyWait())  # type: ignore[arg-type]
+    if session._notification_frames:
+        version, length, consumed = decode_header(frame)
+        message = frame[consumed : consumed + length]
+        if version == 3:
+            message = message[1 + message[0] :]
+        return "note:" + message.hex()
+    if outcome == _Incoming.REPLY:
+        return "reply"
+    return "skip" if frame[1] == 0xFE else "stale"
 
 
 def reassemble(data: bytes) -> str:
@@ -785,6 +817,17 @@ def seeds() -> list[tuple[str, bytes]]:
     event = fragment(0xFE, bytes.fromhex("00000000000004a80000000000000000"))
     out.append(("reassemble", fragment(1, b"\x32\x00") + event + fragment(1, b"\x05") + last(1)))
     out.append(("reassemble", fragment(1, b"\x32\x00") + event + last(0xFE) + fragment(1, b"\x05") + last(1)))
+    # Frames that arrive while waiting for the reply with sequence number 0x0105 (`incoming`):
+    # the reply, a stale reply, one from after it, a notification, a short frame, a SystemEvent,
+    # a V3 frame without a key, and an unexpected opcode.
+    def response(sequence: int) -> bytes:
+        return bytes.fromhex("32000004f20000") + struct.pack(">H", sequence) + bytes.fromhex("340000")
+    note = bytes.fromhex("33000003e80000000000000500000001010092000000010001020304") + b"\x00"
+    for frame in [fragment(1, response(0x105)) + last(1), fragment(1, response(0x104)) + last(1),
+                  fragment(1, response(0x106)) + last(1), fragment(2, response(0x8105)) + last(2),
+                  fragment(1, note) + last(1), fragment(1, b"\x32\x00") + last(1), event + last(0xFE),
+                  fragment(3, b"\x04" + bytes(4) + response(0x104)) + last(3), fragment(1, b"\x31" + bytes(12)) + last(1)]:
+        out.append(("incoming", b"\x01\x05" + frame))
     return out
 
 

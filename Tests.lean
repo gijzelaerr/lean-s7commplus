@@ -2986,6 +2986,26 @@ def testTypedWrites : IO Unit := do
     some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
     "each tag gets the value of its own form"
 
+/-- The subscription credit frame and the frame sorting of a waiting client. -/
+def testSubscriptionClient : IO Unit := do
+  let session : Session := { phase := .ready, sessionId := 0x3a5, sequence := 7 }
+  match session.send (.subscriptionCredit 0x70000123 15) with
+  | some (frame, _, next) =>
+    check (frame == hexBytes ("7201003531000004f200000007000003a5747000012301881d0007000f000004e88969" ++
+      "001200000000896a001300896b00040000000000000072010000"))
+      "credit frame as s7commplus _build_subscription_credit_frame"
+    check (next.sequence == 8) "a credit update takes a sequence number"
+  | none => check false "credit update in a ready session"
+  let response (sequence : String) := hexBytes ("72010010" ++ "32000004f20000" ++ sequence ++ "340000" ++ "72010000")
+  check (match sortIncoming none 0x0105 (response "0105") with | .ok .reply => true | _ => false) "the reply"
+  check (match sortIncoming none 0x0105 (response "0104") with | .ok .stale => true | _ => false) "a stale reply"
+  check (match sortIncoming none 0x0105 (response "8105") with | .ok .reply => true | _ => false)
+    "a reply 32768 ahead is not stale"
+  check (subscriptionItems [(0x8A0E0007, [3, 0, 4]), (0x52, [1])] ==
+    [{ referenceId := 1, accessArea := 0x8A0E0007, symbolCrc := 0, accessSubArea := 2550, lids := [3, 0, 4] },
+     { referenceId := 2, accessArea := 0x52, symbolCrc := 0, accessSubArea := 3736, lids := [1] }])
+    "subscription items numbered from 1, DB or controller sub-area"
+
 /-- Routing notifications to subscriptions, as s7commplus's `SubscriptionRegistry` does. -/
 def testSubscriptionRegistry : IO Unit := do
   let note (sequence tick : Nat) (counter : Nat := 0) : SubscriptionRegistry.Note :=
@@ -3094,4 +3114,5 @@ def main : IO Unit := do
   testSessionInfo
   testControl
   testSubscriptionRegistry
+  testSubscriptionClient
   IO.println "All s7commplus-lean tests passed."

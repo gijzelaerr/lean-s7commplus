@@ -45,3 +45,4 @@ import LeanS7CommPlus.TypedWrite
 import LeanS7CommPlus.Devices
 import LeanS7CommPlus.SessionInfo
 import LeanS7CommPlus.Control
+import LeanS7CommPlus.Dispatch

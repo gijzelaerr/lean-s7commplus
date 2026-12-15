@@ -50,6 +50,7 @@ the decoder read. This is the protocol of the Lean oracle,
 | `writereply` | an item count (a byte, at least 1) and a SetMultiVariables reply | `refused`, or per item its error, decimal, or `-`, joined by `,`; CONSUMED is 0 |
 | `sessioninfo` | a ServerSessionVersion | `SYSTEM/PROJECT` (decimal, `-` for none) or `-`, then `|`, then the device's order number, firmware and module name (hex, `-` for an unknown name) and family joined by `/`, or `-`; never `err` |
 | `createobj` | a CreateObject reply payload from its return value on | hex of the ServerSessionVersion, the fingerprint (hex of its text) and the challenge, then the Role and Roles attributes (decimal), joined by `/`, `-` for one not sent; CONSUMED is 0 |
+| `incoming` | a sequence number (UInt16) and a frame that arrives while waiting for the reply with it | `reply`, `stale`, `skip` (a skippable SystemEvent) or `note:` and the hex of a notification's message; `err` for an unexpected opcode or a SystemEvent that may carry an error; CONSUMED is 0 |
 | `reassemble` | a whole S7CommPlus response: fragments `72 VV LLLL DATA` and the trailer `72 VV 0000` | the version byte, decimal, `:` and the hex of the joined fragment data; CONSUMED is 0 |
 
 Run an oracle against the corpus with:
