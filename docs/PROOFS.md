@@ -293,6 +293,25 @@ Python client's.
 SystemEvents of 16 to 19 bytes are now skipped as s7commplus skips them
 (`systemEventSkippable_spec`); before, only 16-byte ones were.
 
+### Inflate
+
+Module: `LeanS7CommPlus.Inflate`. A DEFLATE (RFC 1951) decoder for the zlib streams with a
+preset dictionary in which controllers send comments, IdentES documents and block XML. It
+follows zlib's rules for Huffman tables (an over-subscribed table is refused, an incomplete
+one only when it has a single one-bit code), stored, fixed and dynamic blocks and back
+references into the dictionary. `zlibPreset` checks the zlib header and the dictionary's
+Adler-32 and picks the dictionary by that checksum. The Siemens dictionaries are LGPL; they
+are passed in at run time and are not part of this repository or the corpus.
+
+`Inflate.inflate_done`: a finished stream's history is the dictionary followed by the output, so no
+back reference rewrites the dictionary (`Inflate.blocks_extends`, `Inflate.block_extends`, `Inflate.codes_extends`,
+`Inflate.Window.copy_extends`). `Inflate.Huffman.decode_advances`: decoding a symbol moves the bit cursor
+forward. `Inflate.adler32_empty` and `Inflate.adler32_wikipedia` fix the checksum. The fuzz and corpus kind
+`inflate` compares the decoder with Python's `zlib.decompressobj()` on streams from every
+zlib level and strategy, with and without a made-up dictionary; `integration/fuzz.py` also
+inflates the five block-property streams of a CPU 1512SP F-1 PN with the dictionaries
+s7commplus ships and compares them with Python's output.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.

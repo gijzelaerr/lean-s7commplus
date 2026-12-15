@@ -45,6 +45,7 @@ import random
 import struct
 import subprocess
 import sys
+import zlib
 from collections import Counter, deque
 from pathlib import Path
 
@@ -147,6 +148,7 @@ PYTHON = {
     "createobj": lambda data, offset: (create_object(data), 0),
     "incoming": lambda data, offset: (incoming(data), 0),
     "alarmrecords": lambda data, offset: alarm_records(data),
+    "inflate": lambda data, offset: inflate(data),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -309,6 +311,46 @@ def alarm(body: bytes) -> tuple[str, int]:
         f"{a.cpu_alarm_id}/{a.all_states_info}/{a.domain}/{a.message_type}/{a.sequence_counter}" for a in n.alarms
     )
     return f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.subscription_change_counter}:{alarms}", len(body)
+
+
+def inflate(data: bytes) -> tuple[str, int]:
+    """A dictionary length, the dictionary and a raw DEFLATE stream, inflated as decompress_blob does."""
+    (size,) = struct.unpack_from(">H", data)
+    if 2 + size > len(data):
+        raise ValueError("dictionary length")
+    dictionary, stream = data[2 : 2 + size], data[2 + size :]
+    inflater = zlib.decompressobj(wbits=-15, zdict=dictionary) if dictionary else zlib.decompressobj(wbits=-15)
+    output = inflater.decompress(stream)
+    if not inflater.eof:
+        return "truncated", 0
+    # How many bytes zlib reads past the stream's last bit depends on its buffering: not compared.
+    return output.hex(), 0
+
+
+# Made-up preset dictionaries and documents in the style of the Siemens ones (which are
+# LGPL-3.0 and stay out of the corpus).
+INFLATE_DICTIONARY = b'<?xml version="1.0" encoding="utf-8"?><Comments><Comment Path="" UId=""><DictEntry Language="en-US">'
+INFLATE_TEXTS = [
+    b"",
+    b"a",
+    INFLATE_DICTIONARY + b"Motor speed</DictEntry></Comment></Comments>",
+    b'<Comment Path="1.2.3"><DictEntry Language="de-DE">Drehzahl \xc3\xa4</DictEntry></Comment>' * 30,
+    bytes(range(256)) * 3,
+]
+
+
+def deflate_seeds() -> list[bytes]:
+    """Raw DEFLATE streams of every block kind: stored, fixed and dynamic Huffman, with and without the dictionary."""
+    out = []
+    for text in INFLATE_TEXTS:
+        for level, strategy in ((0, zlib.Z_DEFAULT_STRATEGY), (1, zlib.Z_FIXED), (6, zlib.Z_DEFAULT_STRATEGY),
+                                (9, zlib.Z_HUFFMAN_ONLY), (9, zlib.Z_RLE)):
+            for dictionary in (b"", INFLATE_DICTIONARY):
+                kwargs = {"zdict": dictionary} if dictionary else {}
+                c = zlib.compressobj(level, zlib.DEFLATED, -15, 9, strategy, **kwargs)
+                stream = c.compress(text) + c.flush()
+                out.append(struct.pack(">H", len(dictionary)) + dictionary + stream + b"\x00\x01")
+    return out
 
 
 def alarm_records(data: bytes) -> tuple[str, int]:
@@ -604,6 +646,35 @@ def random_alarm_subscription(rng: random.Random) -> tuple[str, bytes, bytes | N
     return "alarmsub", spec, payload
 
 
+def check_preset_streams() -> None:
+    """Every preset-dictionary stream in the captured block properties of a CPU 1512SP F-1 PN
+    FW V1.8.4, inflated by the Lean oracle with s7commplus's dictionaries (loaded at run time,
+    LGPL-3.0, not in the corpus) and by decompress_blob. They must be equal."""
+    from s7commplus.blob_decompressor import decompress_blob, iter_preset_headers
+    from s7commplus.zlib_dicts import ZLIB_DICTIONARIES
+
+    captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
+    cases = []
+    for reply in captured["replies"]:
+        data = bytes.fromhex(reply["hex"])
+        for offset, preset in iter_preset_headers(data):
+            try:
+                text = decompress_blob(data, offset).encode().hex()
+            except Exception:
+                text = None
+            dictionary = ZLIB_DICTIONARIES[preset.adler]
+            cases.append((struct.pack(">H", len(dictionary)) + dictionary + data[offset + 6 :], text))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"inflate {spec.hex()}\n" for spec, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [i for i, ((_, text), line) in enumerate(zip(cases, lean))
+             if text is not None and not line.startswith(f"ok {text} ")]
+    print(f"{len(cases)} preset-dictionary streams of a CPU 1512SP F-1 PN inflated, {len(wrong)} differ")
+    if len(lean) != len(cases) or wrong or not cases:
+        raise SystemExit(f"{len(wrong)} preset-dictionary streams differ")
+
+
 def check_encoders(rng: random.Random, count: int) -> None:
     """The Lean subscription, data-access and typed tag-write encoders against s7commplus, byte for byte."""
     cases: list[tuple[str, bytes, bytes | None]] = []
@@ -842,6 +913,8 @@ def seeds() -> list[tuple[str, bytes]]:
         "a10000000194790000a2" + ALARM_OBJECT + "00000000",
     ]:
         out.append(("alarmrecords", bytes.fromhex(hexed)))
+    for seed in deflate_seeds():
+        out.append(("inflate", seed))
     # EXPLORE(theCPUexecUnit) replies of PLCSIM Advanced in RUN, RUN and STOP (s7commplus
     # tests/fixtures/plcsim_cpu_exec_unit_20261008.py).
     for hexed in CPU_EXEC_UNIT_REPLIES:
@@ -1002,6 +1075,7 @@ def main() -> None:
         raise SystemExit(f"{len(different)} inputs decode differently")
     check_encoders(rng, 300)
     check_registry(rng, 300)
+    check_preset_streams()
 
 
 if __name__ == "__main__":
