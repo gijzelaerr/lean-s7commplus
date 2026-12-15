@@ -1,6 +1,7 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
-Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions,
+Mutates valid VLQ and PValue encodings, GetVarSubstreamed, GetMultiVariables and
+SetMultiVariables replies, ServerSessionVersions,
 type-information vartype and varname lists, subscription and alarm notifications,
 EXPLORE replies of the CPU execution unit and of blocks, the PLC clock and I&M records
 (byte changes, truncation, extension), decodes each input with both, and counts the
@@ -17,6 +18,11 @@ A data block's kind is compared only where the Lean model decides it, without an
 document (zlib-compressed XML, not modelled). A subscription reference list (`reflist`) is
 compared with s7commplus's emulator, whose parser does not check the array flags, the
 reserved words, the high halves of the list and item headers, or values left over.
+GetMultiVariables and SetMultiVariables replies (`readreply`, `writereply`) are read item by
+item as the clients use them. The Lean decoders reject a value or error list without its
+terminating zero, values in a form they do not accept, and a non-zero return value followed
+by lists they cannot read, which s7commplus takes as a request refused as a whole; inputs
+that s7commplus reads as an S7-1200 single-byte value are counted as "python-quirk".
 
 It then builds random data subscriptions and checks that the Lean encoders write the
 CreateObject and DeleteObject payloads of s7commplus `build_subscription_request` and
@@ -39,7 +45,7 @@ from pathlib import Path
 from s7commplus import vlq
 from s7commplus.alarm import parse_alarm_notification
 from s7commplus.block_properties import language_tag, parse_block_properties
-from s7commplus.client import _parse_cpu_state
+from s7commplus.client import _parse_cpu_state, _parse_read_response, _write_errors_or_refusal
 from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
@@ -98,6 +104,8 @@ PYTHON = {
     "im1": lambda data, offset: ("/".join(text.encode().hex() for text in parse_im1(data)), 0),
     "im2": lambda data, offset: (parse_im2(data).encode().hex(), 0),
     "im3": lambda data, offset: (parse_im3(data).encode().hex(), 0),
+    "readreply": lambda data, offset: (read_reply(data), 0),
+    "writereply": lambda data, offset: (write_reply(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -165,6 +173,8 @@ def lean_varnames(line: str) -> str:
 logging.getLogger("s7commplus.legitimation").setLevel(logging.ERROR)
 # parse_block_properties warns about every mangled IdentES document and partial block.
 logging.getLogger("s7commplus.block_properties").setLevel(logging.ERROR)
+# _parse_read_response logs every refused or partly failed read.
+logging.getLogger("s7commplus.client").setLevel(logging.CRITICAL)
 
 
 def legitimation_mode(raw: bytes) -> str:
@@ -258,6 +268,41 @@ def alarm(body: bytes) -> tuple[str, int]:
         f"{a.cpu_alarm_id}/{a.all_states_info}/{a.domain}/{a.message_type}/{a.sequence_counter}" for a in n.alarms
     )
     return f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.subscription_change_counter}:{alarms}", len(body)
+
+
+class PythonQuirk(Exception):
+    """An input that s7commplus reads by a heuristic the Lean model does not have."""
+
+
+# s7commplus reads a GetMultiVariables reply `XX 00 00 04 00 00 00 00` as the single-byte
+# value XX ("S7-1200 wraps a single BOOL/USINT", client.py `_SCALAR_RESPONSE_SUFFIX`); no
+# capture of it is checked in, so the Lean model reads XX as the return value. Such inputs are
+# counted as "python-quirk" and not compared.
+SCALAR_RESPONSE_SUFFIX = bytes.fromhex("000400000000")
+
+
+def read_reply(data: bytes) -> str:
+    """An item count (a byte) and a GetMultiVariables reply, read as `_parse_read_response` reads it."""
+    if not data or data[0] == 0:
+        raise ValueError("no items")
+    count, response = data[0], data[1:]
+    if response.endswith(SCALAR_RESPONSE_SUFFIX) and len(response) == 8 and response[1] == 0:
+        raise PythonQuirk
+    results = _parse_read_response(response, count)
+    if not results:
+        return "refused"
+    return ",".join("-" if result is None else "v" + result.hex() for result in results)
+
+
+def write_reply(data: bytes) -> str:
+    """An item count (a byte) and a SetMultiVariables reply, read as `_write_errors_or_refusal` reads it."""
+    if not data or data[0] == 0:
+        raise ValueError("no items")
+    count = data[0]
+    errors = _write_errors_or_refusal(data[1:], count)
+    if errors is None:
+        return "refused"
+    return ",".join(str(errors[item]) if item in errors else "-" for item in range(1, count + 1))
 
 
 def notification(body: bytes) -> tuple[str, int]:
@@ -430,6 +475,35 @@ def seeds() -> list[tuple[str, bytes]]:
     captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
     for reply in captured["replies"]:
         out.append(("blockprops", int(reply["relation_id"], 16).to_bytes(4, "big") + bytes.fromhex(reply["hex"])))
+    # GetMultiVariables replies, after an item count: return value, value list, error list, then
+    # the trailing word. A missing DB answered with an empty value and an error, and a partial
+    # error with values (s7commplus #129, #130: CPU 1512SP-1 PN FW V2.9), an array value, a
+    # request refused as a whole and one whose every item failed.
+    u32, u64 = vlq.encode_uint32_vlq, vlq.encode_uint64_vlq
+    partial_read, partial_write, refused = 0x20278000009A0013, 0x202C800000E50013, 0x8000000000050011
+    trailer = b"\x00\x00\x00\x00"
+    uint_value = encode_pvalue_typed(DataType.UINT, b"\x12\x34")
+    blob_value = encode_pvalue_typed(DataType.BLOB, b"\x01\x02\x03")
+    null_value = encode_pvalue_typed(DataType.NULL, b"")
+    for count, reply in [
+        (2, u64(0) + u32(1) + uint_value + u32(2) + blob_value + b"\x00" + b"\x00" + trailer),
+        (2, u64(partial_read) + u32(1) + uint_value + u32(2) + null_value + b"\x00" + u32(2) + u64(partial_read) + b"\x00"),
+        (1, u64(0) + u32(1) + bytes.fromhex("100203aabbcc") + b"\x00" + b"\x00" + trailer),
+        (1, u64(refused) + b"\x00" + b"\x00" + trailer),
+        (2, u64(partial_read) + b"\x00" + u32(1) + u64(refused) + u32(2) + u64(refused) + b"\x00"),
+    ]:
+        out.append(("readreply", bytes([count]) + reply))
+    # SetMultiVariables replies, after an item count: return value, error list, then the trailing
+    # word. All written; a one-item write of the wrong type and a mixed batch (s7commplus #193:
+    # CPU 1512C-1 PN FW V2.9); a request refused as a whole; a partial error without an item list.
+    for count, reply in [
+        (1, u64(0) + b"\x00" + trailer),
+        (1, u64(partial_write) + u32(1) + u64(partial_write) + b"\x00" + trailer),
+        (3, u64(partial_write) + u32(2) + u64(partial_write) + b"\x00" + trailer),
+        (2, u64(refused) + b"\x00" + trailer),
+        (1, u64(partial_write) + b"\x00" + trailer),
+    ]:
+        out.append(("writereply", bytes([count]) + reply))
     return out
 
 
@@ -450,6 +524,8 @@ def mutate(rng: random.Random, data: bytes) -> bytes:
 def python_decode(kind: str, data: bytes) -> str:
     try:
         value, consumed = PYTHON[kind](data, 0)
+    except PythonQuirk:
+        return "quirk"
     except Exception:
         return "err"
     return f"ok {value} {consumed}"
@@ -484,7 +560,9 @@ def main() -> None:
     for (kind, data), lean_line in zip(inputs, lean):
         python_line = python_decode(kind, data)
         lean_line = lean_as_python(kind, lean_line, python_line)
-        if lean_line.startswith("ok") and python_line.startswith("ok"):
+        if python_line == "quirk":
+            outcome = "python-quirk"
+        elif lean_line.startswith("ok") and python_line.startswith("ok"):
             outcome = "both-accept-equal" if lean_line == python_line else "accept-different"
             if outcome == "accept-different":
                 different.append(f"{kind} {data.hex()}: lean {lean_line} python {python_line}")
@@ -499,6 +577,8 @@ def main() -> None:
     for kind in PYTHON:
         row = ", ".join(f"{o} {counts[(kind, o)]}" for o in
                         ("both-accept-equal", "both-reject", "lean-rejects", "python-rejects", "accept-different"))
+        if counts[(kind, "python-quirk")]:
+            row += f", python-quirk {counts[(kind, 'python-quirk')]}"
         print(f"  {kind:8} {row}")
     for line in different[:20]:
         print("  DIFFERENT", line)

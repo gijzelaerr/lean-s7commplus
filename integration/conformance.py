@@ -252,7 +252,9 @@ def check_python() -> None:
         expected = answer_of(case["expected"])  # type: ignore[arg-type]
         python = python_decode(kind, bytes.fromhex(str(case["input_hex"])))
         expected = lean_as_python(kind, expected, python)
-        if expected.startswith("ok") and python.startswith("ok"):
+        if python == "quirk":
+            outcome = "python-quirk"
+        elif expected.startswith("ok") and python.startswith("ok"):
             outcome = "both-accept-equal" if expected == python else "accept-different"
             if outcome == "accept-different":
                 different.append(f"{case['id']}: lean {expected} python {python}")
@@ -269,6 +271,8 @@ def check_python() -> None:
             f"{o} {counts[(kind, o)]}"
             for o in ("both-accept-equal", "both-reject", "lean-rejects", "python-rejects", "accept-different")
         )
+        if counts[(kind, "python-quirk")]:
+            row += f", python-quirk {counts[(kind, 'python-quirk')]}"
         print(f"  {kind:12} {row}")
     for line in different[:20]:
         print("  DIFFERENT", line)

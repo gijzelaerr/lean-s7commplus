@@ -46,6 +46,8 @@ the decoder read. This is the protocol of the Lean oracle,
 | `varnames` | a varname list after its `0xAC` tag | hex of each name's bytes, joined by `,` |
 | `notification` | a subscription notification from its opcode | `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:VALUES:ERRORS`, as DecodeMain.lean describes |
 | `alarm` | an alarm notification from its opcode, which must take the whole input | `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:ALARMS`, as DecodeMain.lean describes |
+| `readreply` | an item count (a byte, at least 1) and a GetMultiVariables reply | `refused`, or per item `v` and the hex of its value's bytes or `-` for an item error, joined by `,`; CONSUMED is 0 |
+| `writereply` | an item count (a byte, at least 1) and a SetMultiVariables reply | `refused`, or per item its error, decimal, or `-`, joined by `,`; CONSUMED is 0 |
 
 Run an oracle against the corpus with:
 
