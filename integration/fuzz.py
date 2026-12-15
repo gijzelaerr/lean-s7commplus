@@ -157,6 +157,7 @@ PYTHON = {
     "interface": lambda data, offset: (block_interface(data), 0),
     "resolve": lambda data, offset: (resolve_comments(data), 0),
     "commentobjects": lambda data, offset: (comment_objects(data), 0),
+    "identes": lambda data, offset: (ident_es(data), 0),
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
 }
@@ -653,6 +654,71 @@ def _str16(data: bytes, pos: int) -> tuple[str, int]:
     if pos + 2 + n > len(data):
         raise ValueError("string")
     return data[pos + 2 : pos + 2 + n].decode("utf-8"), pos + 2 + n
+
+
+def ident_es(data: bytes) -> str:
+    """A block's IdentES document read as parse_block_properties() reads it (flags, type info, number, text)."""
+    from s7commplus.block_properties import _datablock_kind, _element_attributes, _int
+
+    if len(data) < 9:
+        raise ValueError("flags, type info and number")
+    flags, rid, number = data[0], int.from_bytes(data[1:5], "big"), int.from_bytes(data[5:9], "big")
+    text = data[9:].decode("utf-8")
+    document = None
+    if text:
+        try:
+            document = ET.fromstring(text)
+        except ET.ParseError:
+            document = None
+    header = _element_attributes(document, "HeaderData")
+    kind = type_name = type_number = datablock_type = None
+    if flags & 1:
+        datablock = _element_attributes(document, "DatablockType")
+        datablock_type = datablock.get("type")
+        kind = _datablock_kind(datablock, rid if flags & 2 else None, number if flags & 4 else None)
+        if kind.value in ("instance", "udt"):
+            type_name = datablock.get("ofname")
+            type_number = _int(datablock.get("ofnumber"))
+
+    def hexed(value: str | None) -> str:
+        return "-" if value is None else value.encode().hex()
+
+    return "/".join([
+        hexed(header.get("Author")), hexed(header.get("Family")), hexed(header.get("Name")), hexed(header.get("Version")),
+        hexed(datablock_type), "-" if kind is None else kind.value, hexed(type_name), "-" if type_number is None else str(type_number),
+    ])
+
+
+IDENT_ES_SEEDS = [
+    '<IdentES version="1.0"><CoreSubtype>DB</CoreSubtype><HeaderData Version="0.1" /><IsSystem>false</IsSystem></IdentES>',
+    '<IdentES><HeaderData Author="Gijs" Family="Pumps" Name="P1" Version="1.2" />'
+    '<DatablockType type="IDBofFB" oftype="FB" ofname="Pump" ofnumber="60" /></IdentES>',
+    '<IdentES><HeaderData Version="0.1" /><DatablockType type="DBOfType" oftype="UDT" ofname="Motor" ofnumber=" +7 " /></IdentES>',
+    '<IdentES><HeaderData /><DatablockType type="SharedDB" /></IdentES>',
+    '<IdentES><X><HeaderData Author="a" /></X><HeaderData Author="b" /><DatablockType type="TechnologyDB" /></IdentES>',
+    '<HeaderData Author="root"><HeaderData Author="child" /></HeaderData>',
+    '<IdentES><DatablockType oftype="FB" ofname="F" ofnumber="1_000" /></IdentES>',
+]
+IDENT_ES_TOKENS = [
+    "<HeaderData ", "<DatablockType ", 'type="SharedDB" ', 'type="IDBofFB" ', 'type="DBOfType" ', 'oftype="FB" ',
+    'oftype="UDT" ', 'ofname="M" ', 'ofnumber="12" ', 'ofnumber="-3" ', 'ofnumber="x" ', 'Author="&amp;" ', "/>", ">",
+    "</IdentES>", "<IdentES>", "<!-- c -->", '"', "<", "&lt;",
+]
+
+
+def random_ident_es(rng: random.Random) -> bytes:
+    text = rng.choice(IDENT_ES_SEEDS)
+    for _ in range(rng.randrange(4)):
+        position = rng.randrange(len(text) + 1)
+        if rng.randrange(2):
+            text = text[:position] + rng.choice(IDENT_ES_TOKENS) + text[position:]
+        else:
+            text = text[:position] + text[position + rng.randrange(1, 6):]
+    if rng.randrange(8) == 0:
+        text = ""
+    flags = rng.randrange(8)
+    rid = rng.choice([0x92000005, 0x93000001, 0x91FD0002, 0x91FF0003, 0x12345678])
+    return bytes([flags]) + struct.pack(">II", rid, rng.choice([5, 6])) + text.encode()
 
 
 def comment_objects(data: bytes) -> str:
@@ -1205,6 +1271,39 @@ def check_preset_streams() -> None:
         raise SystemExit(f"{len(wrong)} preset-dictionary streams differ")
 
 
+def check_block_details() -> None:
+    """The IdentES fields of the captured block properties of a CPU 1512SP F-1 PN FW V1.8.4, read by
+    the Lean oracle with s7commplus's dictionaries and by parse_block_properties. They must be equal."""
+    from s7commplus.zlib_dicts import ZLIB_DICTIONARIES
+
+    dictionaries = bytes([len(ZLIB_DICTIONARIES)]) + b"".join(
+        struct.pack(">H", len(d)) + d for d in ZLIB_DICTIONARIES.values())
+    captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
+    cases = []
+    for reply in captured["replies"]:
+        rid = int(reply["relation_id"], 16)
+        p = parse_block_properties(bytes.fromhex(reply["hex"]), rid)
+
+        def hexed(value: str | None) -> str:
+            return "-" if value is None else value.encode().hex()
+
+        expected = "/".join([
+            hexed(p.author), hexed(p.family), hexed(p.user_defined_id), hexed(p.version), hexed(p.datablock_type),
+            "-" if p.db_kind is None else p.db_kind.value, hexed(p.db_type_name),
+            "-" if p.db_type_number is None else str(p.db_type_number),
+        ])
+        cases.append((dictionaries + struct.pack(">I", rid) + bytes.fromhex(reply["hex"]), expected))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"blockdetails {spec.hex()}\n" for spec, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [(line, expected) for (_, expected), line in zip(cases, lean) if line != f"ok {expected} 0"]
+    known = sum(1 for _, expected in cases if not expected.startswith("-/-/-/-/"))
+    print(f"{len(cases)} captured blocks' IdentES read ({known} with header fields), {len(wrong)} differ")
+    if len(lean) != len(cases) or wrong or not known:
+        raise SystemExit(f"captured IdentES differs: {wrong[:3]}")
+
+
 def check_encoders(rng: random.Random, count: int) -> None:
     """The Lean subscription, data-access and typed tag-write encoders against s7commplus, byte for byte."""
     cases: list[tuple[str, bytes, bytes | None]] = []
@@ -1458,6 +1557,7 @@ def seeds() -> list[tuple[str, bytes]]:
     for k in range(6):
         out.append(("resolve", random_program(random.Random(k))))
         out.append(("commentobjects", random_comment_objects(random.Random(k))))
+        out.append(("identes", random_ident_es(random.Random(k))))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1588,6 +1688,7 @@ def main() -> None:
     inputs += interface_inputs(rng, 1000, real_interfaces()[0])
     inputs += [("resolve", random_program(rng)) for _ in range(800)]
     inputs += [("commentobjects", random_comment_objects(rng)) for _ in range(800)]
+    inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,
@@ -1626,6 +1727,7 @@ def main() -> None:
     check_encoders(rng, 300)
     check_registry(rng, 300)
     check_preset_streams()
+    check_block_details()
     check_real_interfaces()
 
 

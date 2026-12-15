@@ -49,9 +49,10 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
 - set the clock and switch the CPU to STOP or RUN, behind `--allow-control` (`clockWritePayload`,
   `operatingStatePayload`, `PlcSession.setOperatingState`; payloads fuzzed byte for byte, not
   run against a controller);
-- read a block's properties, except what its IdentES document holds (author, family,
-  version and the data block kind it decides) (EXPLORE of the block,
-  `PlcSession.readBlockProperties`);
+- read a block's properties (EXPLORE of the block, `PlcSession.readBlockProperties`), and with
+  the preset dictionaries passed in at run time what its IdentES document holds: author, family,
+  user-defined ID, version and a data block's kind and the FB or UDT it copies (`blockDetails`;
+  the CLI's `block-properties RID ZLIB_DICTS_DIR`);
 - read the CPU's identification (the I&M0 to I&M3 records and the module name, a refused
   read left out) and its clock (GetVarSubstreamed of objects 49 and 50,
   `PlcSession.readIdentification`, `PlcSession.readClock`);
@@ -71,8 +72,7 @@ decisions for the owner, not unfinished work:
 - subscriptions and alarms over TLS, changing a subscription, acknowledging an alarm, and the
   interpolation of an alarm text's `@N%fmt@` tokens, which s7commplus does with Python's `%`
   formatting (the Lean records keep the raw texts and the associated values);
-- a block's IdentES document (the inflate, XML reading and block interfaces they need are in `LeanS7CommPlus.Inflate`,
-  `LeanS7CommPlus.Xml`, `LeanS7CommPlus.Comments` and `LeanS7CommPlus.BlockInterface`), and the I&M records;
+- the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;
 - PLCSIM's key family 03 (plan phase 7f);

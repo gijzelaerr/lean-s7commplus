@@ -100,6 +100,15 @@ in the Python reference's representation:
   languages, `|`, for each query the text `find` gives (or `-`) `/` the texts by language,
   joined by `,`, all strings in hex (`Comments.resolve`, s7commplus `CommentCollector`);
   CONSUMED is always 0.
+- `blockdetails`: a dictionary count (UInt8), each dictionary as a UInt16 length and its
+  bytes, a block's relation id (UInt32) and a controller's EXPLORE reply, as the IdentES fields
+  `identes` prints (`blockDetails`); used by `integration/fuzz.py` on captured replies with
+  s7commplus's dictionaries, which are LGPL-3.0 and kept out of the corpus. CONSUMED is always 0.
+- `identes`: flags (UInt8: 1 a data block, 2 with a type info, 4 with a number), the type
+  info (UInt32), the number (UInt32) and the UTF-8 text of the IdentES document (empty for
+  none), as `AUTHOR/FAMILY/NAME/VERSION/TYPE/KIND/OFNAME/OFNUMBER`, strings in hex, the kind's
+  name, the number in decimal, absent ones `-` (`details`, s7commplus `parse_block_properties`);
+  CONSUMED is always 0.
 - `commentobjects`: an EXPLORE reply as the emulator sends it (a VLQ return value, then the
   objects), as the objects `add` takes, in its order, `RID:CLASS:NAME:AREA:ROOT:NAMEATTR:INTERFACE:COMMENTS`
   joined by `;` (ids in decimal, `AREA` and `ROOT` 0 or 1, the name and the bytes of the three
@@ -547,6 +556,46 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "xml" => do
       let e ← readDocument data
       pure (xmlText e, 0)
+    | "blockdetails" => do
+      if data.size < 1 then throw (.invalidField 0 "dictionary count")
+      let mut pos := 1
+      let mut dictionaries : List ByteArray := []
+      for _ in [0:(data.get! 0).toNat] do
+        if pos + 2 > data.size then throw (.invalidField pos "dictionary length")
+        let n := (data.get! pos).toNat * 256 + (data.get! (pos + 1)).toNat
+        if pos + 2 + n > data.size then throw (.invalidField pos "dictionary")
+        dictionaries := dictionaries ++ [data.extract (pos + 2) (pos + 2 + n)]
+        pos := pos + 2 + n
+      if pos + 4 > data.size then throw (.invalidField pos "relation id")
+      let rid := (data.get! pos).toUInt32 <<< 24 ||| (data.get! (pos + 1)).toUInt32 <<< 16 |||
+        (data.get! (pos + 2)).toUInt32 <<< 8 ||| (data.get! (pos + 3)).toUInt32
+      let items ← (exploreItems (data.extract (pos + 4) data.size) true true).mapError
+        fun _ => DecodeError.invalidField pos "EXPLORE reply"
+      match blockDetails dictionaries rid items with
+      | .ok (_, d) =>
+        let str (o : Option String) := (o.map (toHex ·.toUTF8)).getD "-"
+        pure ("/".intercalate [str d.author, str d.family, str d.userDefinedId, str d.version,
+          str d.dataBlockType, (d.dataBlockKind.map (·.name)).getD "-", str d.typeName,
+          (d.typeNumber.map toString).getD "-"], 0)
+      | .error _ => throw (.invalidField pos "no such object")
+    | "identes" => do
+      if data.size < 9 then throw (.invalidField 0 "flags, type info and number")
+      let flags := data.get! 0
+      let word (i : Nat) : UInt32 := (data.get! i).toUInt32 <<< 24 ||| (data.get! (i + 1)).toUInt32 <<< 16 |||
+        (data.get! (i + 2)).toUInt32 <<< 8 ||| (data.get! (i + 3)).toUInt32
+      let text ← readUtf8 (data.extract 9 data.size)
+      let document := if text.isEmpty then none else (Xml.document text).toOption
+      let p : BlockProperties := {
+        classId := if flags &&& 1 != 0 then 2574 else 2578, name := none,
+        number := if flags &&& 4 != 0 then some (word 5).toNat else none,
+        language := none, loadMemory := none, workMemory := none, codeModified := none,
+        interfaceModified := none, dataModified := none, lastLoaded := none, title := [], comment := [],
+        typeInfoRid := if flags &&& 2 != 0 then some (word 1) else none, hasIdentEs := true }
+      let d := details p document
+      let str (o : Option String) := (o.map (toHex ·.toUTF8)).getD "-"
+      pure ("/".intercalate [str d.author, str d.family, str d.userDefinedId, str d.version,
+        str d.dataBlockType, (d.dataBlockKind.map (·.name)).getD "-", str d.typeName,
+        (d.typeNumber.map toString).getD "-"], 0)
     | "commentobjects" => do
       let (_, c) ← Vlq.decodeUInt64 cursor
       if c.offset < data.size && data.get! c.offset != 0xa1 &&

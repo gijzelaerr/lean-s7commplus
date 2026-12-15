@@ -3168,6 +3168,25 @@ def testBlockInterface : IO Unit := do
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
 
+def testIdentEs : IO Unit := do
+  let p (classId : UInt32) (typeInfo : Option UInt32) : BlockProperties := {
+    classId, name := none, number := some 5, language := none, loadMemory := none, workMemory := none,
+    codeModified := none, interfaceModified := none, dataModified := none, lastLoaded := none,
+    title := [], comment := [], typeInfoRid := typeInfo, hasIdentEs := true }
+  let doc := (Xml.document ("<IdentES><HeaderData Author=\"A\" Version=\"0.2\" />" ++
+    "<DatablockType type=\"DBOfType\" oftype=\"UDT\" ofname=\"Motor\" ofnumber=\" 7\" /></IdentES>")).toOption
+  let d := details (p 2574 (some 0x92000005)) doc
+  check (d.author == some "A" && d.version == some "0.2" && d.family == none) "header fields"
+  check (d.dataBlockKind == some .udt && d.typeName == some "Motor" && d.typeNumber == some 7) "UDT-typed DB"
+  let fb := details (p 2578 none) doc
+  check (fb.dataBlockKind == none && fb.typeName == none && fb.author == some "A") "an FB has no data block kind"
+  let bare := details (p 2574 (some 0x92000005)) none
+  check (bare.dataBlockKind == some .global) "without a document the type info decides"
+  -- the root element itself is not searched (`.find(".//HeaderData")`)
+  let root := (Xml.document "<HeaderData Author=\"root\"><HeaderData Author=\"child\" /></HeaderData>").toOption
+  check ((details (p 2574 none) root).author == some "child") "an element below the root"
+  IO.println "IdentES: ok"
+
 def testProgramComments : IO Unit := do
   -- names as add() reads them: UTF-16BE with a zero byte, one byte per character otherwise
   check (Comments.objectName (ByteArray.mk #[0x00, 0x44, 0x00, 0x42, 0x00, 0x00]) == "DB") "UTF-16 name"
@@ -3286,4 +3305,5 @@ def main : IO Unit := do
   testBlockInterface
   testCommentResolution
   testProgramComments
+  testIdentEs
   IO.println "All s7commplus-lean tests passed."
