@@ -3122,6 +3122,30 @@ def testSessionInfo : IO Unit := do
   check (((parseDeviceString "1;6ES7 999-9ZZ99-9ZZ9;x;V9").map (·.firmware)) == some "V9") "the firmware is the last field"
   check (pythonStrip "\u3000 x \u00a0" == "x") "strip removes what Python's isspace accepts"
 
+def testXml : IO Unit := do
+  let view (input : String) : String := match Xml.document input with
+    | .ok e => s!"{e.tag} {e.attrs} {e.text} {e.children.map (·.tag)} {e.children.map (·.tail)}"
+    | .error m => s!"error {m}"
+  check (view "<?xml version='1.0'?>\r\n<a x=\"1&amp;\t2\">hi<!--c--> there<b/>t&#x41;<![CDATA[<z>]]></a>" ==
+    "a [(x, 1& 2)] (some (hi there)) [b] [(some tA<z>)]") "XML document"
+  check (view "<a x='&#9;'/>" == "a [(x, \t)] none [] []") "a character reference keeps its tab"
+  check (view "<a><b></a>" == "error mismatched end tag") "mismatched end tag"
+  check (view "<a x='1' x='2'/>" == "error duplicate attribute") "duplicate attribute"
+  check (view "<a>]]></a>" == "error ']]>' in character data") "]]> in text"
+  check (view "<a>&foo;</a>" == "error undefined entity") "undefined entity"
+  check (view "<a/>x" == "error junk after the root element") "text after the root"
+  check (view "<n:a/>" == "error namespaces are not supported") "namespaces refused"
+  let doc := "<Comments><Comment Path=\"52:51\"><DictEntry Language=\"en-US\">Speed</DictEntry>" ++
+    "<DictEntry Language=\"de-DE\">Drehzahl</DictEntry></Comment><Comment UId=\"7\"><DictEntry>x</DictEntry>" ++
+    "</Comment><Comment Path=\"52:51\"><DictEntry Language=\"en-US\">Again</DictEntry></Comment></Comments>"
+  match Xml.document doc with
+  | .ok e =>
+    check (Comments.lineComments [e] "Path" == [("52:51", [("en-US", "Again"), ("de-DE", "Drehzahl")])])
+      "LineComm comments"
+  | .error m => throw (IO.userError m)
+  let bytes := ByteArray.mk #[0, 0x78, 0x7d, 0x3c, 0x55, 0x43, 0x6a, 0x78, 0x7e, 0x3c, 0x55, 0x43, 0x6a]
+  check ((Comments.presetHeaders bytes).map (fun (o, p) => (o, p.kind)) == [(1, "LineComm")]) "preset headers"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -3185,4 +3209,5 @@ def main : IO Unit := do
   testSubscriptionClient
   testAlarms
   testInflate
+  testXml
   IO.println "All s7commplus-lean tests passed."

@@ -45,6 +45,7 @@ import random
 import struct
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zlib
 from collections import Counter, deque
 from pathlib import Path
@@ -149,6 +150,9 @@ PYTHON = {
     "incoming": lambda data, offset: (incoming(data), 0),
     "alarmrecords": lambda data, offset: alarm_records(data),
     "inflate": lambda data, offset: inflate(data),
+    "xml": lambda data, offset: (xml_text(ET.fromstring(data.decode("utf-8"))), 0),
+    "linecomments": lambda data, offset: (line_comments(data), 0),
+    "presets": lambda data, offset: (presets(data), 0),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -350,6 +354,117 @@ def deflate_seeds() -> list[bytes]:
                 c = zlib.compressobj(level, zlib.DEFLATED, -15, 9, strategy, **kwargs)
                 stream = c.compress(text) + c.flush()
                 out.append(struct.pack(">H", len(dictionary)) + dictionary + stream + b"\x00\x01")
+    return out
+
+
+def xml_text(element: ET.Element) -> str:
+    """An element tree in the form the Lean oracle prints it."""
+    def opt(text: str | None) -> str:
+        return "-" if text is None else "t" + text.encode().hex()
+    attrs = "".join(f",{k.encode().hex()}={v.encode().hex()}" for k, v in element.attrib.items())
+    children = "".join("," + xml_text(child) for child in element)
+    return f"({element.tag.encode().hex()}{attrs},{opt(element.text)}{children},{opt(element.tail)})"
+
+
+def line_comments(data: bytes) -> str:
+    """A key and a document, read by s7commplus _parse_comments."""
+    from s7commplus.blob_decompressor import PresetStream
+    from s7commplus.comments import _parse_comments
+    from s7commplus.zlib_dicts import PresetIdentity
+
+    size = data[0]
+    if 1 + size > len(data):
+        raise ValueError("key length")
+    key = data[1 : 1 + size].decode("utf-8")
+    text = data[1 + size :].decode("utf-8")
+    comments = _parse_comments([PresetStream(PresetIdentity(0, "LineComm", 0), text)], "LineComm", key)
+    out = ";".join(
+        value.encode().hex() + "=" + ",".join(f"{lang.encode().hex()}:{t.encode().hex()}" for lang, t in texts.items())
+        for value, texts in comments.items()
+    )
+    return out or "none"
+
+
+def presets(data: bytes) -> str:
+    """The preset-dictionary headers s7commplus iter_preset_headers finds."""
+    from s7commplus.blob_decompressor import iter_preset_headers
+
+    out = ";".join(f"{o}:{p.kind.replace(' ', '_')}:{p.version:08x}" for o, p in iter_preset_headers(data))
+    return out or "none"
+
+
+XML_SEEDS = [
+    '<?xml version="1.0" encoding="utf-8"?><Comments><Comment Path="52:51"><DictEntry Language="en-US">Motor speed'
+    '</DictEntry><DictEntry Language="de-DE">Drehzahl \u00e4</DictEntry></Comment><Comment UId="7">'
+    '<DictEntry Language="en-US">library</DictEntry></Comment><Comment Path="52:51"><DictEntry Language="en-US">again'
+    '</DictEntry></Comment></Comments>',
+    '<TagLineComm><Comment RefID="1234"><DictEntry Language="en-US">Start &amp; stop</DictEntry>'
+    '<DictEntry Language="en-US"></DictEntry><DictEntry>no language</DictEntry></Comment></TagLineComm>',
+    '<IdentES version="2.0"><AutoNumber>False</AutoNumber><TimeStampData T0="639319969907268181" />'
+    '<DatablockType type="SharedDB" oftype="Undef" ofnumber="0" /><HeaderData Author="A" Family="F" Name="10" '
+    'Version="10.0" /><DownloadHistory>DB10-6;</DownloadHistory></IdentES>',
+    "<a x='1&#9;2'\r\n y=\"&lt;&#x41;\">t<![CDATA[<c>]]><!-- c -->u<b/>tail</a>\n<!-- end -->",
+]
+
+XML_TOKENS = [
+    "<", ">", "&", ";", "&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "&#65;", "&#x41;", "&#X41;", "&#0;", "&#x0;",
+    "&#xD800;", "&#x10FFFF;", "&#1114112;", "&#9;", "&#13;", "&#10;", "&foo;", "&#;", "&#x;", '"', "'", "=", " ",
+    "\r\n", "\r", "\n", "\t", "<!--", "-->", "--", "<!---->", "<![CDATA[", "]]>", "<![CDATA[x]]>", "<?pi x?>",
+    "<!DOCTYPE a>", "</a>", "<b/>", "<a>", ' xmlns="u"', "a:b", "\u00e9", "\u4e2d", "\x00", "\x01", "\x7f",
+    "\ufffe", "\ufeff", "\U0001f600", "/", "?>", '<?xml version="1.0"?>', ' encoding="latin-1"', ' standalone="yes"',
+    "<?xml", "x", "1", ".", "-", "_", ":", "/>",
+]
+
+
+def random_xml(rng: random.Random) -> str:
+    """A small document in the style of the controller documents."""
+    names = ["a", "Comment", "DictEntry", "b_1", "x.y", "_z-", "Member", "Root"]
+    def text() -> str:
+        parts = ["", "Motor", " speed ", "\u00e4\u00f6", "&amp;", "&#x41;", "<![CDATA[<x>&]]>", "<!-- c -->", "\n  ",
+                 "\r\n", "1 &lt; 2", "&quot;"]
+        return "".join(rng.choice(parts) for _ in range(rng.randrange(3)))
+    def value() -> str:
+        parts = ["", "1:2", "en-US", "a b", "\t", "\n", "&amp;", "&#9;", "'", "x&lt;y"]
+        return "".join(rng.choice(parts) for _ in range(rng.randrange(3)))
+    def element(depth: int) -> str:
+        tag = rng.choice(names)
+        attrs = ""
+        for name in rng.sample(["Path", "RefID", "Language", "UId", "n"], rng.randrange(4)):
+            quote = rng.choice(['"', "'"])
+            space = rng.choice([" ", "  ", "\n"])
+            attrs += f"{space}{name}{rng.choice(['=', ' = '])}{quote}{value().replace(quote, '')}{quote}"
+        if depth == 0 or rng.random() < 0.3:
+            return f"<{tag}{attrs}{rng.choice(['/>', ' />'])}"
+        body = text() + "".join(element(depth - 1) + text() for _ in range(rng.randrange(4)))
+        return f"<{tag}{attrs}>{body}</{tag}{rng.choice(['', ' '])}>"
+    prolog = rng.choice(["", '<?xml version="1.0" encoding="utf-8"?>', "<?xml version='1.0'?>\n", "<!-- x -->", "\n "])
+    return prolog + element(rng.randrange(1, 4)) + rng.choice(["", "\n", "<!-- end -->", " "])
+
+
+def mutate_xml(rng: random.Random, text: str) -> str:
+    for _ in range(rng.randrange(1, 3)):
+        i = rng.randrange(len(text) + 1)
+        choice = rng.randrange(3)
+        if choice == 0:
+            text = text[:i] + rng.choice(XML_TOKENS) + text[i:]
+        elif choice == 1:
+            text = text[:i] + text[i + rng.randrange(1, 4):]
+        else:
+            text = text[:i] + rng.choice(XML_TOKENS) + text[i + rng.randrange(1, 4):]
+    return text
+
+
+def xml_inputs(rng: random.Random, count: int) -> list[tuple[str, bytes]]:
+    """Generated and mutated documents for the xml and linecomments kinds."""
+    out: list[tuple[str, bytes]] = []
+    for i in range(count):
+        text = random_xml(rng)
+        if i % 2:
+            text = mutate_xml(rng, text)
+        data = text.encode("utf-8", "surrogatepass")
+        out.append(("xml", data))
+        key = rng.choice([b"Path", b"RefID", b"Language", b"", b"n"])
+        out.append(("linecomments", bytes([len(key)]) + key + data))
     return out
 
 
@@ -915,6 +1030,13 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("alarmrecords", bytes.fromhex(hexed)))
     for seed in deflate_seeds():
         out.append(("inflate", seed))
+    for text in XML_SEEDS:
+        out.append(("xml", text.encode()))
+        for key in (b"Path", b"RefID"):
+            out.append(("linecomments", bytes([len(key)]) + key + text.encode()))
+    # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
+    out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
+    out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
     # EXPLORE(theCPUexecUnit) replies of PLCSIM Advanced in RUN, RUN and STOP (s7commplus
     # tests/fixtures/plcsim_cpu_exec_unit_20261008.py).
     for hexed in CPU_EXEC_UNIT_REPLIES:
@@ -1038,6 +1160,7 @@ def main() -> None:
         inputs.append((kind, seed))
         for _ in range(60):
             inputs.append((kind, mutate(rng, seed)))
+    inputs += xml_inputs(rng, 1500)
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,

@@ -312,6 +312,31 @@ zlib level and strategy, with and without a made-up dictionary; `integration/fuz
 inflates the five block-property streams of a CPU 1512SP F-1 PN with the dictionaries
 s7commplus ships and compares them with Python's output.
 
+### XML documents and comments
+
+Modules: `LeanS7CommPlus.Xml`, `LeanS7CommPlus.Comments`. `Xml.document` reads the
+documents controllers send (comments, interfaces, IdentES) into the tree Python's
+`ElementTree.fromstring` gives: tags, attributes in order, `text` and `tail`. It follows
+expat's line-end, attribute-value and reference rules and refuses what the controller
+documents do not use (namespaces, processing instructions, a document type declaration,
+names outside ASCII). `Xml.references_escape`: escaping a string and reading its
+references back gives the string. `Xml.attributes_nodup`: the attributes of an element
+have distinct names. `Xml.normalizeNewlines_noCR`: no carriage return survives line-end
+handling.
+
+`Comments.presetHeaders` finds the preset-dictionary zlib headers of an EXPLORE attribute
+as s7commplus `iter_preset_headers()` does (`Comments.presetHeaders_header`), against the
+19 dictionary identities s7commplus lists (`Comments.presetIdentities_adler_unique`);
+`Comments.presetStreams` inflates them with dictionaries loaded at run time. A stream that
+ends before its final block is skipped, where Python keeps the part it decoded.
+`Comments.lineComments` reads `LineComm` and `TagLineComm` documents as s7commplus
+`_parse_comments()` does, with Python `dict.update` semantics (`Comments.update_keys_nodup`).
+
+The fuzz kinds `xml`, `linecomments` and `presets` compare them with ElementTree and
+s7commplus on generated and mutated documents: no accepted document differs. The Lean
+reader refuses some documents expat accepts (the classes above); it accepts none that
+expat refuses.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.
