@@ -29,6 +29,8 @@ transport:
     write-tags BLOCK.TAG=HEX...        one line per tag
     set-clock NS --allow-control       set the clock (nanoseconds since 1970 UTC)
     set-operating-state STOP|RUN --allow-control   change the operating state and wait for it
+    subscribe COUNT AREA:LID:LID...    COUNT notifications, "REF=HEX" or "REF=error STATUS"
+                                       per item, then unsubscribe (plain and SessionKey sessions)
 
 The last two change the controller and run only with `--allow-control` after them.
 
@@ -105,7 +107,7 @@ def commandUsage : String :=
     "browse | cpu-state | block-properties RID | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
-    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control)"
+    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID...)"
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)
@@ -128,6 +130,7 @@ inductive Command where
   | writeTags (values : List (String × ByteArray))
   | setClock (nanoseconds : UInt64)
   | setOperatingState (request : OperatingStateRequest)
+  | subscribe (count : Nat) (variables : List (UInt32 × List UInt32))
 
 /-- A number below `bound`. -/
 def parseBelow (bound : Nat) (parse : String → Option Nat) (text : String) : Option Nat :=
@@ -178,6 +181,10 @@ def parseCommand : List String → Option Command
     if value < 2 ^ 64 then some (.setClock (UInt64.ofNat value)) else none
   | ["set-operating-state", "STOP", "--allow-control"] => some (.setOperatingState .stop)
   | ["set-operating-state", "RUN", "--allow-control"] => some (.setOperatingState .run)
+  | "subscribe" :: count :: variables@(_ :: _) => do
+    let count ← count.toNat?
+    if count = 0 then none
+    pure (.subscribe count (← variables.mapM parsePath))
   | "write-tags" :: values@(_ :: _) =>
     (values.mapM fun (entry : String) =>
       match entry.splitOn "=" with
@@ -332,5 +339,17 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
     let session ← PlcSession.setOperatingState session request
     IO.println "ok"
     pure session
+  | .subscribe count variables => do
+    -- A 20 ms cycle, as the port CLIs subscribe, so changes show up quickly.
+    let (session, id) ← PlcSession.subscribe session variables { cycleMs := 20 }
+    let mut session := session
+    for _ in [0:count] do
+      let (next, notification) ← PlcSession.receiveNotification session (some id)
+      session := next
+      IO.println (" ".intercalate (notification.items.map fun
+        | .value reference value | .valueVlq reference value => s!"{reference}={toHex value.rawBytes}"
+        | .error status reference => s!"{reference}=error {status}"))
+      (← IO.getStdout).flush
+    PlcSession.unsubscribe session id
 
 end LeanS7CommPlus.Cli

@@ -15,9 +15,9 @@ What a client does with the data notifications of its subscriptions, as s7commpl
   counters, `unregister` deletes a subscription and `clear` forgets every subscription
   (after a lost session), remembering the live ones for `resubscribe`.
 
-Only what decides the routing is kept of a notification: its subscription, change counter,
-sequence number and credit tick (`Note`). Values travel with the notification and are
-decoded by `decodeNotification`.
+Of a notification the routing reads its subscription, change counter, sequence number and
+credit tick (`Note`); the message travels with it and is decoded by `decodeNotification`
+when the client takes it.
 
 `integration/fuzz.py` runs random scripts of these operations through s7commplus's
 registry and through this model (kind `subregistry`) and compares every result.
@@ -37,7 +37,11 @@ structure Note where
   changeCounter : Nat
   sequence : Nat
   creditTick : Nat
-  deriving BEq, Repr, DecidableEq
+  /-- The notification message itself, which the routing carries but never reads. -/
+  message : ByteArray := ByteArray.empty
+
+instance : Repr Note where
+  reprPrec note _ := s!"Note({note.subscriptionId}, {note.changeCounter}, {note.sequence}, {note.creditTick})"
 
 /-- One live subscription (s7commplus `_SubscriptionState`). -/
 structure State where

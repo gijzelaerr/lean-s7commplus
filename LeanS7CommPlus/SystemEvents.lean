@@ -18,20 +18,20 @@ namespace LeanS7CommPlus
 
 open LeanS7
 
-/-- A SystemEvent the client may skip: one with a 16-byte payload, or one whose payload
-    has no Struct after its 16 fixed bytes (an informational message such as LOGOUT).
+/-- A SystemEvent the client may skip: one of 16 to 19 bytes, or one whose payload has no
+    Struct after its 16 fixed bytes (an informational message such as LOGOUT).
     s7commplus `_system_event_return_value` treats both as non-fatal, and a CPU 1512SP F-1
     PN FW V2.6 sends a 16-byte one right before its reply to a SessionKey renewal
     (s7commplus-lean run of 2026-11-29). Any other SystemEvent may carry an error and is
     not skipped. -/
 def systemEventSkippable (payload : ByteArray) : Bool :=
-  payload.size == 16 ||
-    (20 ≤ payload.size && (payload.extract 16 20).toList != [0x00, 0x00, 0x00, 0x17])
+  16 ≤ payload.size &&
+    (payload.size < 20 || (payload.extract 16 20).toList != [0x00, 0x00, 0x00, 0x17])
 
 theorem systemEventSkippable_spec (payload : ByteArray) :
     systemEventSkippable payload = true ↔
-      payload.size = 16 ∨
-        (20 ≤ payload.size ∧ (payload.extract 16 20).toList ≠ [0x00, 0x00, 0x00, 0x17]) := by
+      16 ≤ payload.size ∧
+        (payload.size < 20 ∨ (payload.extract 16 20).toList ≠ [0x00, 0x00, 0x00, 0x17]) := by
   simp [systemEventSkippable, bne_iff_ne]
 
 theorem systemEventSkippable_size {payload : ByteArray} (h : systemEventSkippable payload = true) :

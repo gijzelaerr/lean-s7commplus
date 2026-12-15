@@ -42951,6 +42951,3010 @@
    "expected": {
     "status": "reject"
    }
+  },
+  {
+   "id": "incoming-000",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-0",
+   "kind": "incoming",
+   "input_hex": "",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-000-truncated-1",
+   "kind": "incoming",
+   "input_hex": "01",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-000-truncated-2",
+   "kind": "incoming",
+   "input_hex": "0105",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-000-truncated-3",
+   "kind": "incoming",
+   "input_hex": "010572",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-000-truncated-4",
+   "kind": "incoming",
+   "input_hex": "01057201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-000-truncated-5",
+   "kind": "incoming",
+   "input_hex": "0105720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-000-truncated-6",
+   "kind": "incoming",
+   "input_hex": "01057201000c",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-7",
+   "kind": "incoming",
+   "input_hex": "01057201000c32",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-8",
+   "kind": "incoming",
+   "input_hex": "01057201000c3200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-9",
+   "kind": "incoming",
+   "input_hex": "01057201000c320000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-10",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-11",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-12",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-13",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-14",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000105",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-16",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-17",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001053400",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-18",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000105340000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-19",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534000072",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-20",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001053400007201",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-truncated-21",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000105340000720100",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001053400007201000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-extended-ff",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534000072010000ff",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-01",
+   "kind": "incoming",
+   "input_hex": "01057201000c32007104f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-04",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534002072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-05",
+   "kind": "incoming",
+   "input_hex": "01057201000c32100004f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-06",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534000072090000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-07",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001053400007201003800",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-08",
+   "kind": "incoming",
+   "input_hex": "01057297000c32000004f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-10",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010534000072410000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-11",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20038010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-14",
+   "kind": "incoming",
+   "input_hex": "01057201000c320000d404f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057201004c32000004f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-16",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000000534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-21",
+   "kind": "incoming",
+   "input_hex": "01057201700c32000004f20000010534000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-000-mutated-23",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000105340000720100002c",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000104",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-16",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010434",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-17",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001043400",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-18",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000104340000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-19",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010434000072",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-20",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001043400007201",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-truncated-21",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000104340000720100",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001043400007201000000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-extended-ff",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010434000072010000ff",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-00",
+   "kind": "incoming",
+   "input_hex": "01057201020c32000004f20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-01",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001043400007201770000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-02",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000104340000ac72010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-05",
+   "kind": "incoming",
+   "input_hex": "010572e401000c32000004f20000010434000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-001-mutated-06",
+   "kind": "incoming",
+   "input_hex": "0118057201000c32000004f20000010434000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-001-mutated-07",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010434000872010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-08",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001043400003c010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-09",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2007800010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-10",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000090434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-11",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000104340000db010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-13",
+   "kind": "incoming",
+   "input_hex": "01057201010c32000004f20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-14",
+   "kind": "incoming",
+   "input_hex": "01057201000c3200001cf20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057201040c32000004f20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-20",
+   "kind": "incoming",
+   "input_hex": "0105722301000c32000004f20000010434000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-001-mutated-21",
+   "kind": "incoming",
+   "input_hex": "01057201000c32ea0004f20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-001-mutated-22",
+   "kind": "incoming",
+   "input_hex": "01057201000c32800004f20000010434000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000106",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-16",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-17",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001063400",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-18",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000106340000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-19",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000072",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-20",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001063400007201",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-truncated-21",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f200000106340000720100",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001063400007201000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-extended-ff",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000072010000ff",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-00",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000172010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-03",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000072010001",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-08",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000072012000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-09",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20010010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-11",
+   "kind": "incoming",
+   "input_hex": "01057211000c32000004f20000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-12",
+   "kind": "incoming",
+   "input_hex": "01057201000c32010004f20000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-14",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000110634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f20000010634000072011400",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-17",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2c90000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-18",
+   "kind": "incoming",
+   "input_hex": "01057201000c32000004f2000001062d34000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-19",
+   "kind": "incoming",
+   "input_hex": "71057201000c32000004f20000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-20",
+   "kind": "incoming",
+   "input_hex": "01257201000c32000004f20000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-002-mutated-23",
+   "kind": "incoming",
+   "input_hex": "01057201aa0c32000004f20000010634000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-4",
+   "kind": "incoming",
+   "input_hex": "01057202",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-003-truncated-5",
+   "kind": "incoming",
+   "input_hex": "0105720200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-003-truncated-6",
+   "kind": "incoming",
+   "input_hex": "01057202000c",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-7",
+   "kind": "incoming",
+   "input_hex": "01057202000c32",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-8",
+   "kind": "incoming",
+   "input_hex": "01057202000c3200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-9",
+   "kind": "incoming",
+   "input_hex": "01057202000c320000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-10",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-11",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-12",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-13",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-14",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2000081",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-15",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f200008105",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-16",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000810534",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-17",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2000081053400",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-18",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f200008105340000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-19",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000810534000072",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-20",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2000081053400007202",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-truncated-21",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f200008105340000720200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2000081053400007202000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-extended-ff",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000810534000072020000ff",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-00",
+   "kind": "incoming",
+   "input_hex": "01057202000c32004604f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-01",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000810534000072060000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-02",
+   "kind": "incoming",
+   "input_hex": "0105729202000c32000004f20000810534000072020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-003-mutated-03",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000810534000872020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-04",
+   "kind": "incoming",
+   "input_hex": "0105720200d40c32000004f20000810534000072020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-003-mutated-05",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f20000c10534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-06",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f200008105340000f2020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-07",
+   "kind": "incoming",
+   "input_hex": "01057202000c32020004f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-08",
+   "kind": "incoming",
+   "input_hex": "01057202000832000004f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-10",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000804f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-11",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004b8f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-12",
+   "kind": "incoming",
+   "input_hex": "01057202000c15000004f20000810534000072020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-003-mutated-14",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2000081053c000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-19",
+   "kind": "incoming",
+   "input_hex": "01057202000c3a000004f20000810534000072020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-003-mutated-21",
+   "kind": "incoming",
+   "input_hex": "01057202000c32000004f2fd0000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-003-mutated-23",
+   "kind": "incoming",
+   "input_hex": "01057282000c32000004f20000810534000072020000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-6",
+   "kind": "incoming",
+   "input_hex": "01057201001d",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-8",
+   "kind": "incoming",
+   "input_hex": "01057201001d3300",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-9",
+   "kind": "incoming",
+   "input_hex": "01057201001d330000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-11",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-13",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-14",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-16",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e80000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-17",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-19",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e80000000000000500",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-21",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e800000000000005000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-22",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500000001",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e80000000000000500000001",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-24",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e800000000000005000000010100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-26",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000050000000101009200",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-27",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e800000000000005000000010100920000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-29",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000050000000101009200000001",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-30",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e800000000000005000000010100920000000100",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-32",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000050000000101009200000001000102",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-34",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500000001010092000000010001020304",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e80000000000000500000001010092000000010001020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-35",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000050000000101009200000001000102030400",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-37",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500000001010092000000010001020304007201",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-truncated-38",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000050000000101009200000001000102030400720100",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500000001010092000000010001020304007201000000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-extended-ff",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010203040072010000ff",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-02",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000085000000010100920000000100010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000850000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-04",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010203045272010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030452",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-05",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010203040072",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-06",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000015500920000000100010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000155009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-07",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-08",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500000001010092000000010001",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e80000000000000500000001010092000000010001",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-09",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000110010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001100102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-11",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920096000100010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200960001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-12",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010103040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000101030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-13",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e8000000000000050000000101009200000001000102030400f2010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010203000072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102030000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-16",
+   "kind": "incoming",
+   "input_hex": "01057201001de0000003e800000000000005000000010100920000000100010203040072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-004-mutated-17",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010203db0072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e800000000000005000000010100920000000100010203db00",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-18",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000180010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001800102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-19",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e80000000000000500000001010092000029000100010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200002900010001020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-20",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000105000000010100920000000100010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000001050000000101009200000001000102030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-21",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010201040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000102010400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-22",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100010003040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e8000000000000050000000101009200000001000100030400",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-004-mutated-23",
+   "kind": "incoming",
+   "input_hex": "01057201001d33000003e800000000000005000000010100920000000100f7010203040072010000",
+   "expected": {
+    "status": "accept",
+    "result": "note:33000003e800000000000005000000010100920000000100f701020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005",
+   "kind": "incoming",
+   "input_hex": "010572010002320072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-truncated-6",
+   "kind": "incoming",
+   "input_hex": "010572010002",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-truncated-7",
+   "kind": "incoming",
+   "input_hex": "01057201000232",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-truncated-8",
+   "kind": "incoming",
+   "input_hex": "0105720100023200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-truncated-9",
+   "kind": "incoming",
+   "input_hex": "010572010002320072",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-truncated-10",
+   "kind": "incoming",
+   "input_hex": "01057201000232007201",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-truncated-11",
+   "kind": "incoming",
+   "input_hex": "0105720100023200720100",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057201000232007201000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-extended-ff",
+   "kind": "incoming",
+   "input_hex": "010572010002320072010000ff",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-00",
+   "kind": "incoming",
+   "input_hex": "01050872010002320072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-005-mutated-01",
+   "kind": "incoming",
+   "input_hex": "010590010002320072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-005-mutated-03",
+   "kind": "incoming",
+   "input_hex": "01057201a402320072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-04",
+   "kind": "incoming",
+   "input_hex": "010572010002320572010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-07",
+   "kind": "incoming",
+   "input_hex": "018572010002320072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-08",
+   "kind": "incoming",
+   "input_hex": "0105f7010002320072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-005-mutated-09",
+   "kind": "incoming",
+   "input_hex": "010572012002320072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-10",
+   "kind": "incoming",
+   "input_hex": "01d80572010002320072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-005-mutated-13",
+   "kind": "incoming",
+   "input_hex": "010572010002330072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-14",
+   "kind": "incoming",
+   "input_hex": "010572010002320072090000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000232e272010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-16",
+   "kind": "incoming",
+   "input_hex": "010572010002320072010100",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-17",
+   "kind": "incoming",
+   "input_hex": "01057201880002320072010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-19",
+   "kind": "incoming",
+   "input_hex": "01057201000232e572010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-20",
+   "kind": "incoming",
+   "input_hex": "01440572010002320072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-005-mutated-21",
+   "kind": "incoming",
+   "input_hex": "010572010002320072010400",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-005-mutated-22",
+   "kind": "incoming",
+   "input_hex": "0105720100023200f2010000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-truncated-4",
+   "kind": "incoming",
+   "input_hex": "010572fe",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-5",
+   "kind": "incoming",
+   "input_hex": "010572fe00",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-6",
+   "kind": "incoming",
+   "input_hex": "010572fe0010",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-7",
+   "kind": "incoming",
+   "input_hex": "010572fe001000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-8",
+   "kind": "incoming",
+   "input_hex": "010572fe00100000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-9",
+   "kind": "incoming",
+   "input_hex": "010572fe0010000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-10",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-11",
+   "kind": "incoming",
+   "input_hex": "010572fe00100000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-13",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-14",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-15",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-16",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a80000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-17",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-18",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-19",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a80000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-20",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-21",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-truncated-22",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a80000000000000000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-truncated-23",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-truncated-24",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-truncated-25",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe00",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-extended-00",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe000000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-extended-ff",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe0000ff",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-01",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe009200",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-03",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800000000ab0000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-04",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800000000000000ad72fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-05",
+   "kind": "incoming",
+   "input_hex": "010572fe0010000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-mutated-06",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072fe8d00",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-07",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8270000000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-08",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072410000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-09",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000000072e10000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-10",
+   "kind": "incoming",
+   "input_hex": "0105f2fe001000000000000004a8000000000000000072fe0000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-006-mutated-12",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000100000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-13",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000000000000002072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-16",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000005d0004a8000000000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-17",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800000000000059000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-18",
+   "kind": "incoming",
+   "input_hex": "010572fe0010000000000000e504a8000000000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-20",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000030000004a8000000000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-21",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a800000000000000550072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-22",
+   "kind": "incoming",
+   "input_hex": "010572fe001000000000000004a8000080000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-006-mutated-23",
+   "kind": "incoming",
+   "input_hex": "013b72fe001000000000000004a8000000000000000072fe0000",
+   "expected": {
+    "status": "accept",
+    "result": "skip",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-4",
+   "kind": "incoming",
+   "input_hex": "01057203",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-truncated-5",
+   "kind": "incoming",
+   "input_hex": "0105720300",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-truncated-6",
+   "kind": "incoming",
+   "input_hex": "010572030011",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-7",
+   "kind": "incoming",
+   "input_hex": "01057203001104",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-truncated-9",
+   "kind": "incoming",
+   "input_hex": "010572030011040000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-truncated-10",
+   "kind": "incoming",
+   "input_hex": "01057203001104000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-truncated-11",
+   "kind": "incoming",
+   "input_hex": "0105720300110400000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-truncated-12",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-13",
+   "kind": "incoming",
+   "input_hex": "01057203001104000000003200",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-14",
+   "kind": "incoming",
+   "input_hex": "0105720300110400000000320000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-15",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-16",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f2",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-18",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-19",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f2000001",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-20",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-21",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000010434",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-22",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f2000001043400",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-23",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104340000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-24",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000010434000072",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-25",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f2000001043400007203",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-truncated-26",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104340000720300",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-extended-00",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f2000001043400007203000000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-extended-ff",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000010434000072030000ff",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-00",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032800004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-01",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f00000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-02",
+   "kind": "incoming",
+   "input_hex": "010572030011040000510032000004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-03",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000006f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-04",
+   "kind": "incoming",
+   "input_hex": "01057203001104c90000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-mutated-05",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000012000004f20000010434000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-mutated-07",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000010434002f0072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-09",
+   "kind": "incoming",
+   "input_hex": "010572030011040001000032000004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-10",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000a6010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-11",
+   "kind": "incoming",
+   "input_hex": "010572030011240000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-mutated-12",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104349a0072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-13",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f20000010407000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057274030011040000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-mutated-16",
+   "kind": "incoming",
+   "input_hex": "01057203003e040000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-17",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104a834000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-18",
+   "kind": "incoming",
+   "input_hex": "01057203002d040000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-20",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104da34000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-21",
+   "kind": "incoming",
+   "input_hex": "4d010572030011040000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-007-mutated-22",
+   "kind": "incoming",
+   "input_hex": "010572030031040000000032000004f20000010434000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-007-mutated-23",
+   "kind": "incoming",
+   "input_hex": "010572030011040000000032000004f200000104348f0072030000",
+   "expected": {
+    "status": "accept",
+    "result": "stale",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-6",
+   "kind": "incoming",
+   "input_hex": "01057201000d",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-7",
+   "kind": "incoming",
+   "input_hex": "01057201000d31",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-8",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-9",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-10",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-11",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-12",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-13",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-14",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000",
+   "expected": {
+    "status": "accept",
+    "result": "reply",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "incoming-008-truncated-16",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-17",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-18",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-19",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-20",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000000000000072",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-21",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000000000007201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-truncated-22",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000000000000000720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-extended-00",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000000000007201000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-extended-ff",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000000000000072010000ff",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-01",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000700000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-02",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000000000000000d6010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-03",
+   "kind": "incoming",
+   "input_hex": "28057201000d3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-05",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000000000000000720100c0",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-06",
+   "kind": "incoming",
+   "input_hex": "01057201800d3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-07",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000000000000072010076",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-08",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000000000007201ec00",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-09",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000004b000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-10",
+   "kind": "incoming",
+   "input_hex": "01027201000d3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-11",
+   "kind": "incoming",
+   "input_hex": "01057201008d3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-12",
+   "kind": "incoming",
+   "input_hex": "01057201000d9b3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-15",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000000000000000072010040",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-16",
+   "kind": "incoming",
+   "input_hex": "01057201000d3100000000000002000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-18",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000004400000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-19",
+   "kind": "incoming",
+   "input_hex": "01057201000d310000000000000000000000c10072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-20",
+   "kind": "incoming",
+   "input_hex": "0105ee01000d3100000000000000000000000072010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "incoming-008-mutated-22",
+   "kind": "incoming",
+   "input_hex": "01057201000d31000000000000000000000000720100001f",
+   "expected": {
+    "status": "reject"
+   }
   }
  ]
 }

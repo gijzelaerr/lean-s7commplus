@@ -36,6 +36,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   `Client.sessionOmsVersion`, `Client.deviceInfo`);
 - read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
   `PlcSession.readCpuState`);
+- subscribe to variables, receive their notifications and unsubscribe in plain and SessionKey
+  sessions (`Client.subscribe`, `Client.receiveNotification`, `Client.unsubscribe`; queued while
+  waiting for replies by `sortIncoming`, fuzzed against s7commplus);
 - route data notifications to subscriptions as s7commplus does: orphans, change counters,
   bounded queues, missed sequence numbers and credit updates (`SubscriptionRegistry`,
   `SubscriptionRegistry.apply_wellFormed`, `SubscriptionRegistry.creditUpdate_range`; fuzzed against s7commplus's registry);

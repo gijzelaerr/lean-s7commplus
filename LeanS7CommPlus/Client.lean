@@ -13,6 +13,9 @@ import LeanS7CommPlus.BlockProperties
 import LeanS7CommPlus.Identification
 import LeanS7CommPlus.SessionInfo
 import LeanS7CommPlus.Control
+import LeanS7CommPlus.Dispatch
+import LeanS7CommPlus.Notification
+import LeanS7CommPlus.SubscriptionRegistry
 
 /-!
 # A plain V1 client
@@ -85,6 +88,15 @@ structure Client where
   peer : PeerProfile := .controller
   /-- The CreateObject reply of this session, for its session information. -/
   createReply : Option CreateObjectReply := none
+  /-- Notification messages that arrived while waiting for replies, oldest first, at
+      most `maxQueuedNotifications`. -/
+  notifications : Array ByteArray := #[]
+  /-- The routing state of this session's data subscriptions. -/
+  registry : SubscriptionRegistry.Registry := {}
+  /-- The change counter and relation id the next subscription gets (s7commplus starts
+      them at 1 and 0x7FFFC001). -/
+  subscriptionChangeCounter : UInt8 := 1
+  subscriptionRelationId : UInt32 := 0x7FFFC001
 
 private def awaitIO (operation : Async α) : IO α := do
   let task ← operation.toIO
@@ -162,6 +174,36 @@ def receiveReply (connection : Transport.Connection) (timeoutMs : Option Nat) : 
     throw <| IO.userError s!"more than {maxSystemEventsPerReply} SystemEvents before the reply"
   pure frame
 
+/-- How many notifications wait for the subscriptions at most (s7commplus
+    `_MAX_QUEUED_NOTIFICATION_FRAMES`); the oldest goes first. -/
+def maxQueuedNotifications : Nat := 1000
+
+/-- How many stale replies one wait for a reply passes over, as in s7commplus. -/
+def maxStaleReplies : Nat := 16
+
+/-- Queue a notification message, dropping the oldest when the queue is full. -/
+def queueNotification (queue : Array ByteArray) (message : ByteArray) : Array ByteArray :=
+  if queue.size ≥ maxQueuedNotifications then (queue.extract 1 queue.size).push message else queue.push message
+
+/-- Receive the reply with sequence number `expected` (keyed with `keyed` in a SessionKey
+    session), queueing the notifications that arrive before it and skipping stale replies
+    (`sortIncoming`). -/
+def receiveSorted (connection : Transport.Connection) (timeoutMs : Option Nat) (keyed : Option Keyed)
+    (expected : UInt16) (queue : Array ByteArray) : IO (ByteArray × Array ByteArray) := do
+  let mut queue := queue
+  let mut stale := 0
+  for _ in [0:maxQueuedNotifications + maxStaleReplies + 1] do
+    let frame ← receiveReply connection timeoutMs
+    match sortIncoming keyed expected frame with
+    | .error message => throw <| IO.userError message
+    | .ok .reply => return (frame, queue)
+    | .ok (.notification message) => queue := queueNotification queue message
+    | .ok .stale =>
+      stale := stale + 1
+      if stale > maxStaleReplies then
+        throw <| IO.userError s!"more than {maxStaleReplies} stale replies while waiting for sequence {expected}"
+  throw <| IO.userError "too many frames before the reply"
+
 /-- The IntegrityId this session expects in the reply to `request`, sent with sequence
     number `sequence` while the counters were those of `keyed` (`replyIntegrityId`), from a
     controller and from the s7commplus emulator alike: the emulator sends the same values
@@ -188,7 +230,7 @@ private def orFailText (result : Except String α) : IO α :=
     In a keyed session the request is sealed, and the reply checked under the key and
     for the IntegrityId its request expects (`Client.openReplyTo`). -/
 def Client.exchange (client : Client) (request : Request) :
-    IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed) := do
+    IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed × Array ByteArray) := do
   let (frame, header, sent, keyed) ← match client.keyed with
     | none =>
       match client.session.send request with
@@ -199,21 +241,22 @@ def Client.exchange (client : Client) (request : Request) :
       | some (frame, header, sent, keyed) => pure (frame, header, sent, some keyed)
       | none => throw <| IO.userError s!"request {request.function} is not allowed in phase {repr client.session.phase}"
   Transport.sendData client.connection.socket frame client.timeoutMs
-  let replyFrame ← orFail "SystemEvent between reply fragments"
-    (dropSystemEvents (← receiveReply client.connection client.timeoutMs))
+  let (replyFrame, notifications) ← receiveSorted client.connection client.timeoutMs keyed header.sequence
+    client.notifications
+  let replyFrame ← orFail "SystemEvent between reply fragments" (dropSystemEvents replyFrame)
   let (reply, payload) ← match client.keyed with
     | none => orFail "reply header" (splitResponse (← orFail "reply frame" (reassemble replyFrame)).2)
     | some before =>
       orFailText (client.openReplyTo before request header.sequence replyFrame)
-  pure (reply, payload, header, sent, keyed)
+  pure (reply, payload, header, sent, keyed, notifications)
 
 /-- Run one request through the session state machine. -/
 def Client.step (client : Client) (request : Request) (sessionId : ByteArray → Option UInt32 := fun _ => none) :
     IO (Client × ByteArray) := do
-  let (reply, payload, header, sent, keyed) ← client.exchange request
+  let (reply, payload, header, sent, keyed, notifications) ← client.exchange request
   let some next := sent.receive request header reply (sessionId payload)
     | throw <| IO.userError s!"reply function {reply.function} sequence {reply.sequence} does not answer request {header.function} sequence {header.sequence}"
-  pure ({ client with session := next, keyed }, payload)
+  pure ({ client with session := next, keyed, notifications }, payload)
 
 /-- Decode a CreateObject reply; when it opened no session, say why if its return value
     does (`createObjectRefusal`), such as a PLC that accepts only TLS sessions. Otherwise
@@ -438,6 +481,163 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
 def Client.qualifierForm (client : Client) : QualifierForm :=
   if client.keyed.isSome then .vlq else .fixed
 
+/-! ## Data subscriptions
+
+As s7commplus's `create_subscription()`, `receive_subscription_notification()` and
+`delete_subscription()`: a subscription is created in the session's subscription
+container, its notifications are routed by `SubscriptionRegistry`, and before the
+controller runs out of credits the client sends it a new credit limit, a SetVariable it
+does not answer. -/
+
+/-- DB.ValueActual and ControllerArea.ValueActual (s7commplus `Ids.DB_VALUE_ACTUAL`,
+    `Ids.CONTROLLER_AREA_VALUE_ACTUAL`): the sub-area a subscription item reads. -/
+def dbValueActual : UInt32 := 2550
+def controllerAreaValueActual : UInt32 := 3736
+
+/-- The items of a subscription to these variables (access area and LIDs), each with its
+    1-based position as reference id and SymbolCRC 0, as s7commplus `_reference_list`
+    numbers items without one. -/
+def subscriptionItems (variables : List (UInt32 × List UInt32)) : List Subscription.RefItem :=
+  (List.range variables.length).zip variables |>.map fun (index, area, lids) =>
+    { referenceId := UInt32.ofNat (index + 1), accessArea := area, symbolCrc := 0,
+      accessSubArea := if area &&& 0xFFFF0000 == 0x8A0E0000 then dbValueActual else controllerAreaValueActual,
+      lids }
+
+/-- The object ids of a CreateObject reply (s7commplus `parse_create_object_session_id`),
+    refused when its return value is not 0 or it carries none. -/
+def createdObjectIds (payload : ByteArray) : Except String (List UInt32) := do
+  let (returnValue, cursor) ← (Vlq.decodeUInt64 { data := payload }).mapError fun e => s!"CreateObject reply: {reprStr e}"
+  let (count, cursor) ← cursor.readUInt8.mapError fun e => s!"CreateObject reply: {reprStr e}"
+  let (ids, _) ← (decodeVlqList count.toNat cursor).mapError fun e => s!"CreateObject reply: {reprStr e}"
+  if returnValue != 0 || ids.isEmpty then
+    throw s!"subscription creation failed: PLC returned {showCode returnValue}"
+  pure ids
+
+/-- A reply payload without the IntegrityId that a keyed session's peer puts before the
+    body of this function's replies (`responseIntegrity`). -/
+def Client.bodyOf (client : Client) (function : UInt16) (payload : ByteArray) : IO ByteArray :=
+  match client.keyed, client.keyOwner with
+  | some _, some (family, _) =>
+    match LeanS7CommPlus.responseIntegrity client.peer family function with
+    | .leading =>
+      match decodeLeadingIntegrityId payload with
+      | .ok (_, rest) => pure rest
+      | .error error => throw <| IO.userError s!"reply IntegrityId: {reprStr error}"
+    | _ => pure payload
+  | _, _ => pure payload
+
+/-- Settings of a data subscription, with s7commplus's defaults. -/
+structure SubscriptionOptions where
+  cycleMs : UInt32 := 100
+  /-- Notification credits, -1 for unlimited. -/
+  creditLimit : Int := 10
+  creditStep : Nat := 5
+  queueSize : Nat := 100
+
+/-- Create a data subscription to these variables: the subscription's object id. -/
+def Client.subscribe (client : Client) (variables : List (UInt32 × List UInt32))
+    (options : SubscriptionOptions := {}) : IO (Client × UInt32) := do
+  let container := (client.createReply.map (·.subscriptionContainer)).getD 0
+  if container == 0 then
+    throw <| IO.userError "the PLC did not provide a subscription container object"
+  if variables.isEmpty || variables.any (·.2.isEmpty) then
+    throw <| IO.userError "a subscription needs items, each with at least one LID"
+  unless options.creditStep ≤ 255 do throw <| IO.userError "credit step must be between 0 and 255"
+  unless -32768 ≤ options.creditLimit ∧ options.creditLimit < 32768 do
+    throw <| IO.userError "credit limit must fit an INT"
+  let changeCounter := client.subscriptionChangeCounter
+  let request : Subscription.Request :=
+    { containerId := container, relationId := client.subscriptionRelationId,
+      items := subscriptionItems variables, cycleMs := options.cycleMs,
+      creditLimit := (Int16.ofInt options.creditLimit).toUInt16, changeCounter, routeMode := 0x14 }
+  let (client, payload) ← client.step (.createSubscription request)
+  let ids ← match createdObjectIds (← client.bodyOf FunctionCode.createObject payload) with
+    | .ok ids => pure ids
+    | .error message => throw <| IO.userError message
+  let some subscriptionId := ids.head? | throw <| IO.userError "no subscription id"
+  let some registry := client.registry.register subscriptionId.toNat changeCounter.toNat options.creditLimit
+      options.creditStep options.queueSize
+    | throw <| IO.userError "queue size must be positive"
+  let next : Client := { client with registry := registry }
+  let next := { next with subscriptionChangeCounter := changeCounter % 0xFF + 1 }
+  let next := { next with subscriptionRelationId := client.subscriptionRelationId + 1 }
+  pure (next, subscriptionId)
+
+/-- Send a subscription's new credit limit without waiting for an answer
+    (s7commplus `send_subscription_credit`). -/
+def Client.sendCredit (client : Client) (subscriptionId : UInt32) (creditLimit : Nat) : IO Client := do
+  unless 1 ≤ creditLimit ∧ creditLimit ≤ 255 do
+    throw <| IO.userError "credit limit must be between 1 and 255"
+  let request := Request.subscriptionCredit subscriptionId (UInt16.ofNat creditLimit)
+  match client.keyed with
+  | none =>
+    let some (frame, _, session) := client.session.send request
+      | throw <| IO.userError "credit update outside a ready session"
+    Transport.sendData client.connection.socket frame client.timeoutMs
+    pure { client with session }
+  | some keyed =>
+    let some (frame, _, session, keyed) := client.session.sendKeyed keyed request
+      | throw <| IO.userError "credit update outside a ready session"
+    Transport.sendData client.connection.socket frame client.timeoutMs
+    pure { client with session, keyed := some keyed }
+
+/-- Wait for the next frame when no request is outstanding: a notification is queued,
+    a skippable SystemEvent or a late reply (such as one to a credit update) is passed
+    over. -/
+def Client.awaitNotification (client : Client) : IO Client := do
+  let frame ← receiveReply client.connection client.timeoutMs
+  match sortIncoming client.keyed client.session.sequence frame with
+  | .ok (.notification message) => pure { client with notifications := queueNotification client.notifications message }
+  | .ok _ => pure client
+  | .error message => throw <| IO.userError message
+
+/-- The next notification of a data subscription (of `subscriptionId`, or of any), as
+    s7commplus routes it: notifications that arrived while waiting for replies come first,
+    and a credit update is sent when the controller has used up its credits but one. -/
+partial def Client.receiveNotification (client : Client) (subscriptionId : Option UInt32 := none) :
+    IO (Client × Notification) := do
+  let take (client : Client) (id : Nat) : IO (Option (Client × Notification)) := do
+    match client.registry.pop id with
+    | none => throw <| IO.userError s!"unknown subscription {id}"
+    | some (_, none) => pure none
+    | some (registry, some note) =>
+      match decodeNotification { data := note.message } with
+      | .ok (notification, _) => pure (some ({ client with registry }, notification))
+      | .error error => throw <| IO.userError s!"notification: {reprStr error}"
+  if let some id := subscriptionId then
+    if let some result ← take client id.toNat then return result
+  let mut client := client
+  if client.notifications.isEmpty then
+    client ← client.awaitNotification
+  let some message := client.notifications[0]? | return (← client.receiveNotification subscriptionId)
+  client := { client with notifications := client.notifications.extract 1 client.notifications.size }
+  let notification ← match decodeNotification { data := message } with
+    | .ok (notification, _) => pure notification
+    | .error error => throw <| IO.userError s!"notification: {reprStr error}"
+  let note : SubscriptionRegistry.Note :=
+    { subscriptionId := notification.subscriptionId.toNat, changeCounter := notification.changeCounter.toNat,
+      sequence := notification.sequenceNumber.toNat, creditTick := notification.creditTick.toNat, message }
+  let (registry, matched, credit) := client.registry.route note
+  client := { client with registry }
+  if !matched then return (← client.receiveNotification subscriptionId)
+  if let some limit := credit then
+    client ← client.sendCredit notification.subscriptionId limit
+  let target := subscriptionId.getD notification.subscriptionId
+  match ← take client target.toNat with
+  | some result => pure result
+  | none => client.receiveNotification subscriptionId
+
+/-- Delete one data subscription (its object, not the container: s7commplus
+    `delete_subscription()`). -/
+def Client.unsubscribe (client : Client) (subscriptionId : UInt32) : IO Client := do
+  if (client.registry.find? subscriptionId.toNat).isNone then
+    throw <| IO.userError s!"unknown subscription {subscriptionId}"
+  let (client, payload) ← client.step (.deleteSubscription subscriptionId client.qualifierForm)
+  match decodeReturnValue (← client.bodyOf FunctionCode.deleteObject payload) with
+  | .ok 0 => pure { client with registry := client.registry.unregister subscriptionId.toNat }
+  | .ok value => throw <| IO.userError s!"subscription delete failed: PLC returned {showCode value}"
+  | .error error => throw <| IO.userError s!"DeleteObject reply: {reprStr error}"
+
 /-- Where this session's reply to a function carries its IntegrityId. -/
 def Client.responseIntegrity (client : Client) (function : UInt16) : ResponseIntegrity :=
   match client.keyed, client.keyOwner with
@@ -653,6 +853,15 @@ class PlcSession (σ : Type) where
   getVariable : σ → UInt32 → UInt32 → IO (σ × ByteArray)
   /-- One SetVariable of an encoded value to an address of an object: the reply body. -/
   setVariable : σ → UInt32 → UInt32 → ByteArray → IO (σ × ByteArray)
+  /-- Create a data subscription to variables (access area and LIDs): its object id. -/
+  subscribe : σ → List (UInt32 × List UInt32) → SubscriptionOptions → IO (σ × UInt32) :=
+    fun _ _ _ => throw <| IO.userError "subscriptions are not supported in this session"
+  /-- The next notification of a data subscription, of one or of any. -/
+  receiveNotification : σ → Option UInt32 → IO (σ × Notification) :=
+    fun _ _ => throw <| IO.userError "subscriptions are not supported in this session"
+  /-- Delete a data subscription. -/
+  unsubscribe : σ → UInt32 → IO σ :=
+    fun _ _ => throw <| IO.userError "subscriptions are not supported in this session"
 
 /-- EXPLORE with this session's reply layout: a controller sends an ExploreId, and in a
     session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
@@ -671,6 +880,9 @@ instance : PlcSession Client where
   frameOverhead := Client.frameOverhead
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
+  subscribe := fun client variables options => client.subscribe variables options
+  receiveNotification := fun client id => client.receiveNotification id
+  unsubscribe := Client.unsubscribe
 
 namespace PlcSession
 

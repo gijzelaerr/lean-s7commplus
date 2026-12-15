@@ -5,6 +5,7 @@ import LeanS7CommPlus.Message
 import LeanS7CommPlus.Tree
 import LeanS7CommPlus.Access
 import LeanS7CommPlus.Write
+import LeanS7CommPlus.Subscription
 
 /-!
 # Plain V1 sessions
@@ -218,6 +219,9 @@ structure CreateObjectReply where
   role : Option UInt32 := none
   /-- ServerSession.Roles (attribute 305), a UDInt: every role the session may take. -/
   roles : Option UInt32 := none
+  /-- The session's subscription container: the second object id, 0 when there is none
+      (s7commplus `subscription_container_id`). -/
+  subscriptionContainer : UInt32 := 0
 
 /-- The last text value of attribute 233 that looks like a key fingerprint: s7commplus
     `parse_create_object_attributes` keeps the last one. -/
@@ -273,7 +277,8 @@ def decodeCreateObjectReply (payload : ByteArray) : Except DecodeError CreateObj
   pure
     { returnValue, sessionId, serverSessionVersion := version, fingerprint := findFingerprint items,
       challenge := findChallenge items, role := findUDInt AttributeId.serverSessionRole items,
-      roles := findUDInt AttributeId.serverSessionRoles items }
+      roles := findUDInt AttributeId.serverSessionRoles items,
+      subscriptionContainer := (ids.drop 1).head?.getD 0 }
 
 /-! ## The session state machine -/
 
@@ -290,6 +295,9 @@ structure Session where
   deriving BEq, Repr
 
 def Session.initial : Session := { phase := .connected, sessionId := 0, sequence := 0 }
+
+/-- Subscription.CreditLimit (s7commplus `Ids.SUBSCRIPTION_CREDIT_LIMIT`). -/
+def subscriptionCreditLimitAddress : UInt32 := 1053
 
 /-- A request the session can send. -/
 inductive Request where
@@ -320,6 +328,14 @@ inductive Request where
   /-- SetVariable of an encoded value to an address of the session object: the
       legitimation response over TLS (`LeanS7CommPlus.TlsLegitimation`). -/
   | setVariable (address : UInt32) (value : ByteArray)
+  /-- CreateObject of a data subscription in the session's subscription container
+      (`Subscription.encodeSubscriptionRequest`). -/
+  | createSubscription (request : Subscription.Request)
+  /-- DeleteObject of a subscription (`Subscription.encodeDeleteSubscription`). -/
+  | deleteSubscription (subscriptionId : UInt32) (form : QualifierForm)
+  /-- SetVariable of a subscription's credit limit, which the controller does not answer
+      (s7commplus `_build_subscription_credit_frame`). -/
+  | subscriptionCredit (subscriptionId : UInt32) (creditLimit : UInt16)
 
 def Request.function : Request → UInt16
   | .initSsl => FunctionCode.initSsl
@@ -337,6 +353,9 @@ def Request.function : Request → UInt16
   | .legitimate _ => FunctionCode.setVarSubstreamed
   | .renewSessionKey _ => FunctionCode.setVariable
   | .setVariable .. => FunctionCode.setVariable
+  | .createSubscription _ => FunctionCode.createObject
+  | .deleteSubscription .. => FunctionCode.deleteObject
+  | .subscriptionCredit .. => FunctionCode.setVariable
 
 /-- The phase a request may be sent in. -/
 def Request.phase : Request → Phase
@@ -356,6 +375,7 @@ def Session.frameFor (session : Session) (request : Request) : FrameVersion × R
   | .createObject => (.v1, header ObjectId.nullServerSession 0x36)
   | .setupSession _ => (.v2, header session.sessionId 0x34)
   | .setupSessionKey .. => (.v2, header session.sessionId 0x34)
+  | .subscriptionCredit .. => (.v1, header session.sessionId 0x74)
   | _ => (.v1, header session.sessionId 0x34)
 
 def Request.payload (session : Session) : Request → ByteArray
@@ -375,6 +395,10 @@ def Request.payload (session : Session) : Request → ByteArray
   | .renewSessionKey securityKey =>
     setVariablePayload session.sessionId AttributeId.sessionSetupLegitimation securityKey
   | .setVariable address value => setVariablePayload session.sessionId address value
+  | .createSubscription request => Subscription.encodeSubscriptionRequest request
+  | .deleteSubscription subscriptionId form => Subscription.encodeDeleteSubscription subscriptionId form
+  | .subscriptionCredit subscriptionId creditLimit =>
+    setVariablePayload subscriptionId subscriptionCreditLimitAddress (PValue.int creditLimit).encode
 
 /-- Send `request`: the frame to put on the wire and the session after it, or `none`
     when the request is not allowed in the session's phase. -/

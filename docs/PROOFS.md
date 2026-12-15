@@ -256,6 +256,25 @@ subscription and the missed count grows by exactly the jump in sequence numbers.
 kind `subregistry` runs random scripts of every operation through both and compares each
 result.
 
+### Data subscriptions in the client
+
+Modules: `LeanS7CommPlus.Dispatch`, `LeanS7CommPlus.Client`.
+
+While it waits for a reply the client queues notifications and passes over stale replies,
+as s7commplus `_sort_incoming` does (`sortIncoming`; `sortIncoming_notification`,
+`staleSequence_self`); in a SessionKey session a frame is opened under the session key
+before it is queued. `Client.subscribe` creates a subscription in the session's
+subscription container (the CreateObject payload is `Subscription.encodeSubscriptionRequest`,
+fuzzed byte for byte as `subreq`), `Client.receiveNotification` routes notifications through
+`SubscriptionRegistry` and sends a credit update when the registry asks for one
+(`SubscriptionRegistry.creditUpdate_range` keeps it a valid limit), and `Client.unsubscribe`
+deletes the subscription object. The fuzzer kind `incoming` compares the frame sorting with
+s7commplus, and `integration/run.py` subscribes with the CLI to the emulator in plain and
+SessionKey sessions for more notifications than the credit limit.
+
+SystemEvents of 16 to 19 bytes are now skipped as s7commplus skips them
+(`systemEventSkippable_spec`); before, only 16-byte ones were.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.

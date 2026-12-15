@@ -61,6 +61,9 @@ in the Python reference's representation:
   unregister, 4 pop, 5 diagnostics, 8 mark restored: an id; 3 route: id, change counter,
   sequence UInt32, credit tick; 6 clear; 7 pending), as the results of
   `SubscriptionRegistry.runScript` joined by `;`.
+- `incoming`: a sequence number (UInt16) and a frame that arrives while waiting for the reply
+  with that sequence number, as `reply`, `stale`, `skip` (a skippable SystemEvent) or
+  `note:HEX` (a notification's message) (`sortIncoming`, s7commplus `_sort_incoming`).
 - `sessioninfo`: a ServerSessionVersion, as `SYSTEM/PROJECT` (s7commplus
   `extract_session_oms_version`, `-` for none) and `|` and the device information
   (`parse_device_string` of the device string: order number, firmware and module name as
@@ -276,7 +279,8 @@ def readRegistryOps : Nat → Cursor → Except DecodeError (List SubscriptionRe
         let (sequence, cursor) ← cursor.readUInt32BE
         let (tick, cursor) ← cursor.readUInt8
         let note : SubscriptionRegistry.Note :=
-          ⟨id.toNat, counter.toNat, sequence.toNat, tick.toNat⟩
+          { subscriptionId := id.toNat, changeCounter := counter.toNat, sequence := sequence.toNat,
+            creditTick := tick.toNat }
         pure (.route note, cursor)
       | 4 => do let (id, cursor) ← cursor.readUInt32BE; pure (.pop id.toNat, cursor)
       | 5 => do let (id, cursor) ← cursor.readUInt32BE; pure (.diagnostics id.toNat, cursor)
@@ -450,6 +454,18 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       let some form := writeForm softdatatype | throw (.invalidField 0 "no write form")
       let value ← typedValue form (data.extract c.offset data.size)
       pure (toHex value.encode, 0)
+    | "incoming" => do
+      let (expected, c) ← cursor.readUInt16BE
+      let frame := data.extract c.offset data.size
+      match systemEventPayload? frame with
+      | some payload =>
+        if systemEventSkippable payload then pure ("skip", 0) else throw (.invalidField 2 "SystemEvent")
+      | none =>
+        match sortIncoming none expected frame with
+        | .ok .reply => pure ("reply", 0)
+        | .ok .stale => pure ("stale", 0)
+        | .ok (.notification message) => pure (s!"note:{toHex message}", 0)
+        | .error _ => throw (.invalidField 2 "frame")
     | "reassemble" => (dropSystemEvents data >>= reassemble).map fun (version, payload) =>
       (s!"{version.toByte.toNat}:{toHex payload}", 0)
     | _ => .error (.invalidField 0 "unknown kind")
