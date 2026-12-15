@@ -3168,6 +3168,24 @@ def testBlockInterface : IO Unit := do
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
 
+def testLifecycle : IO Unit := do
+  let c : Lifecycle.DropContext := ⟨true, true, false, none⟩
+  check (Lifecycle.recover c == .rebuild) "first drop rebuilds"
+  check (Lifecycle.recover { c with sinceLastAttemptMs := some 999 } == .giveUp) "within a second: give up"
+  check (Lifecycle.recover { c with sinceLastAttemptMs := some 1000 } == .rebuild) "a second later: rebuild"
+  check (Lifecycle.recover { c with dependents := true } == .standDown) "subscriptions: stand down"
+  check (Lifecycle.recover { c with hasParameters := false } == .giveUp) "no parameters: give up"
+  check (Lifecycle.recover { c with sameSession := false, dependents := true } == .retry) "rebuilt elsewhere: retry"
+  check ((Cli.parseCommands ["read", "1", "0", "4", ";", "reconnect", ";", "cpu-state"]).map (·.length) == some 3)
+    "commands separated by ;"
+  check ((Cli.parseCommands ["read", "1", "0", "4", ";"]).isNone) "an empty command is refused"
+  check ((Cli.parseCommand ["read", "1", "0", "4"]).map Cli.Command.retriedOnDrop == some true &&
+    (Cli.parseCommand ["write", "1", "0", "aa"]).map Cli.Command.retriedOnDrop == some false) "reads retried, writes not"
+  let registry := ((SubscriptionRegistry.Registry.register {} 7 1 10 5 100 [(0x8A0E0001, [3])] 20).getD {}).clear
+  check (registry.restorable.map (fun spec => (spec.subscriptionId, spec.variables, spec.cycleMs)) ==
+    [(7, [(0x8A0E0001, [3])], 20)]) "clear remembers variables and cycle for resubscribe"
+  IO.println "lifecycle: ok"
+
 def testExploreXml : IO Unit := do
   let doc := "<a>hi</a>".toUTF8
   let stored := ByteArray.mk #[0x01, 0x09, 0x00, 0xf6, 0xff] ++ doc
@@ -3341,4 +3359,5 @@ def main : IO Unit := do
   testIdentEs
   testProgramObjects
   testExploreXml
+  testLifecycle
   IO.println "All s7commplus-lean tests passed."

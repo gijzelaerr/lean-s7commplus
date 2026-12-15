@@ -96,9 +96,16 @@ def main() -> None:
     arguments = sys.argv[1:]
     sessionkey = "--sessionkey" in arguments
     fingerprint = FAMILY_00_FINGERPRINT if "--family00" in arguments else FINGERPRINT
-    numbers = [argument for argument in arguments if argument not in ("--sessionkey", "--family00")]
+    # --rst-after-read: reset the connection after every GetMultiVariables reply, as some
+    # S7-1200 firmware does after a symbolic read (s7commplus rst_after_symbolic_read).
+    rst = "--rst-after-read" in arguments
+    numbers = [argument for argument in arguments if argument not in ("--sessionkey", "--family00", "--rst-after-read")]
     max_response_pdu = int(numbers[0]) if numbers else None
-    server = make_server(max_response_pdu, fingerprint) if sessionkey else S7CommPlusServer(max_response_pdu=max_response_pdu)
+    server = (
+        make_server(max_response_pdu, fingerprint)
+        if sessionkey
+        else S7CommPlusServer(max_response_pdu=max_response_pdu, rst_after_symbolic_read=rst)
+    )
     db1 = server.register_raw_db(1, bytearray(range(16)))
     db1.ident_es = (
         '<IdentES version="1.0"><CoreSubtype>DB</CoreSubtype>'

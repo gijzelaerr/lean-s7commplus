@@ -226,6 +226,51 @@ def explore_xml_checks(port: int) -> None:
     expect(any(text for text in expected.values()), f"explore_xml() finds a document: {expected!r}")
 
 
+def reconnect_checks() -> None:
+    """reconnect, auto-reconnect and resubscribe against an emulator that resets the connection
+    after every read, as s7commplus's reconnect(), auto_reconnect and resubscribe() behave."""
+    emulator = subprocess.Popen(
+        [sys.executable, str(ROOT / "integration" / "emulator.py"), "--rst-after-read"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    try:
+        assert emulator.stdout is not None
+        port = int(emulator.stdout.readline())
+        twice = ["read", "1", "2", "4", ";", "read", "1", "2", "4"]
+        dropped = cli(port, *twice)
+        expect(dropped.returncode != 0 and dropped.stdout == "02030405\n",
+               f"a second read after the reset fails without auto-reconnect: {dropped.stdout!r} {dropped.stderr!r}")
+        retried = cli(port, *twice, flags=("--auto-reconnect",))
+        expect(retried.returncode == 0 and retried.stdout == "02030405\n02030405\n",
+               f"auto-reconnect runs the read again on a new session: {retried.stdout!r} {retried.stderr!r}")
+        manual = cli(port, "read", "1", "2", "4", ";", "reconnect", ";", "read", "1", "2", "4")
+        expect(manual.returncode == 0 and manual.stdout == "02030405\n02030405\n",
+               f"reconnect opens a new session: {manual.stdout!r} {manual.stderr!r}")
+        write = cli(port, "read", "1", "2", "4", ";", "write", "1", "0", "aa", flags=("--auto-reconnect",))
+        expect(write.returncode != 0 and write.stdout == "02030405\n",
+               f"auto-reconnect never runs a write again: {write.stdout!r} {write.stderr!r}")
+        recent = cli(port, *twice, ";", "read", "1", "2", "4", flags=("--auto-reconnect",))
+        expect(recent.returncode != 0 and recent.stdout == "02030405\n02030405\n",
+               f"no second automatic reconnect within a second: {recent.stdout!r} {recent.stderr!r}")
+
+        python = Client()
+        python.connect("127.0.0.1", port=port, auto_reconnect=True)
+        try:
+            reads = [python.db_read(1, 2, 4).hex() for _ in range(2)]
+        finally:
+            python.disconnect()
+        expect(reads == ["02030405", "02030405"], f"s7commplus's auto_reconnect reads twice the same way: {reads!r}")
+        items = ["0x8A0E0007:3:0:4", "0x8A0E0001:3:0:2"]
+        resub = cli(port, "subscribe-reconnect", "1", *items)
+        lines = resub.stdout.splitlines()
+        expect(resub.returncode == 0 and len(lines) == 3 and lines[0] == lines[2] and lines[1].startswith("restored "),
+               f"resubscribe recreates the subscription on the new session: {lines!r} {resub.stderr!r}")
+    finally:
+        if emulator.stdin is not None:
+            emulator.stdin.close()
+        emulator.wait(timeout=30)
+
+
 def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
     global KEYED
     KEYED = sessionkey
@@ -460,6 +505,7 @@ def run_family00_checks() -> None:
 
 
 def main() -> None:
+    reconnect_checks()
     run_checks(None)
     run_checks(8)
     patch_python_authenticator()

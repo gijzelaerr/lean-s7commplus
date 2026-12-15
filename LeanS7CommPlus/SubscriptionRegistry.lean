@@ -13,7 +13,8 @@ What a client does with the data notifications of its subscriptions, as s7commpl
   the credits but one, the client must send a new credit limit;
 - `pop` takes the oldest queued notification, `diagnostics` reports the queue and the
   counters, `unregister` deletes a subscription and `clear` forgets every subscription
-  (after a lost session), remembering the live ones for `resubscribe`.
+  (after a lost session), remembering the live ones, with their variables and cycle, for
+  `resubscribe` (`Client.resubscribe`).
 
 Of a notification the routing reads its subscription, change counter, sequence number and
 credit tick (`Note`); the message travels with it and is decoded by `decodeNotification`
@@ -54,16 +55,21 @@ structure State where
   missed : Nat := 0
   lastSequence : Option Nat := none
   nextCreditLimit : Int
+  /-- The subscribed variables (access area and LIDs) and the cycle, kept for `resubscribe`. -/
+  variables : List (UInt32 × List UInt32) := []
+  cycleMs : Nat := 100
   deriving Repr
 
 /-- What `resubscribe` needs to recreate a subscription (s7commplus `SubscriptionSpec`,
-    without the items and callbacks, which do not take part in routing). -/
+    without the callbacks). -/
 structure Spec where
   subscriptionId : Nat
   changeCounter : Nat
   creditLimit : Int
   creditStep : Nat
   queueSize : Nat
+  variables : List (UInt32 × List UInt32) := []
+  cycleMs : Nat := 100
   deriving BEq, Repr
 
 /-- The orphan queue's length (s7commplus `orphan_queue_size`). -/
@@ -120,9 +126,11 @@ def State.accept (state : State) (note : Note) : State × Option Nat :=
 
 /-- `register`: `none` when the queue size is not positive (s7commplus raises). -/
 def Registry.register (registry : Registry) (id changeCounter : Nat) (creditLimit : Int)
-    (creditStep queueSize : Nat) : Option Registry :=
+    (creditStep queueSize : Nat) (variables : List (UInt32 × List UInt32) := []) (cycleMs : Nat := 100) :
+    Option Registry :=
   if queueSize = 0 then none else
-  let fresh : State := { changeCounter, creditLimit, creditStep, queueSize, nextCreditLimit := creditLimit }
+  let fresh : State := { changeCounter, creditLimit, creditStep, queueSize, nextCreditLimit := creditLimit,
+                         variables, cycleMs }
   let taken := registry.orphans.filter fun note => note.subscriptionId == id && note.changeCounter == changeCounter
   let kept := registry.orphans.filter fun note => !(note.subscriptionId == id && note.changeCounter == changeCounter)
   let state := taken.foldl State.enqueue fresh
@@ -143,7 +151,8 @@ def Registry.clear (registry : Registry) : Registry :=
     restorable := if registry.states.isEmpty then registry.restorable else
       registry.states.map fun (id, state) =>
         { subscriptionId := id, changeCounter := state.changeCounter, creditLimit := state.creditLimit,
-          creditStep := state.creditStep, queueSize := state.queueSize } }
+          creditStep := state.creditStep, queueSize := state.queueSize, variables := state.variables,
+          cycleMs := state.cycleMs } }
 
 /-- The outcome of routing: whether a subscription took the notification, and the credit
     limit to send. -/

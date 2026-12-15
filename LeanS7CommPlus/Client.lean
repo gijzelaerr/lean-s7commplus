@@ -78,6 +78,19 @@ theorem encodeS7CommPlusConnectionRequest_size (callingTsap : UInt16) (calledTsa
 def remoteTsap : ByteArray := "SIMATIC-ROOT-HMI".toUTF8
 def localTsap : UInt16 := 0x0600
 
+/-- How a session was opened, kept so `Client.reconnect` can open another the same way
+    (s7commplus keeps the `connect()` arguments). -/
+inductive ConnectMode where
+  | plain
+  /-- A V1 SessionKey session, with the test hook's key2 and the legitimation password. -/
+  | sessionKey (testKey2 : Option ByteArray) (password : Option String)
+
+structure ConnectParameters where
+  host : String
+  port : UInt16
+  timeoutMs : Option Nat
+  mode : ConnectMode
+
 structure Client where
   connection : Transport.Connection
   session : Session
@@ -105,6 +118,12 @@ structure Client where
   retiredAlarmIds : List UInt32 := []
   /-- Alarm notifications that arrived while waiting for a data notification. -/
   alarmFrames : Array ByteArray := #[]
+  /-- The parameters this session was opened with, for `reconnect`. -/
+  parameters : Option ConnectParameters := none
+  /-- Whether reads that find the connection dropped reconnect and run once more. -/
+  autoReconnect : Bool := false
+  /-- When the last automatic reconnect was attempted (`IO.monoMsNow`). -/
+  lastAutoReconnectMs : Option Nat := none
 
 private def awaitIO (operation : Async α) : IO α := do
   let task ← operation.toIO
@@ -330,7 +349,7 @@ def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := so
   let (client, reply) ← Client.create host port timeoutMs
   let (client, setupReply) ← client.step (.setupSession reply.serverSessionVersion)
   Client.checkSetupReply setupReply
-  pure client
+  pure { client with parameters := some { host, port, timeoutMs, mode := .plain } }
 
 /-- Draw the handshake's randomness and build the blob: key2 (unless given), key1, the
     IV, and the seed's blinding bytes and ladder input; drawn again in the negligible
@@ -429,9 +448,8 @@ def Client.openWithCandidates (host : String) (port : UInt16) (timeoutMs : Optio
         let (client, reply) ← Client.create host port timeoutMs peer
         Client.openWithCandidates host port timeoutMs testKey2 password peer client reply rest
 
-def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)
-    (password : Option String := none) (timeoutMs : Option Nat := some 5000)
-    (peer : PeerProfile := .controller) : IO Client := do
+def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArray)
+    (password : Option String) (timeoutMs : Option Nat) (peer : PeerProfile) : IO Client := do
   let (client, reply) ← Client.create host port timeoutMs peer
   let some challenge := reply.challenge
     | throw <| IO.userError "the controller sends no session challenge"
@@ -449,6 +467,30 @@ def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option 
         (familyFingerprints .s71500)
     else
       throw <| IO.userError "the controller advertises no public-key fingerprint"
+
+/-- Open a V1 SessionKey session, legitimated with `password` when one is given. -/
+def Client.connectSessionKey (host : String) (port : UInt16) (testKey2 : Option ByteArray := none)
+    (password : Option String := none) (timeoutMs : Option Nat := some 5000)
+    (peer : PeerProfile := .controller) : IO Client := do
+  let client ← Client.openKeyed host port testKey2 password timeoutMs peer
+  pure { client with parameters := some { host, port, timeoutMs, mode := .sessionKey testKey2 password } }
+
+/-- s7commplus `reconnect()`: close this session and open another with the same
+    parameters. The data subscriptions are cleared and remembered for `resubscribe`
+    (`SubscriptionRegistry.Registry.clear`), the alarm subscriptions forgotten; the next
+    subscription's change counter and relation id carry on. -/
+def Client.reconnect (client : Client) : IO Client := do
+  let some parameters := client.parameters | throw <| IO.userError "not connected"
+  try Transport.disconnect client.connection client.timeoutMs catch _ => pure ()
+  let fresh ← match parameters.mode with
+    | .plain => Client.connect parameters.host parameters.port parameters.timeoutMs
+    | .sessionKey testKey2 password =>
+      Client.connectSessionKey parameters.host parameters.port testKey2 password parameters.timeoutMs client.peer
+  pure { fresh with
+    peer := client.peer, registry := client.registry.clear,
+    subscriptionChangeCounter := client.subscriptionChangeCounter,
+    subscriptionRelationId := client.subscriptionRelationId,
+    autoReconnect := client.autoReconnect, lastAutoReconnectMs := client.lastAutoReconnectMs }
 
 /-- Renew the session key under the old one: read a fresh challenge, build a new blob
     and session key, write the SecurityKey with SetVariable to address 1830, and install
@@ -542,34 +584,70 @@ structure SubscriptionOptions where
   creditStep : Nat := 5
   queueSize : Nat := 100
 
-/-- Create a data subscription to these variables: the subscription's object id. -/
-def Client.subscribe (client : Client) (variables : List (UInt32 × List UInt32))
-    (options : SubscriptionOptions := {}) : IO (Client × UInt32) := do
+/-- Create a data subscription to these variables: the client and the subscription's object
+    id, or why it was not created. A refusal after the request was sent keeps the client
+    that sent it, so the session's sequence numbers stay in step. -/
+def Client.trySubscribe (client : Client) (variables : List (UInt32 × List UInt32))
+    (options : SubscriptionOptions := {}) : IO (Client × Except String UInt32) := do
   let container := (client.createReply.map (·.subscriptionContainer)).getD 0
   if container == 0 then
-    throw <| IO.userError "the PLC did not provide a subscription container object"
+    return (client, .error "the PLC did not provide a subscription container object")
   if variables.isEmpty || variables.any (·.2.isEmpty) then
-    throw <| IO.userError "a subscription needs items, each with at least one LID"
-  unless options.creditStep ≤ 255 do throw <| IO.userError "credit step must be between 0 and 255"
+    return (client, .error "a subscription needs items, each with at least one LID")
+  unless options.creditStep ≤ 255 do return (client, .error "credit step must be between 0 and 255")
   unless -32768 ≤ options.creditLimit ∧ options.creditLimit < 32768 do
-    throw <| IO.userError "credit limit must fit an INT"
+    return (client, .error "credit limit must fit an INT")
+  if options.queueSize = 0 then return (client, .error "queue size must be positive")
   let changeCounter := client.subscriptionChangeCounter
   let request : Subscription.Request :=
     { containerId := container, relationId := client.subscriptionRelationId,
       items := subscriptionItems variables, cycleMs := options.cycleMs,
       creditLimit := (Int16.ofInt options.creditLimit).toUInt16, changeCounter, routeMode := 0x14 }
   let (client, payload) ← client.step (.createSubscription request)
-  let ids ← match createdObjectIds (← client.bodyOf FunctionCode.createObject payload) with
+  let body ← try client.bodyOf FunctionCode.createObject payload
+    catch error => return (client, .error (toString error))
+  let ids ← match createdObjectIds body with
     | .ok ids => pure ids
-    | .error message => throw <| IO.userError message
-  let some subscriptionId := ids.head? | throw <| IO.userError "no subscription id"
+    | .error message => return (client, .error message)
+  let some subscriptionId := ids.head? | return (client, .error "no subscription id")
   let some registry := client.registry.register subscriptionId.toNat changeCounter.toNat options.creditLimit
-      options.creditStep options.queueSize
-    | throw <| IO.userError "queue size must be positive"
+      options.creditStep options.queueSize variables options.cycleMs.toNat
+    | return (client, .error "queue size must be positive")
   let next : Client := { client with registry := registry }
   let next := { next with subscriptionChangeCounter := changeCounter % 0xFF + 1 }
   let next := { next with subscriptionRelationId := client.subscriptionRelationId + 1 }
-  pure (next, subscriptionId)
+  pure (next, .ok subscriptionId)
+
+/-- Create a data subscription to these variables: the subscription's object id. -/
+def Client.subscribe (client : Client) (variables : List (UInt32 × List UInt32))
+    (options : SubscriptionOptions := {}) : IO (Client × UInt32) := do
+  match ← client.trySubscribe variables options with
+  | (client, .ok id) => pure (client, id)
+  | (_, .error message) => throw <| IO.userError message
+
+/-- s7commplus `resubscribe()`: create every subscription remembered from the previous
+    session again with its variables, cycle, credits and queue size. The PLC assigns new
+    ids (`restored` maps the old ones to them); one the PLC refuses lands in `failed` and
+    stays remembered for another attempt. -/
+def Client.resubscribe (client : Client) :
+    IO (Client × List (Nat × UInt32) × List (Nat × String)) := do
+  let mut client := client
+  let mut restored : List (Nat × UInt32) := []
+  let mut failed : List (Nat × String) := []
+  for spec in client.registry.restorable do
+    let options : SubscriptionOptions :=
+      { cycleMs := UInt32.ofNat spec.cycleMs, creditLimit := spec.creditLimit, creditStep := spec.creditStep,
+        queueSize := spec.queueSize }
+    let attempt ← try client.trySubscribe spec.variables options
+      catch error => pure (client, .error (toString error))
+    match attempt with
+    | (next, .ok id) =>
+      client := { next with registry := next.registry.markRestored spec.subscriptionId }
+      restored := restored ++ [(spec.subscriptionId, id)]
+    | (next, .error message) =>
+      client := next
+      failed := failed ++ [(spec.subscriptionId, message)]
+  pure (client, restored, failed)
 
 /-- Send a subscription's new credit limit without waiting for an answer
     (s7commplus `send_subscription_credit`). -/
@@ -1016,6 +1094,12 @@ class PlcSession (σ : Type) where
       zero, for readers that scan it as s7commplus does (`ExploreXml.findAndDecompress`). -/
   exploreRaw : σ → UInt32 → List UInt32 → IO (σ × ByteArray) :=
     fun _ _ _ => throw <| IO.userError "raw EXPLORE replies are not supported in this session"
+  /-- Close this session and open another the same way (`Client.reconnect`). -/
+  reconnect : σ → IO σ :=
+    fun _ => throw <| IO.userError "reconnecting is not supported in this session"
+  /-- Recreate the data subscriptions of the previous session (`Client.resubscribe`). -/
+  resubscribe : σ → IO (σ × List (Nat × UInt32) × List (Nat × String)) :=
+    fun _ => throw <| IO.userError "resubscribing is not supported in this session"
   /-- The object-qualifier form of this session's read and write requests. -/
   qualifierForm : σ → QualifierForm
   /-- Bytes this session's request frames add to a payload (`requestFrameOverhead`). -/
@@ -1067,6 +1151,8 @@ def Client.exploreRaw (client : Client) (exploreId : UInt32) (attributes : List 
 instance : PlcSession Client where
   readExchange := Client.readExchange
   exploreRaw := Client.exploreRaw
+  reconnect := Client.reconnect
+  resubscribe := Client.resubscribe
   writeExchange := Client.writeExchange
   explore := Client.exploreTrees
   qualifierForm := Client.qualifierForm
