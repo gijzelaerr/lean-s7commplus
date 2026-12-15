@@ -641,7 +641,11 @@ session) once, whether it then succeeds or fails, and a request the session's ph
 not allow sends nothing. `ClientIO.exchange_ok`: a successful exchange returns what
 `Client.acceptReply` makes of one received frame that `sortIncoming` classified as the
 reply to the request's sequence number and that does not start with a SystemEvent, with
-the session and keys `Client.prepare` gave. `ClientIO.receiveMessage_complete`: a
+the session and keys `Client.prepare` gave. `ClientIO.step_sends` and `ClientIO.step_ok`: a
+step (`Client.stepW`, which every operation runs once per request) sends the same, and a
+successful one moves the session by `Session.receive`, so only with a reply that answers
+the request. `ClientIO.sendOnly_sends`: a credit update sends the prepared frame once, or
+nothing. `ClientIO.receiveMessage_complete`: a
 received message is complete. The loops are bounded by fuel (`maxFragments` data units,
 `maxSystemEventsPerReply` SystemEvents, notifications and stale replies up to their
 limits).
