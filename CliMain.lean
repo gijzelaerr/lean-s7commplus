@@ -56,6 +56,8 @@ def runWithAutoReconnect (client : Client) (limits : BatchLimits) (command : Com
       let client ← runCommand client limits command
       pure (.ok (), client)
     catch error =>
+      if client.autoReconnect then
+        IO.eprintln s!"auto-reconnect: command failed (connection lost: {connectionLost error}): {error}"
       pure (if connectionLost error then .dropped (toString error) else .failed (toString error), client)
   let onDrop (message : String) : StateT Client IO Lifecycle.Recovery := fun client => do
     let now ← IO.monoMsNow
