@@ -259,6 +259,232 @@ theorem pkcs7Unpad_pkcs7Pad (data : ByteArray) : pkcs7Unpad (pkcs7Pad data) = so
   simp [hc1, hc16, hsize]
   exact hall
 
+/-! ## CBC -/
+
+/-- A 16-byte block XORed with the first 16 bytes of \`previous\`. -/
+def xorBlock (block previous : ByteArray) : ByteArray :=
+  ByteArray.mk ((List.range 16).toArray.map fun i => block.get! i ^^^ previous.get! i)
+
+/-- Block \`index\` of \`data\`: its bytes \`16 * index\` to \`16 * index + 15\`. -/
+def blockAt (data : ByteArray) (index : Nat) : ByteArray :=
+  ByteArray.mk ((List.range 16).toArray.map fun i => data.get! (16 * index + i))
+
+/-- The whole 16-byte blocks of \`data\`. -/
+def blocksOf (data : ByteArray) : List ByteArray := (List.range (data.size / 16)).map (blockAt data)
+
+def joinBlocks : List ByteArray → ByteArray
+  | [] => ByteArray.empty
+  | block :: rest => block ++ joinBlocks rest
+
+/-- CBC encryption of a list of plaintext blocks under round keys of 14 rounds. -/
+def cbcChain (keys : ByteArray) (previous : ByteArray) : List ByteArray → List ByteArray
+  | [] => []
+  | block :: rest =>
+    let cipher := encryptRounds keys 14 (xorBlock block previous)
+    cipher :: cbcChain keys cipher rest
+
+def cbcUnchain (keys : ByteArray) (previous : ByteArray) : List ByteArray → List ByteArray
+  | [] => []
+  | cipher :: rest => xorBlock (decryptRounds keys 14 cipher) previous :: cbcUnchain keys cipher rest
+
+/-- AES-256 CBC decryption over whole 16-byte blocks. -/
+def cbcDecrypt256 (key iv data : ByteArray) : ByteArray :=
+  joinBlocks (cbcUnchain (expandKey256 key) iv (blocksOf data))
+
+theorem encryptRounds_size (keys : ByteArray) (rounds : Nat) (block : ByteArray) :
+    (encryptRounds keys rounds block).size = 16 := by
+  simp only [encryptRounds, Id.run]
+  exact addRoundKey_size _ _ _
+
+theorem xorBlock_size (block previous : ByteArray) : (xorBlock block previous).size = 16 := by
+  simp [xorBlock, ← ByteArray.size_data]
+
+theorem blockAt_size (data : ByteArray) (index : Nat) : (blockAt data index).size = 16 := by
+  simp [blockAt, ← ByteArray.size_data]
+
+theorem xorBlock_xorBlock (block previous : ByteArray) (h : block.size = 16) :
+    xorBlock (xorBlock block previous) previous = block := by
+  cases block with
+  | mk data =>
+    have hd : data.size = 16 := h
+    simp only [xorBlock]
+    congr 1
+    apply Array.ext
+    · simp [hd]
+    · intro i hi _
+      have hi' : i < 16 := by simpa using hi
+      simp [ByteArray.get!, hi', UInt8.xor_assoc]
+      rw [← getElem!_pos data i (by omega)]
+
+theorem cbcUnchain_cbcChain (keys previous : ByteArray) (blocks : List ByteArray)
+    (h : ∀ block ∈ blocks, block.size = 16) :
+    cbcUnchain keys previous (cbcChain keys previous blocks) = blocks := by
+  induction blocks generalizing previous with
+  | nil => rfl
+  | cons block rest ih =>
+    simp only [cbcChain, cbcUnchain]
+    rw [decryptRounds_encryptRounds _ _ _ (xorBlock_size _ _),
+      xorBlock_xorBlock _ _ (h block (by simp)), ih _ (fun b hb => h b (by simp [hb]))]
+
+theorem cbcChain_size (keys previous : ByteArray) (blocks : List ByteArray) :
+    ∀ cipher ∈ cbcChain keys previous blocks, cipher.size = 16 := by
+  induction blocks generalizing previous with
+  | nil => simp [cbcChain]
+  | cons block rest ih =>
+    intro cipher hc
+    simp only [cbcChain, List.mem_cons] at hc
+    rcases hc with rfl | hc
+    · exact encryptRounds_size _ _ _
+    · exact ih _ cipher hc
+
+theorem joinBlocks_size (blocks : List ByteArray) (h : ∀ block ∈ blocks, block.size = 16) :
+    (joinBlocks blocks).size = 16 * blocks.length := by
+  induction blocks with
+  | nil => rfl
+  | cons block rest ih =>
+    simp only [joinBlocks, ByteArray.size_append, List.length_cons,
+      h block (by simp), ih (fun b hb => h b (by simp [hb]))]
+    omega
+
+theorem get!_append_left (a b : ByteArray) (i : Nat) (hi : i < a.size) : (a ++ b).get! i = a.get! i := by
+  simp only [ByteArray.get!]
+  rw [getElem!_pos (a ++ b).data i (by simp [← ByteArray.size_data] at hi ⊢; omega),
+    getElem!_pos a.data i (by simpa [← ByteArray.size_data] using hi)]
+  show (a ++ b)[i]'(by simp; omega) = a[i]
+  exact ByteArray.getElem_append_left hi
+
+theorem get!_append_right (a b : ByteArray) (i : Nat) : (a ++ b).get! (a.size + i) = b.get! i := by
+  simp only [ByteArray.get!]
+  by_cases hi : i < b.size
+  · rw [getElem!_pos (a ++ b).data (a.size + i) (by simp [← ByteArray.size_data] at hi ⊢; omega),
+      getElem!_pos b.data i (by simpa [← ByteArray.size_data] using hi)]
+    show (a ++ b)[a.size + i]'(by simp; omega) = b[i]
+    rw [ByteArray.getElem_append_right (by omega)]
+    simp
+  · rw [getElem!_neg (a ++ b).data (a.size + i) (by simp [← ByteArray.size_data] at hi ⊢; omega),
+      getElem!_neg b.data i (by simpa [← ByteArray.size_data] using hi)]
+
+theorem get!_joinBlocks (blocks : List ByteArray) (h : ∀ block ∈ blocks, block.size = 16)
+    (i j : Nat) (hi : i < blocks.length) (hj : j < 16) :
+    (joinBlocks blocks).get! (16 * i + j) = blocks[i].get! j := by
+  induction blocks generalizing i with
+  | nil => simp at hi
+  | cons block rest ih =>
+    have hb : block.size = 16 := h block (by simp)
+    cases i with
+    | zero => simp only [joinBlocks]; simp only [Nat.mul_zero, Nat.zero_add, List.getElem_cons_zero]
+              exact get!_append_left _ _ _ (by omega)
+    | succ i =>
+      simp only [joinBlocks, List.getElem_cons_succ]
+      rw [show 16 * (i + 1) + j = block.size + (16 * i + j) by rw [hb]; omega, get!_append_right]
+      exact ih (fun b hb' => h b (by simp [hb'])) i (by simpa using hi)
+
+theorem blockAt_get! (data : ByteArray) (index j : Nat) (hj : j < 16) :
+    (blockAt data index).get! j = data.get! (16 * index + j) := by
+  simp only [blockAt, ByteArray.get!]
+  rw [getElem!_pos _ j (by simpa using hj)]
+  simp
+
+theorem blockAt_joinBlocks (blocks : List ByteArray) (h : ∀ block ∈ blocks, block.size = 16)
+    (i : Nat) (hi : i < blocks.length) : blockAt (joinBlocks blocks) i = blocks[i] := by
+  have hsize : blocks[i].size = 16 := h _ (List.getElem_mem hi)
+  rw [← block_of_state blocks[i] hsize]
+  simp only [blockAt]
+  congr 1
+  apply Array.ext
+  · simp
+  · intro j hj _
+    have hj' : j < 16 := by simpa using hj
+    simp only [List.getElem_toArray, Array.getElem_map, List.getElem_range]
+    exact get!_joinBlocks blocks h i j hi hj'
+
+theorem blocksOf_joinBlocks (blocks : List ByteArray) (h : ∀ block ∈ blocks, block.size = 16) :
+    blocksOf (joinBlocks blocks) = blocks := by
+  apply List.ext_getElem
+  · simp [blocksOf, joinBlocks_size blocks h]
+  · intro i h1 h2
+    simp only [blocksOf, List.getElem_map, List.getElem_range]
+    exact blockAt_joinBlocks blocks h i h2
+
+theorem joinBlocks_blocksOf (data : ByteArray) (h : data.size % 16 = 0) :
+    joinBlocks (blocksOf data) = data := by
+  have hsizes : ∀ block ∈ blocksOf data, block.size = 16 := by
+    intro block hb
+    simp only [blocksOf, List.mem_map] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    exact blockAt_size _ _
+  have hlen : (blocksOf data).length = data.size / 16 := by simp [blocksOf]
+  have hsize : (joinBlocks (blocksOf data)).size = data.size := by
+    rw [joinBlocks_size _ hsizes, hlen]; omega
+  apply ByteArray.ext
+  apply Array.ext
+  · simpa [← ByteArray.size_data] using hsize
+  · intro k hk1 hk2
+    have hk : k < data.size := by simpa [← ByteArray.size_data] using hk2
+    have hget : (joinBlocks (blocksOf data)).get! k = data.get! k := by
+      have hq : k / 16 < (blocksOf data).length := by rw [hlen]; omega
+      have := get!_joinBlocks (blocksOf data) hsizes (k / 16) (k % 16) hq (by omega)
+      rw [show 16 * (k / 16) + k % 16 = k by omega] at this
+      rw [this]
+      simp only [blocksOf, List.getElem_map, List.getElem_range]
+      rw [blockAt_get! _ _ _ (by omega), show 16 * (k / 16) + k % 16 = k by omega]
+    simp only [ByteArray.get!] at hget
+    rw [getElem!_pos _ k hk1, getElem!_pos _ k hk2] at hget
+    exact hget
+
+theorem xorBlock_blockAt (data previous : ByteArray) (index : Nat) :
+    xorBlock (blockAt data index) previous =
+      ByteArray.mk (Array.map (fun i => data.get! (16 * index + i) ^^^ previous.get! i) (Array.range 16)) := by
+  simp only [xorBlock]
+  congr 1
+  apply Array.ext
+  · simp
+  · intro j hj _
+    have hj' : j < 16 := by simpa using hj
+    simp only [List.getElem_toArray, Array.getElem_map, List.getElem_range, Array.getElem_range]
+    rw [blockAt_get! _ _ _ hj']
+
+theorem cbcEncrypt256_eq (key iv data : ByteArray) :
+    cbcEncrypt256 key iv data = joinBlocks (cbcChain (expandKey256 key) iv (blocksOf data)) := by
+  have step : ∀ (indices : List Nat) (previous out : ByteArray),
+      (indices.foldl (fun b a =>
+        (encryptRounds (expandKey256 key) 14
+            (ByteArray.mk (Array.map (fun i => data.get! (16 * a + i) ^^^ b.fst.get! i) (Array.range 16))),
+          b.snd ++ encryptRounds (expandKey256 key) 14
+            (ByteArray.mk (Array.map (fun i => data.get! (16 * a + i) ^^^ b.fst.get! i) (Array.range 16)))))
+        (previous, out)).snd =
+      out ++ joinBlocks (cbcChain (expandKey256 key) previous (indices.map (blockAt data))) := by
+    intro indices
+    induction indices with
+    | nil => intro previous out; simp [cbcChain, joinBlocks]
+    | cons index rest ih =>
+      intro previous out
+      simp only [List.foldl_cons, List.map_cons, cbcChain, joinBlocks]
+      rw [ih, xorBlock_blockAt, ByteArray.append_assoc]
+  simp only [cbcEncrypt256, Id.run]
+  simp
+  rw [step]
+  simp [blocksOf, List.range_eq_range', pure]
+
+/-- CBC decryption undoes CBC encryption for data of whole 16-byte blocks, under any key
+    and IV. -/
+theorem cbcDecrypt256_cbcEncrypt256 (key iv data : ByteArray) (h : data.size % 16 = 0) :
+    cbcDecrypt256 key iv (cbcEncrypt256 key iv data) = data := by
+  have hsizes : ∀ block ∈ blocksOf data, block.size = 16 := by
+    intro block hb
+    simp only [blocksOf, List.mem_map] at hb
+    obtain ⟨_, _, rfl⟩ := hb
+    exact blockAt_size _ _
+  rw [cbcEncrypt256_eq, cbcDecrypt256, blocksOf_joinBlocks _ (cbcChain_size _ _ _),
+    cbcUnchain_cbcChain _ _ _ hsizes, joinBlocks_blocksOf _ h]
+
+/-- The legitimation's encryption is invertible: decrypting and unpadding gives the
+    plaintext back (`TlsLegitimation` pads with `pkcs7Pad` and encrypts with
+    `cbcEncrypt256`). -/
+theorem pkcs7Unpad_cbcDecrypt256 (key iv data : ByteArray) :
+    pkcs7Unpad (cbcDecrypt256 key iv (cbcEncrypt256 key iv (pkcs7Pad data))) = some data := by
+  rw [cbcDecrypt256_cbcEncrypt256 _ _ _ (pkcs7Pad_size data).2.1, pkcs7Unpad_pkcs7Pad]
+
 end Aes
 
 end LeanS7CommPlus
