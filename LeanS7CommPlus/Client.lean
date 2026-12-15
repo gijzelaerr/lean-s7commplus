@@ -37,6 +37,36 @@ def encodeS7CommPlusConnectionRequest (callingTsap : UInt16) (calledTsap : ByteA
     bytes #[0xc2, UInt8.ofNat calledTsap.size] ++ calledTsap ++ bytes #[0xc0, 1, tpduSizeExponent]
   bytes #[UInt8.ofNat (6 + parameters.size), 0xe0, 0, 0, 0, 1, 0] ++ parameters
 
+/-- The S7CommPlus connection request is a class-0 COTP CR header (length byte, `0xe0`,
+    references 0 and 1, class 0) and three TLV parameters in lean-s7's canonical form:
+    calling TSAP (`0xc1`), called TSAP (`0xc2`) and TPDU size (`0xc0`). -/
+theorem encodeS7CommPlusConnectionRequest_parameters (callingTsap : UInt16) (calledTsap : ByteArray)
+    (tpduSizeExponent : UInt8) :
+    encodeS7CommPlusConnectionRequest callingTsap calledTsap tpduSizeExponent =
+      bytes #[UInt8.ofNat (15 + calledTsap.size), 0xe0, 0, 0, 0, 1, 0] ++
+        COTP.encodeParameters
+          [{ code := 0xc1, value := uint16BE callingTsap }, { code := 0xc2, value := calledTsap },
+           { code := 0xc0, value := bytes #[tpduSizeExponent] }] := by
+  have hsize : (bytes #[0xc1, 2] ++ uint16BE callingTsap ++ bytes #[0xc2, UInt8.ofNat calledTsap.size] ++
+      calledTsap ++ bytes #[0xc0, 1, tpduSizeExponent]).size = 9 + calledTsap.size := by
+    simp only [ByteArray.size_append, bytes_size, uint16BE_size, List.size_toArray, List.length_cons,
+      List.length_nil]
+    omega
+  simp only [encodeS7CommPlusConnectionRequest, hsize, COTP.encodeParameters, uint16BE_size,
+    bytes_size, List.size_toArray, List.length_cons, List.length_nil, ByteArray.append_empty]
+  have h69 : 6 + (9 + calledTsap.size) = 15 + calledTsap.size := by omega
+  rw [h69]
+  simp only [ByteArray.append_assoc]
+  rfl
+
+/-- The connection request is 16 bytes and the called TSAP. -/
+theorem encodeS7CommPlusConnectionRequest_size (callingTsap : UInt16) (calledTsap : ByteArray)
+    (tpduSizeExponent : UInt8) :
+    (encodeS7CommPlusConnectionRequest callingTsap calledTsap tpduSizeExponent).size = 16 + calledTsap.size := by
+  simp only [encodeS7CommPlusConnectionRequest, ByteArray.size_append, bytes_size, uint16BE_size,
+    List.size_toArray, List.length_cons, List.length_nil]
+  omega
+
 def remoteTsap : ByteArray := "SIMATIC-ROOT-HMI".toUTF8
 def localTsap : UInt16 := 0x0600
 
@@ -434,6 +464,51 @@ def decodeName (utf8OrUtf16 : ByteArray) : String :=
       | _ => []
     String.ofList (pairs bytes)
   else String.ofList (bytes.map fun byte => Char.ofNat byte.toNat)
+
+/-- A name without a zero byte is read one character per byte. -/
+theorem decodeName_of_zero_not_mem (name : ByteArray) (h : (0 : UInt8) ∉ name.toList) :
+    decodeName name = String.ofList (name.toList.map fun byte => Char.ofNat byte.toNat) := by
+  simp [decodeName, h]
+
+/-- A name with a zero byte is read as UTF-16BE code units, two bytes per character; a
+    trailing odd byte is dropped. -/
+theorem decodeName_of_zero_mem (name : ByteArray) (h : (0 : UInt8) ∈ name.toList) :
+    decodeName name = String.ofList (decodeName.pairs name.toList) := by
+  simp [decodeName, h]
+
+theorem decodeName.pairs_length : ∀ bytes : List UInt8, (decodeName.pairs bytes).length = bytes.length / 2
+  | [] => rfl
+  | [_] => by simp [decodeName.pairs]
+  | _ :: _ :: rest => by
+    simp only [decodeName.pairs, List.length_cons, decodeName.pairs_length rest]
+    omega
+
+/-- A name of characters below 256, none of them NUL, written one byte per character
+    (as an S7-1500 sends it) reads back as itself. -/
+theorem decodeName_latin1 (text : String) (h : ∀ c ∈ text.toList, 0 < c.toNat ∧ c.toNat < 256) :
+    decodeName ⟨(text.toList.map fun c => UInt8.ofNat c.toNat).toArray⟩ = text := by
+  have hbytes : (ByteArray.mk (text.toList.map fun c => UInt8.ofNat c.toNat).toArray).toList =
+      text.toList.map fun c => UInt8.ofNat c.toNat := by
+    simp [byteArray_toList_data]
+  have hzero : (0 : UInt8) ∉ text.toList.map fun c => UInt8.ofNat c.toNat := by
+    simp only [List.mem_map, not_exists, not_and]
+    intro c hc heq
+    have := h c hc
+    have h' := congrArg UInt8.toNat heq
+    simp [UInt8.toNat_ofNat] at h'
+    omega
+  rw [decodeName_of_zero_not_mem _ (by rw [hbytes]; exact hzero), hbytes, List.map_map]
+  conv => rhs; rw [← String.ofList_toList (s := text)]
+  congr 1
+  have hid : ∀ c ∈ text.toList, ((fun byte : UInt8 => Char.ofNat byte.toNat) ∘ fun c : Char => UInt8.ofNat c.toNat) c = c := by
+    intro c hc
+    have := h c hc
+    have hnat : (UInt8.ofNat c.toNat).toNat = c.toNat := by
+      rw [UInt8.toNat_ofNat']
+      exact Nat.mod_eq_of_lt this.2
+    simp only [Function.comp, hnat]
+    exact Char.ofNat_toNat c
+  rw [List.map_congr_left hid, List.map_id']
 
 /-- Each data-block object (class 2574) of a tree, with its name and block number. Only
     the block object's own attributes count: an instance data block holds nested objects

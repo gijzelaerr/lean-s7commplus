@@ -20,14 +20,7 @@ for. The list below is the work left at that floor.
 
 | Codec | Module | What is missing |
 | --- | --- | --- |
-| `LeanS7CommPlus.decodeVariableReply` | Identification | Lossy decoder of a GetVarSubstreamed reply: characterise the accepted payloads |
-| `LeanS7CommPlus.decodeClockReply` | Identification | Lossy decoder of the PLC clock reply: characterise the accepted payloads |
-| `LeanS7CommPlus.decodeImText` | Identification | The fields of an I&M record: follows from `decodeImRecord_encode` |
-| `LeanS7CommPlus.decodeName` | Client | UTF-8 or UTF-16 name of a block: state which bytes pick which reading |
-| `LeanS7CommPlus.encodeS7CommPlusConnectionRequest` | Client | The COTP connection request: its length and that lean-s7's COTP decoder reads it back |
-| `LeanS7CommPlus.Subscription.encodeDeleteSubscription` | Subscription | Its exact layout, and that the object qualifier reads back |
 | `LeanS7CommPlus.parseName` | Symbols | Tag-name parsing: rendering the steps of a name and parsing it back gives the steps |
-| `LeanS7CommPlus.parsePaom` | TlsLegitimation | The device string: which strings give a model and firmware |
 
 ## Trust boundaries
 

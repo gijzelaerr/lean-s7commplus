@@ -203,7 +203,9 @@ Module: `LeanS7CommPlus.Subscription`.
 The CreateObject payload of a
 data subscription and its DeleteObject payload, as s7commplus's subscription module builds
 them; the fuzzer checks both byte for byte
-on random subscriptions. The reference list (a UDInt array of the change counter and,
+on random subscriptions. `Subscription.encodeDeleteSubscription_size` and
+`Subscription.decodeObjectQualifier_encodeDeleteSubscription`: the delete payload is nine
+bytes around an object qualifier that reads back as KeyQualifier 0. The reference list (a UDInt array of the change counter and,
 per variable, its reference id, access area, symbol CRC, sub-area and LIDs) has a strict
 decoder. `Subscription.decodeReferenceList_encode`: round trip inside arbitrary surrounding
 bytes, and `Subscription.decodeReferenceList_encodeSubscriptionRequest` reads it back out
@@ -282,7 +284,12 @@ fields): order and serial number, hardware revision and firmware version from I&
 plant designation, location, installation date and additional information from I&M1 to
 I&M3. `decodeImRecord_encode` and `decodeImRecord_canonical`: an I&M record is read back
 field by field and is the only input that decodes to it; `decodeIm0_encode`: so is an
-I&M0's identification. The replies of a CPU 1512SP F-1 PN FW V1.8.4 and a refusal of a
+I&M0's identification, and `decodeImText_encode` and `decodeImText_canonical` of an
+I&M1 to I&M3 record's fields. The variable and clock reply decoders are lossy (they drop
+a BLOB's root id and a flags byte `0x80` and ignore what follows the value):
+`decodeVariableReply_canonical` and `decodeClockReply_canonical` describe the payloads
+they accept, a zero return value, an optional zero marker and an accepted PValue. The
+replies of a CPU 1512SP F-1 PN FW V1.8.4 and a refusal of a
 CPU 1211C FW V4.5.2 are unit tests and seed the differential fuzzer against s7commplus's
 identification parsers. `PlcSession.readIdentification` reads the four records and the
 module name as s7commplus's `read_identification()` does, leaving out a field whose read
@@ -305,6 +312,13 @@ can only come before CreateObject, and data requests need a completed SetupSessi
 Python emulator and reads, writes and browses data blocks.
 
 ### The client's reply parsing
+
+`encodeS7CommPlusConnectionRequest_parameters`: the COTP connection request is a CR
+header and the calling TSAP, called TSAP and TPDU size in lean-s7's canonical TLV form
+(`encodeS7CommPlusConnectionRequest_size`: 16 bytes and the called TSAP).
+`decodeName_latin1`: a block name of characters 1 to 255 sent one byte per character, as an
+S7-1500 does, reads back as itself; `decodeName_of_zero_mem` and `decodeName.pairs_length`:
+a name with a zero byte is read as UTF-16BE.
 
 Plan phase 9a. The client's IO code reads controller
 bytes only through named pure functions: `splitResponse_canonical` (a response is its
@@ -450,6 +464,8 @@ exporter secret, with an optional user name) exchanges, picked from the firmware
 check that the protection level dropped. `legitimate` reproduces s7commplus's recorded
 `authenticate()` requests byte for byte. `decodeProtectionLevel_canonical`,
 `legitimationVerdict_accepted`, `legitimationOutcome_ok_iff` and `Aes.pkcs7Pad_size`.
+`parsePaom_spec`: a device string gives a model and firmware only without a newline, with
+an ASCII series digit from its second field and the firmware from its last.
 `legitimate_omsSecret_after_response`: once a new-mode answer was sent, the OMS secret
 rolls whether the PLC accepted or refused it, as the PLC's own key does.
 

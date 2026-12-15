@@ -148,6 +148,62 @@ def parsePaom (text : String) : Option (Char × Nat) := do
     pure (series, firmware)
   | _ => none
 
+theorem threeDigits_digit (chars : List Char) (c : Char) (h : threeDigits chars = some c) :
+    isAsciiDigit c = true := by
+  unfold threeDigits at h
+  split at h
+  · split at h
+    · rename_i hd
+      simp only [Option.some.injEq] at h
+      subst h
+      simp only [Bool.and_eq_true] at hd
+      exact hd.1.1
+    · contradiction
+  · contradiction
+
+theorem modelSeries.go_digit : ∀ (field : List Char) (found : Option Char) (c : Char),
+    (∀ d, found = some d → isAsciiDigit d = true) → modelSeries.go field found = some c →
+      isAsciiDigit c = true
+  | [], found, c, hfound, h => hfound c h
+  | x :: rest, found, c, hfound, h => by
+    simp only [modelSeries.go] at h
+    refine modelSeries.go_digit rest _ c ?_ h
+    intro d hd
+    split at hd
+    · rcases hhere : threeDigits (rest.dropWhile isAsciiSpace) with _ | e
+      · rw [hhere] at hd
+        exact hfound d hd
+      · rw [hhere] at hd
+        simp only [Option.orElse, Option.some.injEq] at hd
+        subst hd
+        exact threeDigits_digit _ _ hhere
+    · exact hfound d hd
+
+/-- The series `modelSeries` returns is an ASCII digit. -/
+theorem modelSeries_digit (field : List Char) (c : Char) (h : modelSeries field = some c) :
+    isAsciiDigit c = true :=
+  modelSeries.go_digit field none c (by simp) h
+
+/-- An accepted device string has no newline, at least three `;`-separated fields, a
+    series digit in its second field and a firmware number in its last. -/
+theorem parsePaom_spec (text : String) (series : Char) (firmware : Nat)
+    (h : parsePaom text = some (series, firmware)) :
+    '\n' ∉ text.toList ∧ isAsciiDigit series = true ∧
+      ∃ paomId model rest last, text.splitOn ";" = paomId :: model :: rest ∧ rest.getLast? = some last ∧
+        modelSeries model.toList = some series ∧ firmwareNumber last.toList = some firmware := by
+  unfold parsePaom at h
+  split at h
+  · rename_i paomId model second rest hsplit
+    simp only [List.contains_iff_mem, bind, pure] at h
+    by_cases hnl : '\n' ∈ text.toList
+    · simp [hnl] at h
+    · simp only [hnl, ite_false, Option.bind_eq_some_iff,
+        Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨s, hs, last, hlast, fw, hfw, rfl, rfl⟩ := h
+      exact ⟨hnl, modelSeries_digit _ _ hs, paomId, model, second :: rest, last, hsplit, hlast, hs, hfw⟩
+  · simp only [List.contains_iff_mem, bind] at h
+    by_cases hnl : '\n' ∈ text.toList <;> simp [hnl] at h
+
 def hasInfix (needle : List Char) : List Char → Bool
   | [] => needle.isEmpty
   | c :: rest => needle.isPrefixOf (c :: rest) || hasInfix needle rest
