@@ -504,6 +504,66 @@ def run_family00_checks() -> None:
         emulator.wait(timeout=30)
 
 
+def run_plcsim_checks(max_response_pdu: int | None) -> None:
+    """A SessionKey session with a PLCSIM key (family 03): 216-byte blob, no activation,
+    the S7-1500's elements 315-318 in the echo, a 284-byte legitimation and no renewal.
+
+    The emulator cannot open the blob; it holds the session key derived from KEY2, so the
+    client passes KEY2 as its key1 (PLCSIM derives the session key from key1). The blob
+    and legitimation bytes are checked against Python by the fuzz kinds plcsimblob and
+    plcsimlegit.
+    """
+    print(f"emulator max_response_pdu={max_response_pdu} sessionkey=True family=03")
+    arguments = ([] if max_response_pdu is None else [str(max_response_pdu)]) + ["--sessionkey", "--plcsim"]
+    emulator = subprocess.Popen(
+        [sys.executable, str(ROOT / "integration" / "emulator.py"), *arguments],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert emulator.stdout is not None
+        port = int(emulator.stdout.readline())
+
+        def plcsim(
+            *args: str, key: bytes = KEY2, password: str | None = PASSWORD, options: tuple[str, ...] = ()
+        ) -> subprocess.CompletedProcess[str]:
+            # The CLI takes its flags in this order: --test-key2, --password, --renew, then the rest.
+            flags = ["--emulator", "--test-key2", key.hex()] + ([] if password is None else ["--password", password]) + list(options)
+            return subprocess.run(
+                [str(CLI), *flags, "127.0.0.1", str(port), *args], capture_output=True, text=True, timeout=60, check=False
+            )
+
+        read = plcsim("read", "1", "2", "4", password=None)
+        expect(read.returncode == 0 and read.stdout.strip() == "02030405", f"family 03: read DB1.2..6: {read.stdout!r} {read.stderr!r}")
+        read = plcsim("read", "1", "2", "4")
+        expect(read.returncode == 0 and read.stdout.strip() == "02030405", f"family 03: read after legitimation: {read.stdout!r} {read.stderr!r}")
+        write = plcsim("write", "1", "0", "aabb")
+        expect(write.returncode == 0, f"family 03: write DB1.0..2: {write.stderr!r}")
+        after = plcsim("read", "1", "0", "4")
+        expect(after.stdout.strip() == "aabb0203", f"family 03: read after write: {after.stdout!r}")
+        multi = plcsim("read-multi", "1:0:2", "99:0:1", "7:0:4", options=("--max-items", "1"))
+        lines = multi.stdout.splitlines()
+        expect(
+            multi.returncode == 0 and len(lines) == 3 and lines[0] == "aabb" and lines[1].startswith("error ") and lines[2] == "00000000",
+            f"family 03: read-multi: {multi.stdout!r} {multi.stderr!r}",
+        )
+        written = plcsim("write-multi", "7:0:0102", "7:2:0304", options=("--max-items", "1"))
+        expect(written.returncode == 0 and written.stdout.split() == ["ok", "ok"], f"family 03: write-multi: {written.stdout!r} {written.stderr!r}")
+        browse = plcsim("browse")
+        expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"family 03: browse: {browse.stdout!r}")
+        renew = plcsim("read", "1", "0", "4", options=("--renew",))
+        expect(renew.returncode != 0 and "renewal" in renew.stderr, f"family 03: renewal refused: {renew.stderr!r}")
+        wrong = plcsim("read", "1", "0", "4", key=bytes(24), password=None)
+        expect(wrong.returncode != 0, f"family 03: a wrong key1 gets no session: {wrong.stdout!r} {wrong.stderr!r}")
+        short = plcsim("read", "1", "0", "4", key=bytes(23), password=None)
+        expect(short.returncode != 0 and "24 bytes" in short.stderr, f"family 03: a short key1 is refused: {short.stderr!r}")
+    finally:
+        if emulator.stdin is not None:
+            emulator.stdin.close()
+        emulator.wait(timeout=30)
+
+
 def main() -> None:
     reconnect_checks()
     run_checks(None)
@@ -511,6 +571,8 @@ def main() -> None:
     patch_python_authenticator()
     run_checks(8, sessionkey=True)
     run_family00_checks()
+    run_plcsim_checks(None)
+    run_plcsim_checks(8)
     print("integration: all checks passed")
 
 

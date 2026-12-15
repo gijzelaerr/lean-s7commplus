@@ -16,7 +16,7 @@ controllers.
 | V1 SessionKey, key family 00 | Yes | CPU 1512SP F-1 PN FW V2.6.1 (browse, read, write, key renewal); CPU 1511-1 PN FW V2.9.9 without TLS; CPU 1512SP F-1 PN FW V1.8.4 (symbolic reads) |
 | V1 SessionKey, key family 01 | Yes | CPU 1211C FW V4.5.2 configured as V4.2: browse, read, write, renewal, and password legitimation (right password accepted, wrong one refused) |
 | TLS 1.3 ([`tls/`](tls/README.md)) | Yes | CPU 1511-1 PN FW V2.9.9 and CPU 1512SP F-1 PN FW V3.0.3: browse, read, write, a wrong certificate pin refused. Legacy legitimation on a CPU 1512SP F-1 PN FW V4.1.6 configured as V3.0 |
-| PLCSIM key family 03 | No | Not supported |
+| PLCSIM key family 03 | Emulator only: reads, writes, browse, password legitimation; renewal refused as s7commplus refuses it | None |
 
 Not yet met by a controller: the new TLS legitimation exchange (AES-256-CBC, with a user
 name), an S7-1200 on FW V4.0, and batch limits measured on hardware.
@@ -32,10 +32,8 @@ data blocks and the type information; read the CPU operating state, block proper
 CPU identification (I&M0 to I&M3) and clock; legitimate with a password; renew the
 SessionKey.
 
-Out of scope for now (owner decisions, not unfinished work): creating subscriptions and
-alarm subscriptions (their notifications and the subscription payloads are decoded),
-comments, CPU control, setting the clock, process areas by name, PLCSIM's key family 03 and
-a Lean server.
+Out of scope for now (owner decisions, not unfinished work): process areas by name and a
+Lean server.
 
 ## What is proved
 

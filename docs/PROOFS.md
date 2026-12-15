@@ -794,6 +794,31 @@ session with the password `secret`, the Lean setup (with a Lean-built blob),
 challenge read and answer frames equal Python's byte for byte. `--password PW`
 legitimates a session.
 
+### PLCSIM (key family 03)
+
+Module: `LeanS7CommPlus.Plcsim`.
+
+S7-PLCSIM Advanced's keys use P-256 and AES-GCM in place of the controllers' blob
+algorithm, as s7commplus's `v1_session_key.plcsim` does. `Plcsim.Gcm24` is AES-GCM with
+s7commplus's 24-bit counter (no carry into byte 12 of the counter block), `Plcsim.P256`
+affine point arithmetic, `Plcsim.encryptSeed` the 96-byte seed (an ephemeral point and an
+encrypted challenge key), `Plcsim.plcsimBlob` the 216-byte blob and
+`Plcsim.plcsimLegitimation` the 284-byte legitimation answer. `Plcsim.plcsimBlob_spec`: the
+session key is derived from key1 (the controller families derive it from key2) and the
+blob is the metadata, a seed, the IV, a ciphertext and a tag; `Plcsim.metadata_size`,
+`Plcsim.legitimationHeader_size`, `Plcsim.plcsimLegitimation_spec`,
+`Plcsim.generator_onCurve`. The arithmetic is not proved equal to FIPS 186 or SP 800-38D,
+as decided for the rest of the cryptography: the fuzz kinds `gcm24`, `plcsimblob` and
+`plcsimlegit` check it against s7commplus byte for byte, and the unit tests hold known
+answers.
+
+The setup echoes the ServerSessionVersion with the S7-1500's values in elements 315 to 318
+(`Plcsim.patchServerSessionVersion`, fuzz kind `plcsimecho`; `Plcsim.echoRewrite_keys`:
+nothing else is rewritten; `Plcsim.patchServerSessionVersion_noElements`), sends no
+activation (`sendsActivation`) and refuses a key renewal, as s7commplus does.
+`integration/run.py` reads, writes, browses and legitimates against an emulator with a
+family-03 key, in whole and split replies. No run against PLCSIM Advanced yet.
+
 ### Legitimation over TLS
 
 Modules: `LeanS7CommPlus.TlsLegitimation`, AES-256-CBC in `LeanS7CommPlus.Aes`.

@@ -3168,6 +3168,40 @@ def testBlockInterface : IO Unit := do
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
 
+def testPlcsim : IO Unit := do
+  -- Known answers from s7commplus 565329e (integration/fuzz.py adapters `gcm24`,
+  -- `plcsim_blob`, `plcsim_legitimation`) with fixed draws and the key 03:09013727CCBFBF3C.
+  let publicKey := hexBytes ((publicKeyTable.lookup "03:09013727CCBFBF3C").getD "")
+  let (cipher, tag) := Plcsim.Gcm24.encrypt (ByteArray.mk ((List.range 16).map (·.toUInt8)).toArray)
+    (ByteArray.mk ((List.range' 16 16).map (·.toUInt8)).toArray) "S7CommPlus PLCSIM".toUTF8
+  check (toHex cipher == "96a9b4d910df74e4a36be3d2ed6c7c9eb8" && toHex tag == "02885d1b261050c7985da7df791de542")
+    "GCM with a 24-bit counter"
+  let range (start count : Nat) := ByteArray.mk ((List.range' start count).map (·.toUInt8)).toArray
+  match Plcsim.plcsimBlob publicKey (range 0 20) (range 100 24) (range 50 24) (range 200 16) 12345 with
+  | some (blob, sessionKey) =>
+    check (toHex blob ==
+        "addee1fed80000000100000001000000134b030d49a98ea401030000000000003cbfbfcc27370109100300000000000026efcebd0ee9e34a" ++
+        "669187e18b3a9122b2f733945b649cc9f9f921e9f9dad81290238bde9cc7bb330d150c67704dd25ae7055205744b6f31bf4070745872d0e6" ++
+        "c3351f99def5a2fb5b5715b035f38ca8e4a262fe518a312892004af7fa733a1bc8c9cacbcccdcecfd0d1d2d3d4d5d6d76d1ca6cc3f3967f6" ++
+        "7ac895eef6b6b574a2635431e57dbefddde976fbf4581de29969b9a0c83725a42ecb0bfd705a023ec1e2e004348b593f" &&
+      toHex sessionKey == "d836a7eb4d5e1d1377b29e5347ecf8334e0a2b026e60aa8a") "PLCSIM blob and session key"
+  | none => check false "PLCSIM blob"
+  match Plcsim.plcsimLegitimation publicKey (range 100 24) "secret" (range 0 20) (range 200 16) 777 with
+  | some answer =>
+    check (answer.size == 284 &&
+      toHex (Sha256.hash answer) == "9bbde4e662fec06aa8d07011df473a1ce8564d82efa63124ca86ecd8ffb83b68")
+      "PLCSIM legitimation answer"
+  | none => check false "PLCSIM legitimation"
+  check (Plcsim.plcsimBlob publicKey (range 0 20) (range 100 23) (range 50 24) (range 200 16) 12345).isNone
+    "a short key1 is refused"
+  check (Plcsim.plcsimBlob (range 0 64) (range 0 20) (range 100 24) (range 50 24) (range 200 16) 12345).isNone
+    "a public key off the curve is refused"
+  -- A ServerSessionVersion struct with elements 315 (UDInt 7) and 318 (WSTRING "ab"): both rewritten.
+  let echo := hexBytes ("0017" ++ "0000013a" ++ "823b" ++ "0004" ++ "07" ++ "823e" ++ "0015" ++ "02" ++ "6162" ++ "00")
+  check (toHex (Plcsim.patchServerSessionVersion echo) ==
+    "0017" ++ "0000013a" ++ "823b" ++ "0004" ++ "8400" ++ "823e" ++ "0015" ++ "84818240" ++ "00")
+    "the echo's elements 315 and 318: the values replaced, flags and datatype kept"
+
 def testLifecycle : IO Unit := do
   let c : Lifecycle.DropContext := ⟨true, true, false, none⟩
   check (Lifecycle.recover c == .rebuild) "first drop rebuilds"
@@ -3360,4 +3394,5 @@ def main : IO Unit := do
   testProgramObjects
   testExploreXml
   testLifecycle
+  testPlcsim
   IO.println "All s7commplus-lean tests passed."
