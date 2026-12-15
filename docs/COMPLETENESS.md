@@ -27,7 +27,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   reaches the members of an optimized data block;
 - read and write several items in as few requests as s7commplus's limits allow, with one
   result per item (`Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
-  `writeSymbolicMulti`, `readTags`, `writeTags`; `TlsClient.readDbMulti`, `writeDbMulti`);
+  `writeSymbolicMulti`, `readTags`, `writeTags`, `writeTagsTyped`; `TlsClient.readDbMulti`,
+  `writeDbMulti`); `writeTags` writes each tag's bytes in the PValue form of its software
+  datatype, as s7commplus `write_tags` (`typedValue_spec`, fuzzed byte for byte);
 - list the data blocks (EXPLORE);
 - read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
   `PlcSession.readCpuState`);

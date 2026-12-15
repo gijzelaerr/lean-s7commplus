@@ -54,7 +54,7 @@ and block upload and download (not implemented in Python either).
 
 | Python operation | Lean today | What it takes | Size |
 | --- | --- | --- | --- |
-| `write_tag`, `write_value` typed forms | The caller passes the PValue type | The datatype to PValue table; the chosen form encodes the software datatype | 1 PR |
+| `write_tag`, `write_value` typed forms | Done for `write_tags`: `writeForm`, `typedValue_spec`, `PlcSession.writeTags`, fuzz kind `tagwrite`. `write_value` (Python values to bytes) is not modelled | | done |
 | `protection_level`, session info getters, `device_info` | Partly (#61) | Decoders for the SetupSession reply attributes, with canonical theorems | 1 to 2 PRs |
 | `read_area`, `write_area` | Done: `ItemAddress.area`, `PlcSession.readArea`/`writeArea`; DB and area request payloads fuzzed byte for byte | | done |
 | `set_plc_time`, `set_plc_operating_state`, `request_operating_state` | None | Request encoders byte-equal to Python, reply decoders with theorems, behind an explicit flag | 2 PRs |

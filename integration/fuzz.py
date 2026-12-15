@@ -61,7 +61,8 @@ from s7commplus.client import (
     _write_errors_or_refusal,
 )
 from s7commplus.codec import parse_or_raise_for_return_value
-from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
+from s7commplus.catalog import _WIRE_TYPES, _WRITE_FORMS
+from s7commplus.codec import PValueArray, decode_pvalue_to_bytes, encode_pvalue_array, encode_pvalue_typed
 from s7commplus._session_core import SessionCore
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.identification import (
@@ -408,9 +409,36 @@ def random_access_requests(rng: random.Random) -> list[tuple[str, bytes, bytes]]
     ]
 
 
+def python_tag_write(softdatatype: int, data: bytes) -> bytes | None:
+    """The value s7commplus `write_tags` sends for a tag's raw bytes, or None when it refuses them."""
+    write_type = _WRITE_FORMS.get(softdatatype, _WIRE_TYPES.get(softdatatype))
+    if write_type is None:
+        return None
+    try:
+        if isinstance(write_type, PValueArray):
+            return encode_pvalue_array(write_type.element, data)
+        return encode_pvalue_typed(write_type, data)
+    except ValueError:
+        return None
+
+
+def random_tag_writes(rng: random.Random) -> list[tuple[str, bytes, bytes | None]]:
+    """Typed tag writes: every software datatype once, with bytes of a fitting or random size."""
+    cases: list[tuple[str, bytes, bytes | None]] = []
+    for softdatatype in range(256):
+        fitting = [size for size in (1, 2, 4, 8, 2 * rng.randrange(1, 12))
+                   if python_tag_write(softdatatype, bytes(size)) is not None]
+        size = rng.choice(fitting) if fitting and rng.random() < 0.8 else rng.randrange(0, 24)
+        data = rng.randbytes(size)
+        cases.append(("tagwrite", bytes([softdatatype]) + data, python_tag_write(softdatatype, data)))
+    return cases
+
+
 def check_encoders(rng: random.Random, count: int) -> None:
-    """The Lean subscription and data-access request encoders against s7commplus, byte for byte."""
-    cases: list[tuple[str, bytes, bytes]] = []
+    """The Lean subscription, data-access and typed tag-write encoders against s7commplus, byte for byte."""
+    cases: list[tuple[str, bytes, bytes | None]] = []
+    for _ in range(max(1, count // 50)):
+        cases.extend(random_tag_writes(rng))
     for _ in range(count):
         cases.extend(random_access_requests(rng))
         spec, payload = random_subscription(rng)
@@ -422,9 +450,10 @@ def check_encoders(rng: random.Random, count: int) -> None:
         [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
         capture_output=True, text=True, check=True, timeout=300,
     ).stdout.splitlines()
-    wrong = [f"{kind} {spec.hex()}: lean {line} python ok {payload.hex()} 0"
-             for (kind, spec, payload), line in zip(cases, lean) if line != f"ok {payload.hex()} 0"]
-    print(f"{len(cases)} subscription and data-access payloads encoded, {len(wrong)} differ")
+    expected = ["err" if payload is None else f"ok {payload.hex()} 0" for _, _, payload in cases]
+    wrong = [f"{kind} {spec.hex()}: lean {line} python {want}"
+             for (kind, spec, _), line, want in zip(cases, lean, expected) if line != want]
+    print(f"{len(cases)} subscription, data-access and tag-write payloads encoded, {len(wrong)} differ")
     for line in wrong[:20]:
         print("  DIFFERENT", line)
     if len(lean) != len(cases) or wrong:
