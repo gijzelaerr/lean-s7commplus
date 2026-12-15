@@ -1,6 +1,6 @@
 # S7CommPlus completeness contract
 
-This is the finite list of what has to hold before the lean-s7commplus client and
+This is the finite list of what has to hold before the s7commplus-lean client and
 codecs are called complete. It separates what is implemented, what is proved, what is
 tested against the Python reference and what has been seen on a real controller. It is
 not a percentage estimate, and it is not a claim that every S7CommPlus service is
@@ -72,7 +72,7 @@ Two milestones keep emulator success from standing in for controller success:
 
 ## Feature and assurance matrix
 
-"Proved" names the theorems; each is checked by `lake exe lean-s7commplus-axioms`.
+"Proved" names the theorems; each is checked by `lake exe s7commplus-lean-axioms`.
 "Hardware" lists only runs of the Lean client itself, not of s7commplus.
 
 | Feature | Proved | Tested | Hardware | Remaining boundary |
@@ -102,8 +102,8 @@ theorem, a proved leniency, or a stated lossy characterisation. *Met* (plan phas
 9); kept by the rule in [CLAUDE.md](../CLAUDE.md) that a new decoder brings its theorem in
 the same PR.
 
-**L2, the local profile.** `lake exe lean-s7commplus-tests`, `lake exe
-lean-s7commplus-axioms`, `integration/run.py` and `integration/fuzz.py` (accept-different
+**L2, the local profile.** `lake exe s7commplus-lean-tests`, `lake exe
+s7commplus-lean-axioms`, `integration/run.py` and `integration/fuzz.py` (accept-different
 0) pass, and for `tls/` its `integration.py`. *Met* on `main`; CI runs them on Linux,
 macOS and Windows.
 

@@ -2,7 +2,7 @@
 
 Makes a self-signed ECDSA P-256 certificate, starts the emulator with TLS (records in
 COTP data units after InitSSL, as on a real S7-1500) and protocol V2, and runs
-lean-s7commplus-tls-cli against it with the right pin and with --insecure: the
+s7commplus-lean-tls-cli against it with the right pin and with --insecure: the
 handshake, then CreateObject, SetupSession and the protection-level read inside TLS, a
 browse, a read, and a write the emulator must apply and the CLI must accept. A wrong pin
 must fail before the session opens. The read and write replies end with the
@@ -53,7 +53,7 @@ from s7commplus.protocol import DataType, FunctionCode, ProtocolVersion
 from s7commplus.server import S7CommPlusServer
 from s7commplus.vlq import decode_uint32_vlq, encode_uint32_vlq, encode_uint64_vlq
 
-CLI = Path(__file__).resolve().parent / ".lake" / "build" / "bin" / "lean-s7commplus-tls-cli"
+CLI = Path(__file__).resolve().parent / ".lake" / "build" / "bin" / "s7commplus-lean-tls-cli"
 
 SET_VARIABLE = 0x04F2
 SERVER_SESSION_VERSION = 306
@@ -117,7 +117,7 @@ SYMBOLS = {
 def self_signed(directory: Path) -> tuple[Path, Path, bytes]:
     """A P-256 key and certificate as PEM files, and the certificate's DER."""
     key = ec.generate_private_key(ec.SECP256R1())
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "lean-s7commplus test PLC")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "s7commplus-lean test PLC")])
     now = datetime.datetime.now(datetime.timezone.utc)
     certificate = (
         x509.CertificateBuilder()

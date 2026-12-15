@@ -11,6 +11,6 @@
    "inputRev": "v0.4.0",
    "inherited": false,
    "configFile": "lakefile.toml"}],
- "name": "«lean-s7commplus»",
+ "name": "«s7commplus-lean»",
  "lakeDir": ".lake",
  "fixedToolchain": false}

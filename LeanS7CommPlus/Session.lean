@@ -561,7 +561,7 @@ def omsFailure (value code : UInt64) : Bool :=
 def createObjectRefusal (returnValue : UInt64) : Option String :=
   let base := s!"the PLC opened no session: CreateObject returned {showCode returnValue}"
   if omsFailure returnValue serviceTlsOnly then
-    some s!"{base} (SERVICE_TLS_ONLY): the PLC accepts only TLS sessions; use lean-s7commplus-tls-cli"
+    some s!"{base} (SERVICE_TLS_ONLY): the PLC accepts only TLS sessions; use s7commplus-lean-tls-cli"
   else if omsResult returnValue serviceTooManySessions then
     some s!"{base} (SERVICE_TOO_MANY_SESSIONS): it has no free connection resources; close other sessions and retry"
   else if returnValue >>> 63 == 1 then some base

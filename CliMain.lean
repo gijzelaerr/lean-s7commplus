@@ -3,11 +3,11 @@ import LeanS7CommPlus
 /-!
 A command-line client for the integration tests and for PLCs without TLS:
 
-    lean-s7commplus-cli [--emulator] [--max-items N] [--max-request-bytes N]
+    s7commplus-lean-cli [--emulator] [--max-items N] [--max-request-bytes N]
         [--sessionkey | --test-key2 HEX] [--password PW] [--renew] HOST PORT COMMAND...
 
 The commands, their output and the batch limits are those of `LeanS7CommPlus.Cli`,
-shared with `lean-s7commplus-tls-cli`.
+shared with `s7commplus-lean-tls-cli`.
 
 With `--sessionkey` first, the client opens a V1 SessionKey session. With
 `--test-key2 HEX` instead, it does the same but uses that key2 rather than a random one,
@@ -22,13 +22,13 @@ which needs an emulator from gijzelaerr/s7commplus#288 or later, and with a key 
 family 00 one from gijzelaerr/s7commplus#292 or later.
 
 A PLC that accepts only TLS sessions refuses the session here, and the error says so
-(`createObjectRefusal`); use `lean-s7commplus-tls-cli` for it.
+(`createObjectRefusal`); use `s7commplus-lean-tls-cli` for it.
 -/
 
 open LeanS7 LeanS7CommPlus LeanS7CommPlus.Cli
 
 def usage : String :=
-  "usage: lean-s7commplus-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] " ++
+  "usage: s7commplus-lean-cli [--emulator] [--sessionkey | --test-key2 HEX] [--password PW] [--renew] " ++
     commandUsage
 
 def run (args : List String) : IO UInt32 := do

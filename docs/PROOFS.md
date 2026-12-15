@@ -1,8 +1,8 @@
 # What is proved, module by module
 
-The theorem catalogue of lean-s7commplus: for each module, what its decoders, encoders
+The theorem catalogue of s7commplus-lean: for each module, what its decoders, encoders
 and state machines are proved to do, and what is only tested. Every theorem named here
-in backticks is checked by `lake exe lean-s7commplus-axioms`, which fails if a cited
+in backticks is checked by `lake exe s7commplus-lean-axioms`, which fails if a cited
 theorem does not exist or depends on an axiom beyond `propext`, `Classical.choice` and
 `Quot.sound`. The [completeness contract](COMPLETENESS.md) says which of these the
 client's operations rely on, what was tested against the Python reference and what has
@@ -332,7 +332,7 @@ byte for byte those of the Python client, and the state machine that orders them
 `Session.initSsl_only_before_createObject` and `Session.ready_only_after_setup`:
 requests go out only in their phase with increasing sequence numbers, a reply is
 accepted only if it answers the outstanding request, InitSSL (sent only before TLS)
-can only come before CreateObject, and data requests need a completed SetupSession. `lean-s7commplus-cli` connects to the
+can only come before CreateObject, and data requests need a completed SetupSession. `s7commplus-lean-cli` connects to the
 Python emulator and reads, writes and browses data blocks.
 
 ### The client's reply parsing
@@ -461,7 +461,7 @@ checksum, and the 180-byte blob of families 00 and 01 as a pure function of the 
 draws (`buildRealPlcBlob`).
 
 Three whole blobs equal s7commplus's byte for byte, and the real
-CPU 1214C blob's header matches. `lean-s7commplus-cli --sessionkey` opens a
+CPU 1214C blob's header matches. `s7commplus-lean-cli --sessionkey` opens a
 SessionKey session with all draws random.
 
 The layout is proved for every draw (`buildRealPlcBlob_layout`): when the draws have

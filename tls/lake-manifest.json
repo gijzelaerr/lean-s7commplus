@@ -13,7 +13,7 @@
    "configFile": "lakefile.lean"},
   {"type": "path",
    "scope": "",
-   "name": "«lean-s7commplus»",
+   "name": "«s7commplus-lean»",
    "manifestFile": "lake-manifest.json",
    "inherited": false,
    "dir": "..",
@@ -29,6 +29,6 @@
    "inputRev": "v0.4.0",
    "inherited": true,
    "configFile": "lakefile.toml"}],
- "name": "«lean-s7commplus-tls»",
+ "name": "«s7commplus-lean-tls»",
  "lakeDir": ".lake",
  "fixedToolchain": false}

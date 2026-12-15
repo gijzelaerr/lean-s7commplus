@@ -1,7 +1,7 @@
 import LeanS7CommPlusTls
 
 /-!
-    lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
+    s7commplus-lean-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]]
         [--emulator] [--max-items N] [--max-request-bytes N] HOST PORT COMMAND...
 
 Opens an S7CommPlus session over TLS and runs one command. The commands, their output
@@ -19,7 +19,7 @@ objects.
 open LeanS7CommPlus LeanS7CommPlus.Tls LeanS7CommPlus.Cli
 
 def usage : String :=
-  "usage: lean-s7commplus-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]] " ++
+  "usage: s7commplus-lean-tls-cli (--pin SHA256HEX | --insecure) [--password PW [--user NAME]] " ++
     "[--emulator] " ++ commandUsage
 
 /-- The credentials after the certificate check: `--password PW` and `--user NAME`, in

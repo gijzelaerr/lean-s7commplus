@@ -321,7 +321,7 @@ only:
 - `Client.readDb` and `Client.writeDb` use them. A keyed write to a key-family-01
   controller no longer strips a leading id, which would have misread a CPU 1214C's
   reply. A keyed read now checks the trailing id's shape where it is known.
-- `lean-s7commplus-cli --emulator` selects the emulator profile, and
+- `s7commplus-lean-cli --emulator` selects the emulator profile, and
   `integration/run.py` passes it. A new check there shows that the controller profile
   refuses the emulator's read reply, which has no fill.
 - `testResponseIntegrity` covers the table, the emulator's probed replies and a
@@ -740,7 +740,7 @@ three TLS PLCs negotiate TLS 1.3 with AES-GCM (`TLS_AES_256_GCM_SHA384`, and the
 `keithadler/tls13-lean`, which also has no exporter. The engine's interface (feed,
 drain, read, write, certificate, exporter) is what such a stack would have to offer.
 
-On hardware: `lean-s7commplus-tls-cli` reads DB1 of a CPU 1211C FW V4.7.4, a CPU 1511-1
+On hardware: `s7commplus-lean-tls-cli` reads DB1 of a CPU 1211C FW V4.7.4, a CPU 1511-1
 PN FW V2.9.9 and a CPU 1512SP F-1 PN FW V4.1.6 over `TLS_AES_256_GCM_SHA384`, the same
 bytes as s7commplus, and refuses a wrong certificate fingerprint. Since 2026-11-29 it also
 writes (read back and restored) and browses over TLS, on a CPU 1511-1 PN FW V2.9.9 and a
@@ -962,7 +962,7 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   function; InitSSL's function is not checked, as real PLCs answer it with ERROR2).
   Theorems: `Session.send_spec`, `Session.receive_spec`, `Phase.after_spec`,
   `Session.ready_only_after_setup`.
-- **Client and CLI** (`LeanS7CommPlus.Client`, `lean-s7commplus-cli`): COTP with the
+- **Client and CLI** (`LeanS7CommPlus.Client`, `s7commplus-lean-cli`): COTP with the
   S7CommPlus TSAPs (the called TSAP `SIMATIC-ROOT-HMI` needs a connection request
   that lean-s7's 2-byte TSAP encoder cannot express), then lean-s7's TPKT and COTP
   data transport. Connect, read, write and browse data blocks.
@@ -971,7 +971,7 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   cross-check with the Python client in both directions. s7commplus 0.3.0 sends the
   browsed data blocks as consecutive top-level objects, `master` wraps them in
   thePLCProgram; the client reads both.
-- **Differential fuzzer** (`integration/fuzz.py`, `lean-s7commplus-decode`): mutated VLQ
+- **Differential fuzzer** (`integration/fuzz.py`, `s7commplus-lean-decode`): mutated VLQ
   and PValue encodings decoded by both. 3599 inputs: no input that both accept with
   different results, none that only Python rejects; the Lean-only rejections are the
   intended strictness (out-of-range VLQs, truncated values, arrays).

@@ -22,7 +22,7 @@ open LeanS7
     has no Struct after its 16 fixed bytes (an informational message such as LOGOUT).
     s7commplus `_system_event_return_value` treats both as non-fatal, and a CPU 1512SP F-1
     PN FW V2.6 sends a 16-byte one right before its reply to a SessionKey renewal
-    (lean-s7commplus run of 2026-11-29). Any other SystemEvent may carry an error and is
+    (s7commplus-lean run of 2026-11-29). Any other SystemEvent may carry an error and is
     not skipped. -/
 def systemEventSkippable (payload : ByteArray) : Bool :=
   payload.size == 16 ||

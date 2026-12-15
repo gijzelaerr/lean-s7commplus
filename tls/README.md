@@ -1,4 +1,4 @@
-# lean-s7commplus TLS
+# s7commplus-lean TLS
 
 An optional package that runs an S7CommPlus session over TLS 1.3, for S7-1200 from FW
 V4.3 and S7-1500 from FW V2.9. It is a separate Lake package so that the library, its
@@ -18,7 +18,7 @@ are self-signed or come from a project CA, so the client pins the leaf certifica
   V2 requests with IntegrityIds (`Session.sendV2` in the library, which is proved), and
   the password legitimation (`TlsClient.authenticate`, over the library's
   `LeanS7CommPlus.legitimate`).
-- `TlsCliMain.lean`: `lean-s7commplus-tls-cli`.
+- `TlsCliMain.lean`: `s7commplus-lean-tls-cli`.
 - `integration.py`: the CLI against the Python s7commplus emulator with TLS.
 
 ## Build
@@ -38,21 +38,21 @@ tls13-lean's current `main`.
 ## Use
 
 ```console
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read DB START SIZE
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write DB START HEX
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 browse
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read-multi 1:0:4 7:2:2
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 write-multi 1:0:aabb 7:2:01
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW HOST 102 browse
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --password PW --user NAME HOST 102 browse
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 symbols
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read-tag Motor.Speeds[3]
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX --max-items 20 HOST 102 read-tags Motor.Speed Motor.State
-.lake/build/bin/lean-s7commplus-tls-cli --pin SHA256HEX HOST 102 read-lids 0x8A0E005A 11
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 read DB START SIZE
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 write DB START HEX
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 browse
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 read-multi 1:0:4 7:2:2
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 write-multi 1:0:aabb 7:2:01
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX --password PW HOST 102 browse
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX --password PW --user NAME HOST 102 browse
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 symbols
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 read-tag Motor.Speeds[3]
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX --max-items 20 HOST 102 read-tags Motor.Speed Motor.State
+.lake/build/bin/s7commplus-lean-tls-cli --pin SHA256HEX HOST 102 read-lids 0x8A0E005A 11
 ```
 
 The commands, their output and the `--max-items` and `--max-request-bytes` limits are
-those of `lean-s7commplus-cli` (see the main README): `read`, `write`, `browse`,
+those of `s7commplus-lean-cli` (see the main README): `read`, `write`, `browse`,
 `read-lids`, `type-of`, `type-info`, `symbols`, `read-tag`, `read-multi`, `write-multi`,
 `read-lids-multi`, `write-lids-multi` and `read-tags`. Both CLIs parse and run them in
 `LeanS7CommPlus.Cli`, on the library's `PlcSession` operations, which `TlsClient`

@@ -3,7 +3,7 @@ import LeanS7CommPlus.Multi
 /-!
 # The commands both command-line clients run
 
-`lean-s7commplus-cli` (plain and SessionKey sessions) and `lean-s7commplus-tls-cli` (TLS
+`s7commplus-lean-cli` (plain and SessionKey sessions) and `s7commplus-lean-tls-cli` (TLS
 sessions) differ only in how they open the session. Both parse the same commands
 (`parseCommand`) and the same batch limits (`parseLimits`), and run them on any
 `PlcSession` (`runCommand`), so each command prints the same thing over either
