@@ -19,6 +19,11 @@ controller or an attacker can send:
   operation of the client runs per request) sends the same, and a successful one moved the
   session by `Session.receive`, so only with a reply that answers the request.
 * `ClientIO.sendOnly_sends` — a credit update sends the prepared frame once, or nothing.
+* `ClientIO.renewal_sends`, `ClientIO.renewal_ok`, `ClientIO.acceptRenewal_ok` — a key
+  renewal sends the RenewSessionKey request sealed under the current keys once, and switches
+  to the new key only after the reply opened under the old key, answered the request and
+  was accepted (`Keyed.finishRenewal`).
+* `ClientIO.silent_awaitNotification` — waiting for a notification sends nothing.
 * `ClientIO.receiveMessage_complete` — a received message is complete (`fragmentsComplete`).
 
 What is not covered: `Transport.sendData` and `Transport.receiveData` themselves (the
@@ -332,6 +337,99 @@ theorem sendOnly_sends (client : Client) (request : Request) (refusal : String) 
   | some prepared =>
     obtain ⟨frame, header, sent, keyed⟩ := prepared
     rfl
+
+/-! ## Key renewal and waiting for notifications -/
+
+/-- Waiting for a notification sends nothing. -/
+theorem silent_awaitNotification (client : Client) : Silent (client.awaitNotificationW traceWire) := by
+  unfold Client.awaitNotificationW
+  refine silent_bind silent_receiveReply fun frame => ?_
+  cases sortIncoming client.keyed client.session.sequence frame with
+  | error message => exact silent_failW _
+  | ok incoming => cases incoming <;> exact silent_pure _
+
+/-- A renewal sends the RenewSessionKey request sealed under the current keys once
+    (`Session.sendKeyed`), whatever the controller answers, or nothing outside a SessionKey
+    session or a phase that allows it. -/
+theorem renewal_sends (client : Client) (family : KeyFamily) (newKey : ByteArray) (request : Request) (t : Trace) :
+    (after (client.sendRenewalW traceWire family newKey request t)).sent =
+      match client.keyed with
+      | some before =>
+        match client.session.sendKeyed before request with
+        | some (frame, _) => t.sent.push frame
+        | none => t.sent
+      | none => t.sent := by
+  unfold Client.sendRenewalW
+  cases hk : client.keyed with
+  | none => rfl
+  | some before =>
+    dsimp only
+    cases hs : client.session.sendKeyed before request with
+    | none => rfl
+    | some prepared =>
+      obtain ⟨frame, header, sent, keyed⟩ := prepared
+      dsimp only
+      show (after (EStateM.bind (traceWire.send frame) _ t)).sent = t.sent.push frame
+      simp only [EStateM.bind, traceWire, modify, modifyGet, MonadStateOf.modifyGet, EStateM.modifyGet]
+      exact silent_bind silent_receiveReply (fun _ => silent_pure _) _
+
+/-- A renewal the controller accepted switched the session key to `newKey`: the reply
+    opened under the old key, answered the request, and passed `Keyed.finishRenewal`. -/
+theorem acceptRenewal_ok {client next : Client} {family : KeyFamily} {newKey : ByteArray} {before keyed : Keyed}
+    {sent : Session} {request : Request} {header : RequestHeader} {replyFrame : ByteArray}
+    (h : client.acceptRenewal family newKey before keyed sent request header replyFrame = .ok next) :
+    ∃ reply payload renewed,
+      client.openReplyTo before request header.sequence replyFrame = .ok (reply, payload) ∧
+      sent.receive request header reply none = some next.session ∧
+      keyed.finishRenewal newKey replyFrame (responseIntegrity client.peer family FunctionCode.setVariable) =
+        some renewed ∧
+      next.keyed = some renewed ∧ renewed.sessionKey = newKey := by
+  unfold Client.acceptRenewal at h
+  cases ho : client.openReplyTo before request header.sequence replyFrame with
+  | error message => rw [ho] at h; cases h
+  | ok result =>
+    obtain ⟨reply, payload⟩ := result
+    rw [ho] at h
+    dsimp only at h
+    cases hr : sent.receive request header reply none with
+    | none => rw [hr] at h; cases h
+    | some session =>
+      cases hf : keyed.finishRenewal newKey replyFrame (responseIntegrity client.peer family FunctionCode.setVariable) with
+      | none => rw [hr, hf] at h; cases h
+      | some renewed =>
+        rw [hr, hf] at h
+        cases h
+        refine ⟨reply, payload, renewed, rfl, hr, rfl, rfl, ?_⟩
+        unfold Keyed.finishRenewal at hf
+        split at hf
+        · cases hf
+        · split at hf
+          · cases hf; rfl
+          · cases hf
+
+/-- A renewal that returns a renewed client sent the sealed request, and the client it
+    returns is `Client.acceptRenewal`'s for a received reply. -/
+theorem renewal_ok {client next : Client} {family : KeyFamily} {newKey : ByteArray} {request : Request}
+    {t t' : Trace} (h : client.sendRenewalW traceWire family newKey request t = .ok (.ok next) t') :
+    ∃ before frame header sent keyed replyFrame,
+      client.keyed = some before ∧
+      client.session.sendKeyed before request = some (frame, header, sent, keyed) ∧
+      client.acceptRenewal family newKey before keyed sent request header replyFrame = .ok next := by
+  unfold Client.sendRenewalW at h
+  cases hk : client.keyed with
+  | none => rw [hk] at h; exact absurd h failW_not_ok
+  | some before =>
+    rw [hk] at h
+    dsimp only at h
+    cases hs : client.session.sendKeyed before request with
+    | none => rw [hs] at h; exact absurd h failW_not_ok
+    | some prepared =>
+      obtain ⟨frame, header, sent, keyed⟩ := prepared
+      rw [hs] at h
+      obtain ⟨_, _, -, h⟩ := bind_ok h
+      obtain ⟨replyFrame, _, -, h⟩ := bind_ok h
+      obtain ⟨he, -⟩ := pure_ok h
+      exact ⟨before, frame, header, sent, keyed, replyFrame, rfl, hs, he⟩
 
 end ClientIO
 end LeanS7CommPlus

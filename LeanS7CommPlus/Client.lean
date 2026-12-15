@@ -455,6 +455,46 @@ def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := so
   Client.checkSetupReply setupReply
   pure { client with parameters := some { host, port, timeoutMs, mode := .plain } }
 
+/-- What the client makes of the reply to its RenewSessionKey request, sent sealed under the
+    keys `before` as `header` with the session `sent` and keys `keyed` after it: the reply
+    opened under the old key (`Client.openReplyTo`), answering the request
+    (`Session.receive`), and accepted (`Keyed.finishRenewal`), which switches to `newKey`. -/
+def Client.acceptRenewal (client : Client) (family : KeyFamily) (newKey : ByteArray) (before keyed : Keyed)
+    (sent : Session) (request : Request) (header : RequestHeader) (replyFrame : ByteArray) : Except String Client :=
+  match client.openReplyTo before request header.sequence replyFrame with
+  | .error message => .error s!"renewal reply: {message}"
+  | .ok (reply, _) =>
+    match sent.receive request header reply none,
+        keyed.finishRenewal newKey replyFrame (responseIntegrity client.peer family FunctionCode.setVariable) with
+    | some session, some renewed => .ok { client with session, keyed := some renewed }
+    | _, _ => .error "the controller did not accept the renewed SessionKey"
+
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- Send the RenewSessionKey request sealed under the current keys and read its reply over
+    `wire`: the renewed client, or why the controller did not take the new key (the caller
+    then closes the connection, as s7commplus does). -/
+def Client.sendRenewalW (wire : Wire m) (client : Client) (family : KeyFamily) (newKey : ByteArray)
+    (request : Request) : m (Except String Client) := do
+  let some before := client.keyed | failW "renewal needs a SessionKey session"
+  let some (frame, header, sent, keyed) := client.session.sendKeyed before request
+    | failW "renewal is not allowed in this phase"
+  wire.send frame
+  let replyFrame ← receiveReplyW wire
+  pure (client.acceptRenewal family newKey before keyed sent request header replyFrame)
+
+/-- Wait for the next frame when no request is outstanding over `wire`: a notification is
+    queued, a skippable SystemEvent or a late reply is passed over. -/
+def Client.awaitNotificationW (wire : Wire m) (client : Client) : m Client := do
+  let frame ← receiveReplyW wire
+  match sortIncoming client.keyed client.session.sequence frame with
+  | .ok (.notification message) => pure { client with notifications := queueNotification client.notifications message }
+  | .ok _ => pure client
+  | .error message => failW message
+
+end Wire
+
 /-- Draw the handshake's randomness and build the blob: key2 (unless given), key1, the
     IV, and the seed's blinding bytes and ladder input; drawn again in the negligible
     case that the ladder input gives the point at infinity. -/
@@ -645,24 +685,12 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
     throw <| IO.userError s!"renewal challenge of {challenge.size} bytes, expected 20"
   let (blob, newKey) ← drawBlob family publicKey challenge testKey2
   let securityKey := SecurityKey.ofKeys family publicKey newKey blob
-  let some before := client.keyed | throw <| IO.userError "renewal needs a SessionKey session"
   let request := Request.renewSessionKey securityKey.encode
-  let some (frame, header, sent, keyed) := client.session.sendKeyed before request
-    | throw <| IO.userError "renewal is not allowed in this phase"
-  Transport.sendData client.connection.socket frame client.timeoutMs
-  let replyFrame ← receiveReply client.connection client.timeoutMs
-  let (reply, _) ← match client.openReplyTo before request header.sequence replyFrame with
-    | .ok result => pure result
-    | .error message =>
-      Transport.disconnect client.connection client.timeoutMs
-      throw <| IO.userError s!"renewal reply: {message}; connection closed"
-  match sent.receive request header reply none,
-      keyed.finishRenewal newKey replyFrame
-        (responseIntegrity client.peer family FunctionCode.setVariable) with
-  | some session, some renewed => pure { client with session, keyed := some renewed }
-  | _, _ =>
+  match ← client.sendRenewalW client.ioWire family newKey request with
+  | .ok renewed => pure renewed
+  | .error message =>
     Transport.disconnect client.connection client.timeoutMs
-    throw <| IO.userError "the controller did not accept the renewed SessionKey; connection closed"
+    throw <| IO.userError s!"{message}; connection closed"
 
 def Client.qualifierForm (client : Client) : QualifierForm :=
   if client.keyed.isSome then .vlq else .fixed
@@ -796,12 +824,8 @@ def Client.sendCredit (client : Client) (subscriptionId : UInt32) (creditLimit :
 /-- Wait for the next frame when no request is outstanding: a notification is queued,
     a skippable SystemEvent or a late reply (such as one to a credit update) is passed
     over. -/
-def Client.awaitNotification (client : Client) : IO Client := do
-  let frame ← receiveReply client.connection client.timeoutMs
-  match sortIncoming client.keyed client.session.sequence frame with
-  | .ok (.notification message) => pure { client with notifications := queueNotification client.notifications message }
-  | .ok _ => pure client
-  | .error message => throw <| IO.userError message
+def Client.awaitNotification (client : Client) : IO Client :=
+  client.awaitNotificationW client.ioWire
 
 /-- Alarm notifications kept for `receiveAlarmNotification` (s7commplus keeps 100). -/
 def maxQueuedAlarmFrames : Nat := 100
