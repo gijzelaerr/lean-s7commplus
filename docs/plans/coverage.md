@@ -75,6 +75,11 @@ sent are the pure encoders' output in order (through `Session.send_spec` and
 error stops the operation without a further send, and that a batch's results are
 `readBatch_one_per_item`'s. Then the same for the `tls/` record framing. About 4 PRs.
 
+Status: the request path is done ([ClientIO](../../LeanS7CommPlus/ClientIO.lean)): every
+request goes through `Client.exchangeW`, which is proved to send the prepared frame once
+and to return only what `Client.acceptReply` makes of the reply to that request's
+sequence number. The operations on top of it and the connection setup are next.
+
 **Python and the ports.** Run `conformance.py check-python` in s7commplus-python's CI and
 pin the ports to the merged corpus; fuzz every decoder kind (frames, fragments, headers
 and requests are in the corpus but not the fuzzer); extend the corpus from decoders to

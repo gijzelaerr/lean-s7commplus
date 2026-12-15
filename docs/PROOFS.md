@@ -630,6 +630,22 @@ header and exactly the payload returned), `decodeReturnValue_canonical`,
 `decodeTrees_canonical` (consecutive EXPLORE trees, each well nested),
 `setVariableAccepted_spec` and `legitimationRefused_iff`.
 
+### The request path on the wire
+
+`Client.exchange`, which every request of the client goes through, is `Client.exchangeW`
+run on the client's socket; [ClientIO](../LeanS7CommPlus/ClientIO.lean) runs the same code
+on a recorded trace whose inbox is any list of data units, so the theorems hold for
+whatever a controller sends. `ClientIO.exchange_sends`: an exchange sends exactly the
+frame `Client.prepare` makes (`Session.send`, or `Session.sendKeyed` in a SessionKey
+session) once, whether it then succeeds or fails, and a request the session's phase does
+not allow sends nothing. `ClientIO.exchange_ok`: a successful exchange returns what
+`Client.acceptReply` makes of one received frame that `sortIncoming` classified as the
+reply to the request's sequence number and that does not start with a SystemEvent, with
+the session and keys `Client.prepare` gave. `ClientIO.receiveMessage_complete`: a
+received message is complete. The loops are bounded by fuel (`maxFragments` data units,
+`maxSystemEventsPerReply` SystemEvents, notifications and stale replies up to their
+limits).
+
 ### Session payloads, characterised
 
 Plan phase 8d. `decodeSecurityKey_canonical`: an
@@ -846,5 +862,7 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   is constant-time. Only output sizes are proved.
 - Tag-name resolution (`LeanS7CommPlus.Symbols`) is tested against s7commplus's browse()
   on three CPUs, not proved.
-- The IO code of the clients (`Client`, the `tls/` package) and the CLI are not proved;
-  they read controller bytes only through the pure decoders above.
+- The IO code of the clients is proved only for the request path every request takes
+  (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`); the operations built on it, the
+  connection setup, the `tls/` package and the CLI are not, and read controller bytes
+  only through the pure decoders above. The sockets themselves are trusted.

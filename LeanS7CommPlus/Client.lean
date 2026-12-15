@@ -154,18 +154,58 @@ def connectTransport (host : String) (port : UInt16) (timeoutMs : Option Nat) :
 /-- The most bytes of one reassembled reply, as in the Python client. -/
 def maxReplyBytes : Nat := 16 * 1024 * 1024
 
+/-! ## The wire
+
+The request path is written once over any monad that can raise an `IO.Error`, against a
+`Wire`: a way to send a frame and to receive one ISO data unit. The client runs it in `IO`
+on its socket (`Client.ioWire`); `ClientIO.lean` runs it on a recorded trace and proves
+what it sends. -/
+
+/-- Sending a frame and receiving one ISO data unit. -/
+structure Wire (m : Type → Type) where
+  send : ByteArray → m Unit
+  receiveUnit : m ByteArray
+
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- Raise a user error in the wire's monad. -/
+def failW (message : String) : m α := throw (IO.userError message)
+
+/-- `orFail` in the wire's monad. -/
+def orFailW [Repr ε] (label : String) (result : Except ε α) : m α :=
+  match result with
+  | .ok value => pure value
+  | .error error => failW s!"{label}: {reprStr error}"
+
+/-- `orFailText` in the wire's monad. -/
+def orFailTextW (result : Except String α) : m α :=
+  match result with
+  | .ok value => pure value
+  | .error message => failW message
+
+/-- The rest of `receiveMessageW`: `units` data units are in `buffer`; at most `fuel` more
+    rounds. -/
+def receiveMoreW (wire : Wire m) (units : Nat) (buffer : ByteArray) : Nat → m ByteArray
+  | 0 =>
+    if fragmentsComplete buffer then pure buffer
+    else failW s!"reply exceeds {maxFragments} fragments or {maxReplyBytes} bytes"
+  | fuel + 1 =>
+    if fragmentsComplete buffer then pure buffer
+    else if units ≥ maxFragments || buffer.size > maxReplyBytes then
+      failW s!"reply exceeds {maxFragments} fragments or {maxReplyBytes} bytes"
+    else do
+      let unit ← wire.receiveUnit
+      receiveMoreW wire (units + 1) (buffer ++ unit) fuel
+
 /-- Receive ISO data units until they hold a whole, possibly fragmented, message,
-    starting from the bytes in `start` if there are any. -/
-def receiveMessage (connection : Transport.Connection) (timeoutMs : Option Nat)
-    (start : ByteArray := ByteArray.empty) : IO ByteArray := do
-  let mut buffer ← if start.isEmpty then Transport.receiveData connection.socket timeoutMs else pure start
-  let mut units := 1
-  while !fragmentsComplete buffer do
-    if units ≥ maxFragments || buffer.size > maxReplyBytes then
-      throw <| IO.userError s!"reply exceeds {maxFragments} fragments or {maxReplyBytes} bytes"
-    buffer := buffer ++ (← Transport.receiveData connection.socket timeoutMs)
-    units := units + 1
-  pure buffer
+    starting from the bytes in `start` if there are any; at most `maxFragments` units
+    and `maxReplyBytes` bytes. -/
+def receiveMessageW (wire : Wire m) (start : ByteArray := ByteArray.empty) : m ByteArray :=
+  (if start.isEmpty then wire.receiveUnit else pure start) >>= fun buffer =>
+    receiveMoreW wire 1 buffer maxFragments
+
+end Wire
 
 /-- The payload of a SystemEvent frame (version `0xfe`), if `frame` is one. -/
 def systemEventPayload? (frame : ByteArray) : Option ByteArray :=
@@ -186,22 +226,6 @@ def afterSystemEvent (frame : ByteArray) : ByteArray :=
 /-- How many skippable SystemEvents one wait for a reply passes over, as in s7commplus. -/
 def maxSystemEventsPerReply : Nat := 16
 
-/-- Receive the reply to a request, passing over skippable SystemEvents
-    (`systemEventSkippable`); any other SystemEvent ends the exchange with an error. -/
-def receiveReply (connection : Transport.Connection) (timeoutMs : Option Nat) : IO ByteArray := do
-  let mut frame ← receiveMessage connection timeoutMs
-  for _ in [0:maxSystemEventsPerReply] do
-    match systemEventPayload? frame with
-    | none => return frame
-    | some payload =>
-      if systemEventSkippable payload then
-        frame ← receiveMessage connection timeoutMs (afterSystemEvent frame)
-      else
-        throw <| IO.userError s!"the controller sent a SystemEvent instead of a reply ({payload.size} bytes: {payload.toList})"
-  if (systemEventPayload? frame).isSome then
-    throw <| IO.userError s!"more than {maxSystemEventsPerReply} SystemEvents before the reply"
-  pure frame
-
 /-- How many notifications wait for the subscriptions at most (s7commplus
     `_MAX_QUEUED_NOTIFICATION_FRAMES`); the oldest goes first. -/
 def maxQueuedNotifications : Nat := 1000
@@ -213,24 +237,55 @@ def maxStaleReplies : Nat := 16
 def queueNotification (queue : Array ByteArray) (message : ByteArray) : Array ByteArray :=
   if queue.size ≥ maxQueuedNotifications then (queue.extract 1 queue.size).push message else queue.push message
 
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- The rest of `receiveReplyW`: pass over at most `fuel` more skippable SystemEvents. -/
+def skipSystemEventsW (wire : Wire m) (frame : ByteArray) : Nat → m ByteArray
+  | 0 =>
+    if (systemEventPayload? frame).isSome then
+      failW s!"more than {maxSystemEventsPerReply} SystemEvents before the reply"
+    else pure frame
+  | fuel + 1 =>
+    match systemEventPayload? frame with
+    | none => pure frame
+    | some payload =>
+      if systemEventSkippable payload then do
+        let next ← receiveMessageW wire (afterSystemEvent frame)
+        skipSystemEventsW wire next fuel
+      else
+        failW s!"the controller sent a SystemEvent instead of a reply ({payload.size} bytes: {payload.toList})"
+
+/-- Receive the reply to a request, passing over skippable SystemEvents
+    (`systemEventSkippable`); any other SystemEvent ends the exchange with an error. -/
+def receiveReplyW (wire : Wire m) : m ByteArray := do
+  let frame ← receiveMessageW wire
+  skipSystemEventsW wire frame maxSystemEventsPerReply
+
+/-- The rest of `receiveSortedW`: `stale` stale replies passed over so far, at most `fuel`
+    more frames. -/
+def sortRepliesW (wire : Wire m) (keyed : Option Keyed) (expected : UInt16) :
+    Array ByteArray → Nat → Nat → m (ByteArray × Array ByteArray)
+  | _, _, 0 => failW "too many frames before the reply"
+  | queue, stale, fuel + 1 => do
+    let frame ← receiveReplyW wire
+    match sortIncoming keyed expected frame with
+    | .error message => failW message
+    | .ok .reply => pure (frame, queue)
+    | .ok (.notification message) => sortRepliesW wire keyed expected (queueNotification queue message) stale fuel
+    | .ok .stale =>
+      if stale + 1 > maxStaleReplies then
+        failW s!"more than {maxStaleReplies} stale replies while waiting for sequence {expected}"
+      else sortRepliesW wire keyed expected queue (stale + 1) fuel
+
 /-- Receive the reply with sequence number `expected` (keyed with `keyed` in a SessionKey
     session), queueing the notifications that arrive before it and skipping stale replies
     (`sortIncoming`). -/
-def receiveSorted (connection : Transport.Connection) (timeoutMs : Option Nat) (keyed : Option Keyed)
-    (expected : UInt16) (queue : Array ByteArray) : IO (ByteArray × Array ByteArray) := do
-  let mut queue := queue
-  let mut stale := 0
-  for _ in [0:maxQueuedNotifications + maxStaleReplies + 1] do
-    let frame ← receiveReply connection timeoutMs
-    match sortIncoming keyed expected frame with
-    | .error message => throw <| IO.userError message
-    | .ok .reply => return (frame, queue)
-    | .ok (.notification message) => queue := queueNotification queue message
-    | .ok .stale =>
-      stale := stale + 1
-      if stale > maxStaleReplies then
-        throw <| IO.userError s!"more than {maxStaleReplies} stale replies while waiting for sequence {expected}"
-  throw <| IO.userError "too many frames before the reply"
+def receiveSortedW (wire : Wire m) (keyed : Option Keyed) (expected : UInt16) (queue : Array ByteArray) :
+    m (ByteArray × Array ByteArray) :=
+  sortRepliesW wire keyed expected queue 0 (maxQueuedNotifications + maxStaleReplies + 1)
+
+end Wire
 
 /-- The IntegrityId this session expects in the reply to `request`, sent with sequence
     number `sequence` while the counters were those of `keyed` (`replyIntegrityId`), from a
@@ -249,34 +304,64 @@ def Client.openReplyTo (client : Client) (keyed : Keyed) (request : Request) (se
   keyed.openReplyTo request (client.expectedReplyId keyed request sequence) reply client.peer
     ((client.keyOwner.map Prod.fst).getD .s71200)
 
-private def orFailText (result : Except String α) : IO α :=
-  match result with
-  | .ok value => pure value
-  | .error message => throw <| IO.userError message
+/-- The frame a request is sent as, its header, the session after it and the keys after
+    it: `Session.send`, or `Session.sendKeyed` in a SessionKey session. `none` for a request
+    the session's phase does not allow. -/
+def Client.prepare (client : Client) (request : Request) :
+    Option (ByteArray × RequestHeader × Session × Option Keyed) :=
+  match client.keyed with
+  | none => (client.session.send request).map fun (frame, header, sent) => (frame, header, sent, none)
+  | some keyed =>
+    (client.session.sendKeyed keyed request).map fun (frame, header, sent, keyed) => (frame, header, sent, some keyed)
 
-/-- Send a request and receive its reply: the reply header and the payload after it.
-    In a keyed session the request is sealed, and the reply checked under the key and
-    for the IntegrityId its request expects (`Client.openReplyTo`). -/
-def Client.exchange (client : Client) (request : Request) :
-    IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed × Array ByteArray) := do
-  let (frame, header, sent, keyed) ← match client.keyed with
-    | none =>
-      match client.session.send request with
-      | some (frame, header, sent) => pure (frame, header, sent, none)
-      | none => throw <| IO.userError s!"request {request.function} is not allowed in phase {repr client.session.phase}"
-    | some keyed =>
-      match client.session.sendKeyed keyed request with
-      | some (frame, header, sent, keyed) => pure (frame, header, sent, some keyed)
-      | none => throw <| IO.userError s!"request {request.function} is not allowed in phase {repr client.session.phase}"
-  Transport.sendData client.connection.socket frame client.timeoutMs
-  let (replyFrame, notifications) ← receiveSorted client.connection client.timeoutMs keyed header.sequence
-    client.notifications
-  let replyFrame ← orFail "SystemEvent between reply fragments" (dropSystemEvents replyFrame)
-  let (reply, payload) ← match client.keyed with
-    | none => orFail "reply header" (splitResponse (← orFail "reply frame" (reassemble replyFrame)).2)
-    | some before =>
-      orFailText (client.openReplyTo before request header.sequence replyFrame)
+/-- The reply header and payload of a received reply frame: SystemEvents between its
+    fragments dropped, then reassembled and split, or in a SessionKey session opened under
+    the key and checked for the IntegrityId the request expects (`Client.openReplyTo`). -/
+def Client.acceptReply (client : Client) (request : Request) (header : RequestHeader) (replyFrame : ByteArray) :
+    Except String (ResponseHeader × ByteArray) := do
+  let replyFrame ← (dropSystemEvents replyFrame).mapError fun error => s!"SystemEvent between reply fragments: {reprStr error}"
+  match client.keyed with
+  | none =>
+    let (_, message) ← (reassemble replyFrame).mapError fun error => s!"reply frame: {reprStr error}"
+    (splitResponse message).mapError fun error => s!"reply header: {reprStr error}"
+  | some before => client.openReplyTo before request header.sequence replyFrame
+
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- Send a request and receive its reply over `wire`: the reply header and the payload
+    after it (`Client.prepare`, `receiveSortedW`, `Client.acceptReply`). -/
+def Client.exchangeW (wire : Wire m) (client : Client) (request : Request) :
+    m (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed × Array ByteArray) := do
+  let some (frame, header, sent, keyed) := client.prepare request
+    | failW s!"request {request.function} is not allowed in phase {repr client.session.phase}"
+  wire.send frame
+  let (replyFrame, notifications) ← receiveSortedW wire keyed header.sequence client.notifications
+  let (reply, payload) ← orFailTextW (client.acceptReply request header replyFrame)
   pure (reply, payload, header, sent, keyed, notifications)
+
+end Wire
+
+/-- The client's socket as a `Wire`. -/
+def Client.ioWire (client : Client) : Wire IO where
+  send frame := Transport.sendData client.connection.socket frame client.timeoutMs
+  receiveUnit := Transport.receiveData client.connection.socket client.timeoutMs
+
+/-- Receive ISO data units until they hold a whole message (`receiveMessageW`). -/
+def receiveMessage (connection : Transport.Connection) (timeoutMs : Option Nat)
+    (start : ByteArray := ByteArray.empty) : IO ByteArray :=
+  receiveMessageW ⟨fun frame => Transport.sendData connection.socket frame timeoutMs,
+    Transport.receiveData connection.socket timeoutMs⟩ start
+
+/-- Receive the reply to a request (`receiveReplyW`). -/
+def receiveReply (connection : Transport.Connection) (timeoutMs : Option Nat) : IO ByteArray :=
+  receiveReplyW ⟨fun frame => Transport.sendData connection.socket frame timeoutMs,
+    Transport.receiveData connection.socket timeoutMs⟩
+
+/-- Send a request and receive its reply on the client's socket (`Client.exchangeW`). -/
+def Client.exchange (client : Client) (request : Request) :
+    IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed × Array ByteArray) :=
+  client.exchangeW client.ioWire request
 
 /-- Run one request through the session state machine. -/
 def Client.step (client : Client) (request : Request) (sessionId : ByteArray → Option UInt32 := fun _ => none) :

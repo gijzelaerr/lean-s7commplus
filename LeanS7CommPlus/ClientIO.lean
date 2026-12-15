@@ -1,0 +1,277 @@
+import LeanS7CommPlus.Client
+
+/-!
+# What the client's request path does on the wire
+
+`Client.exchange` runs `Client.exchangeW` on the client's socket. Here the same code runs
+on a recorded trace (`TraceM`): the frames sent so far, and the ISO data units the
+controller will deliver. The theorems hold for every inbox, so for every reply a
+controller or an attacker can send:
+
+* `ClientIO.exchange_sends` — an exchange sends exactly the frame `Client.prepare` makes
+  (the frame `Session.send` or `Session.sendKeyed` encodes) once, whether it then succeeds
+  or fails; a request the session's phase does not allow sends nothing.
+* `ClientIO.exchange_ok` — when an exchange succeeds, its reply header and payload are
+  what `Client.acceptReply` makes of one received frame, which `sortIncoming` classified as
+  the reply to the request's sequence number (so a stale reply or a notification is never
+  taken for it) and which holds no SystemEvent at its start.
+* `ClientIO.receiveMessage_complete` — a received message is complete (`fragmentsComplete`).
+
+What is not covered: `Transport.sendData` and `Transport.receiveData` themselves (the
+sockets), and the IO operations that do not go through `Client.exchange`.
+-/
+
+namespace LeanS7CommPlus
+namespace ClientIO
+
+open LeanS7
+
+/-- The frames sent so far, and the data units still to be received. -/
+structure Trace where
+  sent : Array ByteArray
+  inbox : List ByteArray
+
+/-- The request path run on a trace. -/
+abbrev TraceM := EStateM IO.Error Trace
+
+/-- A wire on a trace: sending records the frame, receiving takes the next unit of the
+    inbox (and fails like a closed socket when there is none). -/
+def traceWire : Wire TraceM where
+  send frame := modify fun t => { t with sent := t.sent.push frame }
+  receiveUnit := fun t =>
+    match t.inbox with
+    | [] => .error (IO.userError "connection closed") t
+    | unit :: rest => .ok unit { t with inbox := rest }
+
+/-- The trace after a run, whether it succeeded or failed. -/
+def after : EStateM.Result IO.Error Trace α → Trace
+  | .ok _ t => t
+  | .error _ t => t
+
+/-- A computation that sends nothing. -/
+def Silent (x : TraceM α) : Prop := ∀ t, (after (x t)).sent = t.sent
+
+theorem silent_pure (a : α) : Silent (pure a : TraceM α) := fun _ => rfl
+
+theorem silent_throw (e : IO.Error) : Silent (throw e : TraceM α) := fun _ => rfl
+
+theorem silent_failW (message : String) : Silent (failW message : TraceM α) := fun _ => rfl
+
+theorem silent_bind {x : TraceM α} {f : α → TraceM β} (hx : Silent x) (hf : ∀ a, Silent (f a)) :
+    Silent (x >>= f) := by
+  intro t
+  show (after (EStateM.bind x f t)).sent = t.sent
+  unfold EStateM.bind
+  have := hx t
+  cases h : x t with
+  | ok a t' => simp only [h, after] at this ⊢; exact (hf a t').trans this
+  | error e t' => simp only [h, after] at this ⊢; exact this
+
+theorem silent_receiveUnit : Silent traceWire.receiveUnit := by
+  intro t
+  show (after (match t.inbox with
+    | [] => .error (IO.userError "connection closed") t
+    | unit :: rest => .ok unit { t with inbox := rest })).sent = t.sent
+  cases t.inbox <;> rfl
+
+theorem silent_receiveMore (units : Nat) (buffer : ByteArray) (fuel : Nat) :
+    Silent (receiveMoreW traceWire units buffer fuel) := by
+  induction fuel generalizing units buffer with
+  | zero => simp only [receiveMoreW]; split <;> first | exact silent_pure _ | exact silent_failW _
+  | succ fuel ih =>
+    simp only [receiveMoreW]
+    split
+    · exact silent_pure _
+    · split
+      · exact silent_failW _
+      · exact silent_bind silent_receiveUnit fun _ => ih _ _
+
+theorem silent_receiveMessage (start : ByteArray) : Silent (receiveMessageW traceWire start) := by
+  unfold receiveMessageW
+  refine silent_bind ?_ fun _ => silent_receiveMore _ _ _
+  split
+  · exact silent_receiveUnit
+  · exact silent_pure _
+
+theorem silent_skipSystemEvents (frame : ByteArray) (fuel : Nat) :
+    Silent (skipSystemEventsW traceWire frame fuel) := by
+  induction fuel generalizing frame with
+  | zero => simp only [skipSystemEventsW]; split <;> first | exact silent_pure _ | exact silent_failW _
+  | succ fuel ih =>
+    simp only [skipSystemEventsW]
+    split
+    · exact silent_pure _
+    · split
+      · exact silent_bind (silent_receiveMessage _) fun _ => ih _
+      · exact silent_failW _
+
+theorem silent_receiveReply : Silent (receiveReplyW traceWire) :=
+  silent_bind (silent_receiveMessage _) fun _ => silent_skipSystemEvents _ _
+
+theorem silent_sortReplies (keyed : Option Keyed) (expected : UInt16) (queue : Array ByteArray)
+    (stale fuel : Nat) : Silent (sortRepliesW traceWire keyed expected queue stale fuel) := by
+  induction fuel generalizing queue stale with
+  | zero => exact silent_failW _
+  | succ fuel ih =>
+    simp only [sortRepliesW]
+    refine silent_bind silent_receiveReply fun frame => ?_
+    split
+    · exact silent_failW _
+    · exact silent_pure _
+    · exact ih _ _
+    · split
+      · exact silent_failW _
+      · exact ih _ _
+
+theorem silent_orFailText (result : Except String α) : Silent (orFailTextW result : TraceM α) := by
+  unfold orFailTextW; split
+  · exact silent_pure _
+  · exact silent_failW _
+
+/-- An exchange sends exactly the frame `Client.prepare` makes, once, whatever the
+    controller answers; a request the session's phase does not allow sends nothing. -/
+theorem exchange_sends (client : Client) (request : Request) (t : Trace) :
+    (after (client.exchangeW traceWire request t)).sent =
+      match client.prepare request with
+      | some (frame, _) => t.sent.push frame
+      | none => t.sent := by
+  unfold Client.exchangeW
+  cases h : client.prepare request with
+  | none => rfl
+  | some prepared =>
+    obtain ⟨frame, header, sent, keyed⟩ := prepared
+    show (after (EStateM.bind (traceWire.send frame) _ t)).sent = t.sent.push frame
+    simp only [EStateM.bind, traceWire, modify, modifyGet, MonadStateOf.modifyGet, EStateM.modifyGet]
+    exact silent_bind (silent_sortReplies _ _ _ _ _) (fun _ =>
+      silent_bind (silent_orFailText _) fun _ => silent_pure _) _
+
+/-! ## What a successful run returns -/
+
+theorem bind_ok {x : TraceM α} {f : α → TraceM β} {t t' : Trace} {b : β}
+    (h : (x >>= f) t = .ok b t') : ∃ a t₁, x t = .ok a t₁ ∧ f a t₁ = .ok b t' := by
+  change EStateM.bind x f t = _ at h
+  unfold EStateM.bind at h
+  cases hx : x t with
+  | ok a t₁ => rw [hx] at h; exact ⟨a, t₁, rfl, h⟩
+  | error e t₁ => rw [hx] at h; cases h
+
+theorem failW_not_ok {message : String} {t t' : Trace} {b : α} :
+    (failW message : TraceM α) t ≠ .ok b t' := fun h => by cases h
+
+theorem pure_ok {a b : α} {t t' : Trace} (h : (pure a : TraceM α) t = .ok b t') : a = b ∧ t = t' := by
+  cases h; exact ⟨rfl, rfl⟩
+
+/-- A received message is complete. -/
+theorem receiveMore_complete {units : Nat} {buffer : ByteArray} {fuel : Nat} {t t' : Trace} {message : ByteArray}
+    (h : receiveMoreW traceWire units buffer fuel t = .ok message t') : fragmentsComplete message = true := by
+  induction fuel generalizing units buffer t with
+  | zero =>
+    simp only [receiveMoreW] at h
+    split at h
+    · obtain ⟨rfl, -⟩ := pure_ok h; assumption
+    · exact absurd h failW_not_ok
+  | succ fuel ih =>
+    simp only [receiveMoreW] at h
+    split at h
+    · obtain ⟨rfl, -⟩ := pure_ok h; assumption
+    · split at h
+      · exact absurd h failW_not_ok
+      · obtain ⟨_, _, -, h⟩ := bind_ok h; exact ih h
+
+theorem receiveMessage_complete {start : ByteArray} {t t' : Trace} {message : ByteArray}
+    (h : receiveMessageW traceWire start t = .ok message t') : fragmentsComplete message = true := by
+  unfold receiveMessageW at h
+  obtain ⟨_, _, -, h⟩ := bind_ok h
+  exact receiveMore_complete h
+
+/-- A reply never starts with a SystemEvent. -/
+theorem skipSystemEvents_none {frame : ByteArray} {fuel : Nat} {t t' : Trace} {reply : ByteArray}
+    (h : skipSystemEventsW traceWire frame fuel t = .ok reply t') : systemEventPayload? reply = none := by
+  induction fuel generalizing frame t with
+  | zero =>
+    simp only [skipSystemEventsW] at h
+    split at h
+    · exact absurd h failW_not_ok
+    · obtain ⟨rfl, -⟩ := pure_ok h
+      cases hp : systemEventPayload? frame with
+      | none => rfl
+      | some _ => simp [hp] at *
+  | succ fuel ih =>
+    simp only [skipSystemEventsW] at h
+    cases hp : systemEventPayload? frame with
+    | none => rw [hp] at h; obtain ⟨rfl, -⟩ := pure_ok h; exact hp
+    | some payload =>
+      rw [hp] at h
+      by_cases hs : systemEventSkippable payload = true
+      · dsimp only at h; rw [if_pos hs] at h; obtain ⟨_, _, -, h⟩ := bind_ok h; exact ih h
+      · dsimp only at h; rw [if_neg hs] at h; exact absurd h failW_not_ok
+
+theorem receiveReply_none {t t' : Trace} {reply : ByteArray}
+    (h : receiveReplyW traceWire t = .ok reply t') : systemEventPayload? reply = none := by
+  unfold receiveReplyW at h
+  obtain ⟨_, _, -, h⟩ := bind_ok h
+  exact skipSystemEvents_none h
+
+/-- The frame `receiveSortedW` returns is the reply to `expected`. -/
+theorem sortReplies_reply {keyed : Option Keyed} {expected : UInt16} {queue : Array ByteArray}
+    {stale fuel : Nat} {t t' : Trace} {frame : ByteArray} {queued : Array ByteArray}
+    (h : sortRepliesW traceWire keyed expected queue stale fuel t = .ok (frame, queued) t') :
+    sortIncoming keyed expected frame = .ok .reply ∧ systemEventPayload? frame = none := by
+  induction fuel generalizing queue stale t with
+  | zero => exact absurd h failW_not_ok
+  | succ fuel ih =>
+    simp only [sortRepliesW] at h
+    obtain ⟨received, t₁, hr, h⟩ := bind_ok h
+    cases hs : sortIncoming keyed expected received with
+    | error message => rw [hs] at h; exact absurd h failW_not_ok
+    | ok incoming =>
+      rw [hs] at h
+      cases incoming with
+      | reply =>
+        obtain ⟨he, -⟩ := pure_ok h
+        cases he
+        exact ⟨hs, receiveReply_none hr⟩
+      | notification message => exact ih h
+      | stale =>
+        by_cases hm : stale + 1 > maxStaleReplies
+        · rw [if_pos hm] at h; exact absurd h failW_not_ok
+        · rw [if_neg hm] at h; exact ih h
+
+theorem receiveSorted_reply {keyed : Option Keyed} {expected : UInt16} {queue : Array ByteArray}
+    {t t' : Trace} {frame : ByteArray} {queued : Array ByteArray}
+    (h : receiveSortedW traceWire keyed expected queue t = .ok (frame, queued) t') :
+    sortIncoming keyed expected frame = .ok .reply ∧ systemEventPayload? frame = none :=
+  sortReplies_reply h
+
+/-- When an exchange succeeds, its reply header and payload are what `Client.acceptReply`
+    makes of one received frame that `sortIncoming` classified as the reply to the
+    request's sequence number, with the keys `Client.prepare` gave. -/
+theorem exchange_ok {client : Client} {request : Request} {t t' : Trace}
+    {reply : ResponseHeader} {payload : ByteArray} {header : RequestHeader} {sent : Session}
+    {keyed : Option Keyed} {notifications : Array ByteArray}
+    (h : client.exchangeW traceWire request t = .ok (reply, payload, header, sent, keyed, notifications) t') :
+    ∃ frame replyFrame,
+      client.prepare request = some (frame, header, sent, keyed) ∧
+      sortIncoming keyed header.sequence replyFrame = .ok .reply ∧
+      systemEventPayload? replyFrame = none ∧
+      client.acceptReply request header replyFrame = .ok (reply, payload) := by
+  unfold Client.exchangeW at h
+  cases hp : client.prepare request with
+  | none => rw [hp] at h; exact absurd h failW_not_ok
+  | some prepared =>
+    obtain ⟨frame, header', sent', keyed'⟩ := prepared
+    rw [hp] at h
+    obtain ⟨_, _, -, h⟩ := bind_ok h
+    obtain ⟨⟨replyFrame, queued⟩, _, hs, h⟩ := bind_ok h
+    obtain ⟨⟨reply', payload'⟩, _, ha, h⟩ := bind_ok h
+    obtain ⟨he, -⟩ := pure_ok h
+    cases he
+    obtain ⟨hsort, hnone⟩ := receiveSorted_reply hs
+    refine ⟨frame, replyFrame, rfl, hsort, hnone, ?_⟩
+    unfold orFailTextW at ha
+    cases hv : client.acceptReply request header replyFrame with
+    | ok value => rw [hv] at ha; obtain ⟨rfl, -⟩ := pure_ok ha; rfl
+    | error message => rw [hv] at ha; exact absurd ha failW_not_ok
+
+end ClientIO
+end LeanS7CommPlus
