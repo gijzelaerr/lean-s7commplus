@@ -166,6 +166,16 @@ SessionKey, then resets every request after setup, whatever framing variant s7co
 tries; the Lean client behaves the same way only if it builds the same frames. The next
 step needs a capture of TIA Portal talking to that CPU.
 
+## Concurrency and time (TLA+)
+
+Behaviour with several tasks, frames in flight or sessions that come back is modelled in
+TLA+ ([tla/](../tla/README.md)) and checked by TLC in CI: the asyncio client's request
+lock and auto-reconnect, key renewal with notifications in flight, resubscribe across
+reconnects, the sequence-number wrap and the session lifecycle. These are models of the
+design, not of the code: trace validation against s7commplus-python's tests is still to
+come. The models found two s7commplus bugs (a queued notification refused after a
+renewal, and a pending subscription forgotten), fixed in gijzelaerr/s7commplus-python#317.
+
 ## What is outside this contract
 
 Python parity other than symbolic access (see the scope list above) waits for an owner
