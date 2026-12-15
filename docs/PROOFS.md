@@ -649,7 +649,11 @@ nothing. `ClientIO.renewal_sends`, `ClientIO.renewal_ok` and `ClientIO.acceptRen
 SessionKey renewal sends the RenewSessionKey request sealed under the current keys once, and
 the client switches to the new key only when the reply opened under the old key, answered
 the request and passed `Keyed.finishRenewal`; otherwise the connection is closed.
-`ClientIO.silent_awaitNotification`: waiting for a notification sends nothing.
+`ClientIO.silent_awaitNotification`: waiting for a notification sends nothing. `ClientIO.openPlain_ok`:
+opening a plain V1 session sends exactly the CreateObject request, then the SetupSession
+request with the ServerSessionVersion of an accepted CreateObject reply
+(`acceptCreateObject`), and succeeds only when the SetupSession reply is accepted
+(`setupReplyAccepted`).
 `ClientIO.receiveMessage_complete`: a
 received message is complete. The loops are bounded by fuel (`maxFragments` data units,
 `maxSystemEventsPerReply` SystemEvents, notifications and stale replies up to their

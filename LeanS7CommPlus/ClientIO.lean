@@ -24,6 +24,8 @@ controller or an attacker can send:
   to the new key only after the reply opened under the old key, answered the request and
   was accepted (`Keyed.finishRenewal`).
 * `ClientIO.silent_awaitNotification` — waiting for a notification sends nothing.
+* `ClientIO.openPlain_ok` — opening a plain session sends exactly the CreateObject and
+  SetupSession requests, and succeeds only on accepted replies.
 * `ClientIO.receiveMessage_complete` — a received message is complete (`fragmentsComplete`).
 
 What is not covered: `Transport.sendData` and `Transport.receiveData` themselves (the
@@ -430,6 +432,63 @@ theorem renewal_ok {client next : Client} {family : KeyFamily} {newKey : ByteArr
       obtain ⟨replyFrame, _, -, h⟩ := bind_ok h
       obtain ⟨he, -⟩ := pure_ok h
       exact ⟨before, frame, header, sent, keyed, replyFrame, rfl, hs, he⟩
+
+/-! ## Opening a plain session -/
+
+theorem silent_ok {x : TraceM α} (hx : Silent x) {t t' : Trace} {a : α} (h : x t = .ok a t') : t'.sent = t.sent := by
+  have := hx t; rw [h] at this; exact this
+
+/-- A successful step appended exactly its prepared frame to what was sent. -/
+theorem step_ok_sent {client next : Client} {request : Request} {sessionId : ByteArray → Option UInt32}
+    {t t' : Trace} {payload : ByteArray}
+    (h : client.stepW traceWire request sessionId t = .ok (next, payload) t') :
+    ∃ frame rest, client.prepare request = some (frame, rest) ∧ t'.sent = t.sent.push frame := by
+  obtain ⟨frame, _, _, header, sent, hp, -⟩ := step_ok h
+  have hs := step_sends client request sessionId t
+  rw [h, hp] at hs
+  exact ⟨frame, _, hp, hs⟩
+
+/-- Opening a plain session sends exactly two frames: the CreateObject request the client
+    prepares on the fresh connection, then the SetupSession request with the
+    ServerSessionVersion of an accepted CreateObject reply, prepared on the session that
+    reply opened; and it succeeds only when the SetupSession reply is accepted. -/
+theorem openPlain_ok {client next : Client} {t t' : Trace}
+    (h : client.openPlainW traceWire t = .ok next t') :
+    ∃ (created : Client) (payload : ByteArray) (reply : CreateObjectReply) (setupReply createFrame setupFrame : ByteArray)
+      (rest₁ rest₂ : RequestHeader × Session × Option Keyed),
+      client.prepare .createObject = some (createFrame, rest₁) ∧
+      acceptCreateObject payload = .ok reply ∧
+      created.prepare (.setupSession reply.serverSessionVersion) = some (setupFrame, rest₂) ∧
+      setupReplyAccepted setupReply = .ok () ∧
+      t'.sent = (t.sent.push createFrame).push setupFrame := by
+  unfold Client.openPlainW Client.createW at h
+  obtain ⟨⟨created₀, reply⟩, t₁, hc, h⟩ := bind_ok h
+  obtain ⟨⟨stepped, payload⟩, t₀, hs₀, hc⟩ := bind_ok hc
+  obtain ⟨reply', t₀', hr, hc⟩ := bind_ok hc
+  obtain ⟨he, ht₀⟩ := pure_ok hc
+  have hreply : reply' = reply := congrArg Prod.snd he
+  obtain ⟨⟨created, setupReply⟩, t₂, hs₁, h⟩ := bind_ok h
+  obtain ⟨_, t₃, ha, h⟩ := bind_ok h
+  obtain ⟨-, ht₃⟩ := pure_ok h
+  cases ht₃
+  obtain ⟨createFrame, rest₁, hp₁, hsent₁⟩ := step_ok_sent hs₀
+  obtain ⟨setupFrame, rest₂, hp₂, hsent₂⟩ := step_ok_sent hs₁
+  have hr' : acceptCreateObject payload = .ok reply' := by
+    unfold orFailTextW at hr
+    cases hv : acceptCreateObject payload with
+    | ok value => rw [hv] at hr; obtain ⟨rfl, -⟩ := pure_ok hr; rfl
+    | error message => rw [hv] at hr; exact absurd hr failW_not_ok
+  have hrt : t₀'.sent = t₀.sent := silent_ok (silent_orFailText _) hr
+  have ha' : setupReplyAccepted setupReply = .ok () := by
+    unfold orFailTextW at ha
+    cases hv : setupReplyAccepted setupReply with
+    | ok value => rfl
+    | error message => rw [hv] at ha; exact absurd ha failW_not_ok
+  have hat : t'.sent = t₂.sent := silent_ok (silent_orFailText _) ha
+  rw [hreply] at hr'
+  refine ⟨created₀, payload, reply, setupReply, createFrame, setupFrame,
+    rest₁, rest₂, hp₁, hr', hp₂, ha', ?_⟩
+  rw [hat, hsent₂, ← ht₀, hrt, hsent₁]
 
 end ClientIO
 end LeanS7CommPlus
