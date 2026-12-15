@@ -56,7 +56,7 @@ and block upload and download (not implemented in Python either).
 | --- | --- | --- | --- |
 | `write_tag`, `write_value` typed forms | The caller passes the PValue type | The datatype to PValue table; the chosen form encodes the software datatype | 1 PR |
 | `protection_level`, session info getters, `device_info` | Partly (#61) | Decoders for the SetupSession reply attributes, with canonical theorems | 1 to 2 PRs |
-| `read_area`, `write_area` | Data blocks only | Area ids in the item address | 1 PR |
+| `read_area`, `write_area` | Done: `ItemAddress.area`, `PlcSession.readArea`/`writeArea`; DB and area request payloads fuzzed byte for byte | | done |
 | `set_plc_time`, `set_plc_operating_state`, `request_operating_state` | None | Request encoders byte-equal to Python, reply decoders with theorems, behind an explicit flag | 2 PRs |
 | Subscriptions as client operations, `resubscribe` | Payloads and notifications only | Subscription state (credit, sequence numbers, resubscribe after reconnect); see TLA+ | 2 to 3 PRs |
 | Alarm subscriptions, `read_alarms`, alarm texts | Notifications only | Alarm subscription payloads, the `read_alarms` EXPLORE, text decoding | 2 PRs |

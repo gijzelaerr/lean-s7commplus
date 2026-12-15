@@ -58,6 +58,30 @@ def ItemAddress.db (db : UInt16) (start size : UInt32) : ItemAddress :=
   { symbolCrc := 0, accessArea := 0x8A0E0000 + db.toUInt32, accessSubArea := 2550,
     lids := [3, start, size] }
 
+/-- The controller memory areas of s7commplus `read_area` and `write_area`, by their native
+    object ids (s7commplus `protocol.py`, `Ids.NATIVE_THE_*`): inputs, outputs, markers,
+    counters and timers. -/
+inductive ControllerArea where
+  | inputs
+  | outputs
+  | markers
+  | counters
+  | timers
+  deriving BEq, DecidableEq, Repr
+
+def ControllerArea.rid : ControllerArea → UInt32
+  | .inputs => 80
+  | .outputs => 81
+  | .markers => 82
+  | .counters => 83
+  | .timers => 84
+
+/-- The address of `size` bytes at `start` of a controller memory area, as s7commplus
+    `_build_area_read_payload` sends it: the area's object id, sub-area 3736
+    (`CONTROLLER_AREA_VALUE_ACTUAL`) and the ClassicBlob path `[3, start, size]`. -/
+def ItemAddress.area (rid start size : UInt32) : ItemAddress :=
+  { symbolCrc := 0, accessArea := rid, accessSubArea := 3736, lids := [3, start, size] }
+
 /-- The address of a variable by its access area and LID path, with symbol CRC 0 (no
     layout check), as s7commplus `_build_multi_symbolic_read_payload` sends it: sub-area
     2550 (`DB_VALUE_ACTUAL`) for a data block (area `0x8A0E0000` and up), 3736
@@ -66,6 +90,16 @@ def ItemAddress.db (db : UInt16) (start size : UInt32) : ItemAddress :=
 def ItemAddress.symbolic (accessArea : UInt32) (lids : List UInt32) : ItemAddress :=
   { symbolCrc := 0, accessArea,
     accessSubArea := if accessArea ≥ 0x8A0E0000 then 2550 else 3736, lids }
+
+/-- An area address is the symbolic address of the ClassicBlob path in the area. -/
+theorem ItemAddress.area_eq_symbolic (rid start size : UInt32) (h : rid < 0x8A0E0000) :
+    ItemAddress.area rid start size = ItemAddress.symbolic rid [3, start, size] := by
+  have : ¬ rid ≥ 0x8A0E0000 := by
+    intro hge; exact absurd (UInt32.lt_of_lt_of_le h hge) (UInt32.lt_irrefl _)
+  simp [ItemAddress.area, ItemAddress.symbolic, this]
+
+theorem ControllerArea.rid_lt (area : ControllerArea) : area.rid < 0x8A0E0000 := by
+  cases area <;> decide
 
 /-- The fields an address contributes to the request's field count. -/
 def ItemAddress.fieldCount (address : ItemAddress) : Nat :=
@@ -255,6 +289,9 @@ theorem decodeVlqList_encode (values : List UInt32) (pre suffix : ByteArray) :
 /-- An address whose LID count fits its VLQ field. -/
 def ItemAddress.Fits (address : ItemAddress) : Prop :=
   address.lids.length + 1 < 2 ^ 32
+
+theorem ItemAddress.area_fits (rid start size : UInt32) : (ItemAddress.area rid start size).Fits := by
+  simp [ItemAddress.Fits, ItemAddress.area]
 
 theorem decodeItemAddress_encode (address : ItemAddress) (hfit : address.Fits)
     (pre suffix : ByteArray) :

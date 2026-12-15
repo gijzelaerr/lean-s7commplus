@@ -49,6 +49,13 @@ in the Python reference's representation:
   the LID count as a byte and the LIDs as UInt32, all big-endian), as the hex of
   `Subscription.encodeSubscriptionRequest`; `subdel`: an object id (UInt32) and a form byte
   (0 fixed, 1 VLQ), as the hex of `Subscription.encodeDeleteSubscription`.
+- `dbread`, `dbwrite`, `arearead`, `areawrite`: not decoders but encoder checks, like `subreq`:
+  a form byte (0 fixed, 1 VLQ) and the request's items, as the hex of the GetMultiVariables or
+  SetMultiVariables payload with no IntegrityId (`ReadRequest.encode`, `WriteRequest.encode`).
+  `dbread`: an item count (a byte), then per item the data block (UInt16), start and size
+  (UInt32); `dbwrite`: an item count, then per item the data block, start, a UInt16 length and
+  the bytes; `arearead`: the area's object id, start and size (UInt32); `areawrite`: the area's
+  object id and start (UInt32), a UInt16 length and the bytes. All big-endian.
 - `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
   value, value list, error list), as `refused` for a request refused as a whole
   (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
@@ -227,6 +234,32 @@ def readSubscriptionSpec (cursor : Cursor) : Except DecodeError Subscription.Req
   cursor.finish
   pure { containerId, relationId, items, cycleMs, creditLimit, changeCounter, routeMode }
 
+def readForm (cursor : Cursor) : Except DecodeError (QualifierForm × Cursor) := do
+  let (form, cursor) ← cursor.readUInt8
+  match form with
+  | 0 => pure (.fixed, cursor)
+  | 1 => pure (.vlq, cursor)
+  | _ => throw (.invalidField 0 "form")
+
+def readDbRanges : Nat → Cursor → Except DecodeError (List ItemAddress × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (db, cursor) ← cursor.readUInt16BE
+    let (start, cursor) ← cursor.readUInt32BE
+    let (size, cursor) ← cursor.readUInt32BE
+    let (rest, cursor) ← readDbRanges count cursor
+    pure (ItemAddress.db db start size :: rest, cursor)
+
+def readDbWrites : Nat → Cursor → Except DecodeError (List (ItemAddress × Value) × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (db, cursor) ← cursor.readUInt16BE
+    let (start, cursor) ← cursor.readUInt32BE
+    let (length, cursor) ← cursor.readUInt16BE
+    let (data, cursor) ← cursor.readBytes length.toNat
+    let (rest, cursor) ← readDbWrites count cursor
+    pure ((ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data)) :: rest, cursor)
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -305,6 +338,36 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       else
         let errors ← reply.itemErrors count.toNat
         pure (",".intercalate (errors.map fun error => error.elim "-" fun e => toString e.toNat), 0)
+    | "dbread" => do
+      let (form, c) ← readForm cursor
+      let (count, c) ← c.readUInt8
+      let (addresses, c) ← readDbRanges count.toNat c
+      c.finish
+      pure (toHex (ReadRequest.encode { addresses, form, keyQualifier := 0 } none), 0)
+    | "dbwrite" => do
+      let (form, c) ← readForm cursor
+      let (count, c) ← c.readUInt8
+      let (items, c) ← readDbWrites count.toNat c
+      c.finish
+      pure (toHex (WriteRequest.encode
+        { addresses := items.map Prod.fst, values := items.map Prod.snd, form, keyQualifier := 0 } none), 0)
+    | "arearead" => do
+      let (form, c) ← readForm cursor
+      let (rid, c) ← c.readUInt32BE
+      let (start, c) ← c.readUInt32BE
+      let (size, c) ← c.readUInt32BE
+      c.finish
+      pure (toHex (ReadRequest.encode { addresses := [ItemAddress.area rid start size], form, keyQualifier := 0 } none), 0)
+    | "areawrite" => do
+      let (form, c) ← readForm cursor
+      let (rid, c) ← c.readUInt32BE
+      let (start, c) ← c.readUInt32BE
+      let (length, c) ← c.readUInt16BE
+      let (payload, c) ← c.readBytes length.toNat
+      c.finish
+      pure (toHex (WriteRequest.encode
+        { addresses := [ItemAddress.area rid start (UInt32.ofNat payload.size)],
+          values := [.scalar (.blob 0 payload)], form, keyQualifier := 0 } none), 0)
     | "reassemble" => (dropSystemEvents data >>= reassemble).map fun (version, payload) =>
       (s!"{version.toByte.toNat}:{toHex payload}", 0)
     | _ => .error (.invalidField 0 "unknown kind")

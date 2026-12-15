@@ -29,9 +29,10 @@ between fragments. s7commplus rejects V3 fragments there (it checks their HMAC, 
 Lean reassembly leaves to the session layer), accepts bytes after the trailer and SystemEvents
 the Lean client does not skip, and rejects a SystemEvent followed by its own trailer.
 
-It then builds random data subscriptions and checks that the Lean encoders write the
-CreateObject and DeleteObject payloads of s7commplus `build_subscription_request` and
-`build_delete_subscription_request` byte for byte.
+It then builds random data subscriptions and data-block and controller-area reads and writes,
+and checks that the Lean encoders write the payloads of s7commplus `build_subscription_request`,
+`build_delete_subscription_request`, `_build_read_payload`, `_build_write_payload`,
+`_build_area_read_payload` and `_build_area_write_payload` byte for byte.
 
 usage: fuzz.py [SEED]
 """
@@ -50,7 +51,15 @@ from pathlib import Path
 from s7commplus import vlq
 from s7commplus.alarm import parse_alarm_notification
 from s7commplus.block_properties import language_tag, parse_block_properties
-from s7commplus.client import _parse_cpu_state, _parse_read_response, _write_errors_or_refusal
+from s7commplus.client import (
+    _build_area_read_payload,
+    _build_area_write_payload,
+    _build_read_payload,
+    _build_write_payload,
+    _parse_cpu_state,
+    _parse_read_response,
+    _write_errors_or_refusal,
+)
 from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus._session_core import SessionCore
@@ -71,7 +80,7 @@ from s7commplus.identification import (
     parse_variable_reply,
 )
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
-from s7commplus.protocol import DataType, Ids
+from s7commplus.protocol import DataType, Ids, ProtocolVersion
 from s7commplus.server import _parse_subscription_object
 from s7commplus.subscription import (
     SubscriptionItem,
@@ -374,10 +383,36 @@ def random_subscription(rng: random.Random) -> tuple[bytes, bytes]:
     return spec, payload
 
 
+def random_access_requests(rng: random.Random) -> list[tuple[str, bytes, bytes]]:
+    """Random data-block and controller-area reads and writes as the oracle's specs and s7commplus's payloads."""
+    form = rng.randrange(2)
+    version = ProtocolVersion.V1 if form == 0 else ProtocolVersion.V2
+    head = bytes([form])
+
+    def offset() -> int:
+        return rng.choice([0, rng.randrange(0x80), rng.randrange(0x4000), rng.getrandbits(32)])
+
+    ranges = [(rng.randrange(0x10000), offset(), offset()) for _ in range(rng.randrange(1, 6))]
+    writes = [(rng.randrange(0x10000), offset(), rng.randbytes(rng.randrange(0, 40))) for _ in range(rng.randrange(1, 6))]
+    area = rng.choice([80, 81, 82, 83, 84])
+    start, size, data = offset(), offset(), rng.randbytes(rng.randrange(0, 40))
+    return [
+        ("dbread", head + bytes([len(ranges)]) + b"".join(struct.pack(">HII", *item) for item in ranges),
+         _build_read_payload(ranges, version)),
+        ("dbwrite", head + bytes([len(writes)])
+         + b"".join(struct.pack(">HIH", db, at, len(value)) + value for db, at, value in writes),
+         _build_write_payload([(db, at, value, DataType.BLOB) for db, at, value in writes], version)),
+        ("arearead", head + struct.pack(">III", area, start, size), _build_area_read_payload(area, start, size, version)),
+        ("areawrite", head + struct.pack(">IIH", area, start, len(data)) + data,
+         _build_area_write_payload(area, start, data, version)),
+    ]
+
+
 def check_encoders(rng: random.Random, count: int) -> None:
-    """The Lean subscription encoders against s7commplus, byte for byte."""
+    """The Lean subscription and data-access request encoders against s7commplus, byte for byte."""
     cases: list[tuple[str, bytes, bytes]] = []
     for _ in range(count):
+        cases.extend(random_access_requests(rng))
         spec, payload = random_subscription(rng)
         cases.append(("subreq", spec, payload))
         subscription_id, version = rng.getrandbits(32), rng.choice([1, 2, 3])
@@ -389,11 +424,11 @@ def check_encoders(rng: random.Random, count: int) -> None:
     ).stdout.splitlines()
     wrong = [f"{kind} {spec.hex()}: lean {line} python ok {payload.hex()} 0"
              for (kind, spec, payload), line in zip(cases, lean) if line != f"ok {payload.hex()} 0"]
-    print(f"{len(cases)} subscription payloads encoded, {len(wrong)} differ")
+    print(f"{len(cases)} subscription and data-access payloads encoded, {len(wrong)} differ")
     for line in wrong[:20]:
         print("  DIFFERENT", line)
     if len(lean) != len(cases) or wrong:
-        raise SystemExit(f"{len(wrong)} subscription payloads differ")
+        raise SystemExit(f"{len(wrong)} encoded payloads differ")
 
 
 def seeds() -> list[tuple[str, bytes]]:
