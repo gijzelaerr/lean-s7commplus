@@ -134,6 +134,38 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 
         browse = cli(port, "browse")
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"browse: {browse.stdout!r}")
+        # cpu-state: the emulator's theCPUexecUnit carries the operating-state struct (RUN).
+        state = cli(port, "cpu-state")
+        expect(state.returncode == 0 and state.stdout.strip() == "RUN", f"cpu-state: {state.stdout!r} {state.stderr!r}")
+        # block-properties: DB1 with the emulator's IdentES document, DB7 with texts and without one.
+        db1 = cli(port, "block-properties", "0x8A0E0001")
+        expect(
+            db1.returncode == 0 and db1.stdout.splitlines()[:6] == [
+                "type DB", "name DB1", "number 1", "language 5", "load-memory 4112", "work-memory 16"]
+            and "type-info 0x92000001" in db1.stdout and "db-kind" not in db1.stdout,
+            f"block-properties DB1: {db1.stdout!r} {db1.stderr!r}",
+        )
+        db7 = cli(port, "block-properties", "0x8A0E0007")
+        lines = db7.stdout.splitlines()
+        expect(
+            db7.returncode == 0 and "title 1033 Recipe data" in lines and "title 1031 Rezeptdaten" in lines
+            and "comment 1033 Set by the HMI" in lines and lines[-1] == "db-kind global",
+            f"block-properties DB7: {db7.stdout!r} {db7.stderr!r}",
+        )
+        missing = cli(port, "block-properties", "0x8A0E0009")
+        expect(missing.returncode != 0 and "return value" in missing.stderr, f"block-properties of a missing DB fails: {missing.stderr.strip()!r}")
+        # identify: the emulator's default I&M records and module name; it refuses the I&M3
+        # read, which leaves that field out. clock: its default time.
+        identify = cli(port, "identify")
+        expect(
+            identify.returncode == 0 and identify.stdout.splitlines() == [
+                "order-number 6ES7 215-1AG40-0XB0", "serial-number S C-EMULATOR0001", "hardware-revision 5",
+                "firmware V4.2.0", "plant-designation Plant", "location Location",
+                "installation-date 2026-01-01 00:00", "module-name PLC_1"],
+            f"identify: {identify.stdout!r} {identify.stderr!r}",
+        )
+        clock = cli(port, "clock")
+        expect(clock.returncode == 0 and clock.stdout.strip() == "1796000000000000000", f"clock: {clock.stdout!r} {clock.stderr!r}")
 
         if sessionkey:
             # Without --emulator the client expects a key-family-01 controller, which ends
@@ -219,6 +251,8 @@ def run_family00_checks() -> None:
         expect(written.returncode == 0 and written.stdout.split() == ["ok", "ok"], f"family 00: write-multi: {written.stdout!r} {written.stderr!r}")
         browse = cli(port, "browse")
         expect(browse.returncode == 0 and browse.stdout.split("\n")[:2] == ["1 DB1", "7 DB7"], f"family 00: browse: {browse.stdout!r}")
+        state = cli(port, "cpu-state")
+        expect(state.returncode == 0 and state.stdout.strip() == "RUN", f"family 00: cpu-state: {state.stdout!r} {state.stderr!r}")
 
         def controller(*args: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(

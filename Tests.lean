@@ -314,6 +314,47 @@ def testNotifications : IO Unit := do
   check (decodeNotification { data := hexBytes ("3200000001" ++ "000000000000" ++ "010101" ++ "00") }
     matches .error _) "not a notification opcode"
 
+/-- A data subscription's CreateObject and DeleteObject payloads, byte for byte as
+    s7commplus `build_subscription_request` and `build_delete_subscription_request` build
+    them (container 0x3A8, two items, cycle 250 ms, credit limit -1, change counter 3), and
+    its reference list read back. -/
+def testSubscriptionRequests : IO Unit := do
+  let items : List Subscription.RefItem :=
+    [{ referenceId := 1, accessArea := 0x8A0E0001, symbolCrc := 0, accessSubArea := 2550, lids := [0xA] },
+     { referenceId := 7, accessArea := 82, symbolCrc := 0x12345678, accessSubArea := 3736,
+       lids := [3, 0x10, 2] }]
+  let request : Subscription.Request :=
+    { containerId := 0x3A8, relationId := 0x7FFFC001, items, cycleMs := 250, creditLimit := 0xFFFF,
+      changeCounter := 3, routeMode := 0x14 }
+  let referenceList := "20041388808c800000028880908002010088d0b880010093760a8880908004070052" ++
+    "8191d1ac789d18031002"
+  check (toHex (Subscription.encodeReferenceList 3 items) == referenceList) "subscription reference list"
+  check (toHex (Subscription.encodeSubscriptionRequest request) ==
+    "000003a800040000000000a17fffc00187690000a38169001517537562736372697074696f6e5f32313437343637323635" ++
+    "a3883a000200a3876a00030000a3876b000900a38810000214a38811000101a38818" ++ referenceList ++
+    "a388190004817aa3881b000200a3881c000200a3881d0007ffffa3881e0003ffffa3881f000200a200000000")
+    "subscription CreateObject payload"
+  check (toHex (Subscription.encodeDeleteSubscription 0x70000003 .fixed) ==
+    "7000000300000004e88969001200000000896a001300896b00040000000000000000") "V1 subscription DeleteObject"
+  check (toHex (Subscription.encodeDeleteSubscription 0x70000003 .vlq) ==
+    "7000000300000004e88969001200000000896a001300896b0004000000000000") "subscription DeleteObject"
+  match Subscription.decodeReferenceList { data := hexBytes referenceList } with
+  | .ok ((changeCounter, decoded), next) =>
+    check (changeCounter == 3 && decoded == items && next.offset == (hexBytes referenceList).size)
+      "subscription reference list decodes"
+  | .error _ => throw <| IO.userError "subscription reference list decoding failed"
+  -- Flags 0x10, a nonzero reserved word, an item header without 0x8004, too few LIDs and a
+  -- value left over are rejected; the emulator's parser accepts all five.
+  let values := Subscription.referenceValues 3 items
+  let encoded := Subscription.encodeReferenceList 3 items
+  for (bad, what) in [(bytes #[0x10] ++ encoded.extract 1 encoded.size, "flags"),
+      (Subscription.encodeUDIntArray (values.set 1 1), "reserved word"),
+      (Subscription.encodeUDIntArray (values.set 3 0x80050002), "item header"),
+      (Subscription.encodeUDIntArray values.dropLast, "LID count"),
+      (Subscription.encodeUDIntArray (values ++ [5]), "value left over")] do
+    check (Subscription.decodeReferenceList { data := bad } matches .error _)
+      s!"subscription reference list with a bad {what}"
+
 /-- A type-safe BLOB (root id 2 or more): an eight-byte header and VLQ flags before the
     data, as s7commplus `codec.decode_blob` reads it; it returns the data `aabbcc`. -/
 def testTypedBlobs : IO Unit := do
@@ -379,6 +420,246 @@ def testAlarmNotifications : IO Unit := do
     "unterminated alarm object"
   -- Sparse arrays of other datatypes are not accepted.
   check (decodeValue { data := hexBytes "4004010500" } matches .error _) "sparse UDINT array"
+
+/-- EXPLORE(theCPUexecUnit) replies of PLCSIM Advanced (CPU 1511, 6ES7 511-1AK02-0AB0,
+    FW V2.9, S7CommPlus V2 over TLS), captured 2026-10-08: s7commplus
+    `tests/fixtures/plcsim_cpu_exec_unit_20261008.py` (commit 7fc04af), where
+    `_parse_cpu_state` reads them as RUN, RUN and STOP. -/
+def cpuExecUnitReplies : List (String × CpuState × String) := [
+  ("explore_cpu_exec_unit_run", .run,
+    "000000003005a100000034910330925906a3816900150f435055206578656320756e69745f31a39315000500a3931600" ++
+    "0400a39313000400a3913d001700000d999b1a0008009b1b000c000000009b1c000b00019b1d000c000080009b1e0008" ++
+    "089b1f0014000000a3914c000800a39152000100a39153000805a3915400030000a39155000200a39156000208a39157" ++
+    "000202a39158000400a391590014000400010022a3915a00030034a3915b00030000a3915c000a00a39c67000b0000a3" ++
+    "9c68000800a39f2e001700000fd79f58000300009f59000300009f5a000300009f5b000300019f5c0004009f5d000300" ++
+    "0600a391500014000d435055206578656320756e6974a3a419000b0001a3a41a00087fa3a41b00087fa3bb0e000100a3" ++
+    "be65001200000000a3c007001700001fffc00000030000c00100030000c00200030000c00300030001c004000400c005" ++
+    "00030006c00600010100a3bf6500030000a3bf6c000b0000a39112000802a39243401400a39245401400a39242401400" ++
+    "a39244401400a39f7c000400a3a00a000c00000000a39d2900140000a39f5f00140000a3a01200140000a39f60001400" ++
+    "00a39f6100140000a39f6200140000a3bc3a00140000a3bd10000b0000a39078000803a3907b001180c7c3a300a3907c" ++
+    "0011bd8440a3907d001183c3ef47a3907e0011bd9d6aa3907f001180c89023a3a3660003000aa3bf0000030000a3bf01" ++
+    "0003000aa3be5400030000a3a0480014004a323b233134343131353138383037353835353837333d2231342e302e302e" ++
+    "30222332373d2241514141414a63414141414141414141436b787659324673666b56345a574d434e54493d22a3a14040" ++
+    "1500a3a452401400a3bc5100140000a4915d00000031a200000000"),
+  ("explore_cpu_exec_unit_run_after_restart", .run,
+    "000000003005a100000034910330925906a3816900150f435055206578656320756e69745f31a39315000500a3931600" ++
+    "0400a39313000400a3913d001700000d999b1a0008009b1b000c000000009b1c000b00019b1d000c000080009b1e0008" ++
+    "089b1f0014000000a3914c000800a39152000100a39153000805a3915400030000a39155000200a39156000208a39157" ++
+    "000202a39158000400a391590014000400010022a3915a00030034a3915b00030000a3915c000a00a39c67000b0000a3" ++
+    "9c68000800a39f2e001700000fd79f58000300009f59000300009f5a000300009f5b000300019f5c0004009f5d000300" ++
+    "0600a391500014000d435055206578656320756e6974a3a419000b0001a3a41a00087fa3a41b00087fa3bb0e000100a3" ++
+    "be65001200000000a3c007001700001fffc00000030000c00100030000c00200030000c00300030001c004000400c005" ++
+    "00030006c00600010100a3bf6500030000a3bf6c000b0000a39112000802a39243401400a39245401400a39242401400" ++
+    "a39244401400a39f7c000400a3a00a000c00000000a39d2900140000a39f5f00140000a3a01200140000a39f60001400" ++
+    "00a39f6100140000a39f6200140000a3bc3a00140000a3bd10000b0000a39078000803a3907b001180c7c3a300a3907c" ++
+    "0011bd8440a3907d001180f09f12a3907e0011bda408a3907f001180c5db57a3a3660003000aa3bf0000030000a3bf01" ++
+    "00030008a3be5400030000a3a0480014004a323b233134343131353138383037353835353837333d2231342e302e302e" ++
+    "30222332373d2241514141414a63414141414141414141436b787659324673666b56345a574d434e54493d22a3a14040" ++
+    "1500a3a452401400a3bc5100140000a4915d00000031a200000000"),
+  ("explore_cpu_exec_unit_stop", .stop,
+    "000000003005a100000034910330925906a3816900150f435055206578656320756e69745f31a39315000500a3931600" ++
+    "0400a39313000400a3913d001700000d999b1a0008009b1b000c000000009b1c000b00019b1d000c000080009b1e0008" ++
+    "049b1f0014000000a3914c000800a39152000100a39153000805a3915400030000a39155000200a39156000208a39157" ++
+    "000202a39158000400a391590014000400010022a3915a00030034a3915b00030000a3915c000a00a39c67000b0000a3" ++
+    "9c68000800a39f2e001700000fd79f58000300009f59000300009f5a000300009f5b000300019f5c0004009f5d000300" ++
+    "0600a391500014000d435055206578656320756e6974a3a419000b0001a3a41a00087fa3a41b00087fa3bb0e000100a3" ++
+    "be65001200000000a3c007001700001fffc00000030000c00100030000c00200030000c00300030001c004000400c005" ++
+    "00030006c00600010100a3bf6500030000a3bf6c000b0000a39112000802a39243401400a39245401400a39242401400" ++
+    "a39244401400a39f7c000400a3a00a000c00000000a39d2900140000a39f5f00140000a3a01200140000a39f60001400" ++
+    "00a39f6100140000a39f6200140000a3bc3a00140000a3bd10000b0000a39078000803a3907b001180c7c3a300a3907c" ++
+    "0011bd8440a3907d001183c3ef47a3907e0011bd9d6aa3907f0011bdb43ca3a3660003000aa3bf0000030000a3bf0100" ++
+    "030000a3be540003ffffa3a0480014004a323b233134343131353138383037353835353837333d2231342e302e302e30" ++
+    "222332373d2241514141414a63414141414141414141436b787659324673666b56345a574d434e54493d22a3a1404015" ++
+    "00a3a452401400a3bc5100140000a4915d00000031a200000000")
+]
+
+def testCpuState : IO Unit := do
+  for (label, expected, hex) in cpuExecUnitReplies do
+    match exploreItems (hexBytes hex) true true with
+    | .ok items => check (match readCpuState items with | .ok state => state == expected | .error _ => false) s!"CPU state of {label}"
+    | .error message => throw <| IO.userError s!"{label}: {message}"
+  -- The state struct decides; without it the cycle-load attributes do, and only when both agree.
+  let stateStruct (code : Int32) : List Item :=
+    [.objectStart 52 0 0 0 0, .attributeStruct operatingStateAttribute operatingStateStructId,
+      .member 0xD9A (.scalar (.dint 0)), .member operatingStateMember (.scalar (.dint code)), .structEnd]
+  let cycleLoad (executing mode : UInt16) : List Item :=
+    [.attribute executingAttribute (.scalar (.uint executing)),
+      .attribute operatingModeAttribute (.scalar (.uint mode))]
+  check (cpuState (stateStruct 8 ++ cycleLoad 0 0 ++ [.objectEnd]) == .run) "state struct over cycle load"
+  check (cpuState (stateStruct 4 ++ [.objectEnd]) == .stop) "state struct STOP"
+  check (cpuState (stateStruct 6 ++ [.objectEnd]) == .unknown) "state code 6"
+  check (cpuState (stateStruct 8 ++ stateStruct 4 ++ [.objectEnd, .objectEnd]) == .unknown) "conflicting codes"
+  check (cpuState ([.objectStart 52 0 0 0 0] ++ cycleLoad 1 7 ++ [.objectEnd]) == .run) "cycle load RUN"
+  check (cpuState ([.objectStart 52 0 0 0 0] ++ cycleLoad 0 0 ++ [.objectEnd]) == .stop) "cycle load STOP"
+  check (cpuState ([.objectStart 52 0 0 0 0] ++ cycleLoad 1 0 ++ [.objectEnd]) == .unknown) "cycle load disagrees"
+  check (cpuState [.objectStart 52 0 0 0 0, .attribute executingAttribute (.scalar (.uint 0)), .objectEnd] ==
+    .unknown) "one cycle-load attribute missing"
+  -- A reply without the execution unit is refused, not read as UNKNOWN.
+  check (readCpuState [] matches .error _) "no objects"
+  check (readCpuState [.objectStart 53 0 0 0 0, .objectEnd] matches .error _) "another object"
+
+/-- EXPLORE replies of DB10 (global) and FC60 of a CPU 1512SP F-1 PN FW V1.8.4
+    (`fixtures/s7-1500-v1.8-block-properties.json`, from s7commplus
+    `tests/fixtures/block_properties_1512sp_v184.py`, commit 2a10ffc). -/
+def blockPropertiesDb10 : String :=
+    "000000000305a18a0e000a940e2800a3816900151147545f456c656d656e746172795f4f7074a3931500058cbbc387a5" ++
+    "aaeec934a393160004a173a3931300048210a3bf03001018f0968b1ca86370a3936f00058cbbc387a5a7c3bcd8a39359" ++
+    "0003000aa3935b00030005a3936100058cbbc387a5a7c3bcd8a39311001400881c98000002787d5814b03bad966b73aa" ++
+    "481086ff4acaafa734335c14ea986c192f89e70851c45bbea406181144cc2adef8f5db4c83a56edcdadada2f893cc3f4" ++
+    "74bf6fd3f077212421446397ac4dd122c5d917e4a61c5da6ba5e235456b3bae8ed2ccbfe0e13b6fa1239dae4a9946fa9" ++
+    "ea3aa949558d6a90ad4def70e99a5349936468185bbec3953b5cbdc36b77b8f63d7ffcff07d4bfea72907fb18628aff6" ++
+    "673be22b308d6d4e9fef5fc927ae941e3a6c1544a7efeec095d283291e730a899c3b85920ab96e95ceed4363f188b32d" ++
+    "6fae7771f2ac92fae315a8b7d687385a33ef2dd826ebcd09261e25e55c394da3354527b242e59f97bc069343d334a24a" ++
+    "14f81f65f2b3fe781ba72e1ea71e8bfd1df3798fef79f40cadf50daddb6ce3f304ab7c1ed6a84a20cb2b586f0f3bbbd8" ++
+    "4da0661605c909374a10efdb05b8fdfa08bcf3e6d886e705b8b10779434bf0972006cd855f1932f80a2ae9f1d84f164f" ++
+    "254596752175fb98f038935f0c7fe683d1f07cc41edb783979f88a767e1077617cea9ece99ceab65c9f1d4b2e2cdb532" ++
+    "f3e6a4accc61a656a56acdad4197397cc1f641d61ff0c8e06634fbfc7e6943ae5997e0629fb94b28e462bdf4b0157e67" ++
+    "674afa7cceab8e52965de29415a7aa979943e5325175c7f3a8c208e7d98c48924de0ec123ee4c903be428641d678dbca" ++
+    "3058b124702b99621503666354298aad746f8acdfe5d46cb4321aed5768ffd96ae389383efadc627578af64e480263a8" ++
+    "1cbac14be4acccfdc76bb4fb4849e04dad55cff6837eaa98cdf0d8e16f2f0b6765edfb3ef9dd6d3634db1e1dfb4b6a0c" ++
+    "a87e1a8487bdb886b57e9b502354e1bd67cecd8ef5bbdfd44dd3eefe103c453e9eb85a8f64d74a1687601c2db59686e0" ++
+    "664b705a70be22c86dc1a59c137b3c421e0a2ee7f990514be423f7c3239cedff80d45ad3d490c7c815e4cb9c0f523715" ++
+    "5c153c6ce4dc5c8c059f1d90b70b3eb4459cd91179b7e02f393f2137726e2d461827453e28f801759b11e4a382c7791c" ++
+    "8a7c56c49f0c318e84dc2df8db0c39d61bfa676e22c77ac3bc5efaeb4fe1095c8327b2d1cabd7a8b4cc1d306721bb96b" ++
+    "77338de13ad3d83d159e30ba442eb477d382bbaf04b9f0d63d7bebc51807bd75cfde8ede300e7aeb16de52137b41466f" ++
+    "5db9e0ef6d1739c657ce71a499e0ef185fcd7b211c0a8d5de1ed7babf0d68a3e84c6fe01f9d95b8af7fb47e4b9b77257" ++
+    "c9b4c9ae411ba5e863838e63e486e066a165c7b3900f90e75a8ea7ed2c4725ab75947af3c1eab89f4949cb9168f23151" ++
+    "0bade86cdad07ad490a7e4d7d691cccd40d2136732de79adab7d2336b5b61f796c73d2d9c399b649f5a6f3aa878c5a5f" ++
+    "deeb31ea433dd67471984dd4a5932a4ff0ed51cc86e78bdf3075fefb0cca7f35d7308861ecc5eee9ce18eab16d029b83" ++
+    "79c0bdd2f3e517017ea1fc53728f37930ec837b3fffc2df6177a870f72a3a140401588082347545f456c656d656e7461" ++
+    "72795f4f7074202d20436f6d6d656e74205b64652d44455d00a3a13f401588082147545f456c656d656e746172795f4f" ++
+    "7074202d205469746c65205b64652d44455d00a3bd1900129200000aa200000000"
+
+def blockPropertiesFc60 : String :=
+    "00000000031fa18a13003c94132800a3816900150947545f4379636c6963a3931500058cbbc39f8fc69fa1fca3931600" ++
+    "049c35a3931300048103a3bf03001018f0968b1ca86370a3936f00058cbbc3879fd0de8b20a393590003003ca3935b00" ++
+    "030004a3936100058cbbc39f8fc69fa1fca39311001400864b98000002787d5814b03b9d565d73da3a10fd2b1ebf764c" ++
+    "2cf94b9a0277c0044a0b940492b479e9c8b6304afcc1d83289f3ebbbb6033534dc997b5f401c69b5daddb367f93b11b8" ++
+    "4ec4a090e9a2a6c8c1770b390b871a8852626382a9434d74decfd5e74ab27857bf71adf7d4bf4d54658d2ee0f888db94" ++
+    "38b66d9a860d84591b17ce9b17ce5b1770e7024e3ec6ff2b51a7dc77b7dc7f3ea4f1f8bb5d38c8ed3685669cac7f555c" ++
+    "13feaf065195318b4554b6771a44551675cf564f3a96ddd63bfa69ddc7e71d70cb23ce72eea64522fb96debd3a01baa3" ++
+    "f4258952167c11b94cb312669ead6b873413e49854374c647c6ee30ec8002144b73002fc1f4dffdcbd3abfa75bf7c68c" ++
+    "2561c1423ee37b1ef541be3e40bb6b96855c3651f6570eb27478e509d8bd5e8d8bc49710338b842c1b430c33f4c30d38" ++
+    "7eeaa23979e6763e70fb048fb13318d2916d116a9826c5361a620b8db03dc20e863ead4e750741201a1f33081124970f" ++
+    "45c2b2b22ee54c7819acdd14fa3e8b59e24391b065abca9283812c87a5e4792dbb77094ffcacdc491ed4ea51df31e349" ++
+    "28b73dd5a0aa5267a72af3f7cd26e7b2a76aa8228488566cc3ddccaface072a80b0119b1ac93cdef3b296013d4973830" ++
+    "6861d38dd29c07d338e68160b23a03aaa72a550c731ea72ddfb6e1d434ba7e953ca9a8554f2916029da191938065c13b" ++
+    "a2eca22214c914749e70040d887c6d4374ae990cd91a451ba4393ae39463cb723c4f553cbe657b51711d5c37c60d918f" ++
+    "027a0dc9ad98df6c2e99ff0c456aedab4a5e73b9f2c919c6c8f47c0d6286d962db1b8dc1e335dff7896331ddb1995589" ++
+    "999499f00ac9575c2acdac5b091e436c9d958899147ea76243670e3ea2ce21d8cef42cd8eaab7ddbfb550dec38c5d572" ++
+    "444defe1250ce2fbd2c7d1de7bd2c57c65be4cc530f2e2c5fe7112158f6fba087edcc6b37528966fe6c27d7a1df32fc3" ++
+    "ad17dfee97a1fe6dea0ec8dd5bb0b9895ff73fb11c7918c9c7074b5f3ea3f90d22e8e7434866686efcd0bfe61e5e6437" ++
+    "984aefe1be0846f55deb05a2ae37a14f0cddee82c96bf4c7ce3fb1bb9f44ba37b9fbb47469cb7faf07427f88afdf5a43" ++
+    "e6fe7f1edf57d01339e801b0bebc90ca19cb25188b8de081daff23bfd42008c13f9e7f7bdcd559b500f980bfc7c1f71b" ++
+    "85793971a3a140401588081b47545f4379636c6963202d20436f6d6d656e74205b64652d44455d00a3a13f4015880819" ++
+    "47545f4379636c6963202d205469746c65205b64652d44455d00a200000000"
+
+-- GetVarSubstreamed replies of a CPU 1512SP F-1 PN FW V1.8.4 to TIA Portal V21 (s7commplus
+-- tests/test_identification.py; the serial number is made up) and a refusal of a CPU 1211C FW V4.5.2.
+def im0Reply : String :=
+  "00000014003c002000380100002a" ++ "36455337203531322d31534b30312d3041423020" ++
+  "5320432d414243313233343536373839" ++ "0003560108040000000000000101000e"
+
+def testIdentification : IO Unit := do
+  let ascii (s : String) : ByteArray := s.toUTF8
+  let pad (s : String) (n : Nat) : ByteArray := ascii (s.pushn ' ' (n - s.length))
+  let reply (hex : String) : IO (UInt8 × ByteArray) := match decodeVariableReply (hexBytes hex) with
+    | .ok r => pure r
+    | .error e => throw <| IO.userError s!"variable reply: {repr e}"
+  let (dt0, im0) ← reply im0Reply
+  check (dt0 == DataType.blob && im0.size == 60) "I&M0 reply is a 60-byte BLOB"
+  match decodeIm0 im0 with
+  | .ok v =>
+    check (v.orderNumber == ascii "6ES7 512-1SK01-0AB0 " && v.serialNumber == ascii "S C-ABC123456789") "I&M0 texts"
+    check (v.hardwareRevision == 3 && v.firmwarePrefix == 0x56 && v.firmware == (1, 8, 4)) "I&M0 V1.8.4, HW 3"
+  | .error e => throw <| IO.userError s!"I&M0: {repr e}"
+  check ((decodeIm0 (im0.extract 0 59)) matches .error _) "a short I&M0 record"
+  check ((decodeImText im1BlockType im1Widths im0) matches .error _) "I&M0 is not an I&M1 record"
+  let bad := (im0.extract 0 46).push 0x41 ++ im0.extract 47 60
+  check ((decodeIm0 bad) matches .error _) "firmware prefix A is refused"
+  let (_, im1) ← reply ("00000014003c00210038010043505532202d205044202020202020202020202020202020202020202020202043505532" ++
+    "202d204c4920202020202020202020202020")
+  check ((decodeImText im1BlockType im1Widths im1).toOption == some [pad "CPU2 - PD" 32, pad "CPU2 - LI" 22]) "I&M1"
+  let (_, im2) ← reply "000000140016002200120100323032362d31312d32362031323a3331"
+  check ((decodeImText im2BlockType im2Widths im2).toOption == some [ascii "2026-11-26 12:31"]) "I&M2"
+  let (dt, name) ← reply ("000000150d" ++ "504c43322d313530302d563138")
+  check (dt == DataType.wstring && name == ascii "PLC2-1500-V18") "module name"
+  check ((decodeVariableReply (hexBytes "d7fd90b08089d3ff9c00")) matches .error (.remoteFailure ..)) "refused read"
+  -- the clock: 2026-11-30 23:00:00 UTC
+  check ((decodeClockReply (hexBytes "00001018ecf4e152536000")).toOption == some 1796079600000000000) "clock"
+  check ((decodeClockReply (hexBytes "000000150d504c43322d313530302d563138")) matches .error _) "a WString is no clock"
+  -- round trip of an I&M0 record built from its fields
+  let fields := [hexBytes "002a", pad "6ES7 517-3AP00-0AB0" 20, pad "S V-X" 16, hexBytes "0002",
+      hexBytes "56030100", ByteArray.mk (Array.replicate 10 0)]
+  let record := ImRecord.encode im0BlockType { blockLength := 56, blockVersion := 0x0100, fields }
+  check ((decodeIm0 record).toOption.map (·.firmware) == some (3, 1, 0)) "encoded I&M0 decodes"
+  -- the CLI's lines, with texts as s7commplus reads them
+  check (Cli.imText (pad "CPU2 - PD" 32) == "CPU2 - PD" && Cli.imText (ByteArray.mk #[0, 0x41, 0x80, 0x20]) == "A?") "I&M text"
+  match decodeIm0 im0 with
+  | .ok v =>
+    let identification : Identification :=
+      { im0 := some v, im1 := none, im2 := some [ascii "2026-11-26 12:31"], im3 := none, moduleName := some "PLC2-1500-V18" }
+    let lines := Cli.identificationLines identification
+    check (lines == ["order-number 6ES7 512-1SK01-0AB0", "serial-number S C-ABC123456789",
+      "hardware-revision 3", "firmware V1.8.4", "installation-date 2026-11-26 12:31",
+      "module-name PLC2-1500-V18"]) s!"identification lines {lines}"
+  | .error _ => throw <| IO.userError "I&M0"
+
+def testBlockProperties : IO Unit := do
+  let read (rid : UInt32) (hex : String) : IO BlockProperties := do
+    match exploreItems (hexBytes hex) true true with
+    | .error message => throw <| IO.userError s!"block properties 0x{rid.toNat}: {message}"
+    | .ok items => match blockProperties rid items with
+      | .ok p => pure p
+      | .error message => throw <| IO.userError message
+  let text (b : Option ByteArray) := b.bind String.fromUTF8?
+  let texts (entries : List (UInt32 × ByteArray)) := entries.map fun (lcid, t) => (lcid, String.fromUTF8? t)
+  -- the values s7commplus parse_block_properties reads from the same replies
+  let db10 ← read 0x8A0E000A blockPropertiesDb10
+  check (db10.blockType == some "DB" && text db10.name == some "GT_Elementary_Opt") "DB10 type and name"
+  check (db10.number == some 10 && db10.language == some 5) "DB10 number and language"
+  check (db10.loadMemory == some 4339 && db10.workMemory == some 272) "DB10 memory"
+  check (db10.codeModified == some 1796400190726818100 && db10.interfaceModified == some 1796400190712823000 &&
+    db10.dataModified == some 1796400190712823000 && db10.lastLoaded == some 1797101775546246000) "DB10 times"
+  check (texts db10.title == [(1031, some "GT_Elementary_Opt - Title [de-DE]")]) "DB10 title"
+  check (texts db10.comment == [(1031, some "GT_Elementary_Opt - Comment [de-DE]")]) "DB10 comment"
+  check (db10.typeInfoRid == some 0x9200000A && db10.hasIdentEs) "DB10 type info and IdentES"
+  -- its kind comes from the IdentES document, which is not modelled
+  check (db10.dataBlockKind == none) "DB10 kind left to IdentES"
+  let fc60 ← read 0x8A13003C blockPropertiesFc60
+  check (fc60.blockType == some "FC" && text fc60.name == some "GT_Cyclic" && fc60.number == some 60) "FC60"
+  check (fc60.loadMemory == some 3637 && fc60.workMemory == some 131 && fc60.typeInfoRid == none) "FC60 memory"
+  check (fc60.dataBlockKind == none) "FC60 has no data block kind"
+  let fcItems ← match exploreItems (hexBytes blockPropertiesFc60) true true with
+    | .ok items => pure items
+    | .error message => throw <| IO.userError message
+  check ((blockProperties 0x8A0E000A fcItems) matches .error _) "another block is not in FC60's reply"
+  -- Without an IdentES document a data block's type info decides its kind.
+  let db (typeInfo : UInt32) (number : UInt16) : List Item :=
+    [.objectStart 0x8A0E0034 2574 0 0 0, .attribute BlockAttribute.number (.scalar (.uint number)),
+      .attribute BlockAttribute.typeInfoRid (.scalar (.rid typeInfo)), .objectEnd]
+  let kind (items : List Item) := match blockProperties 0x8A0E0034 items with
+    | .ok p => p.dataBlockKind
+    | .error _ => none
+  check (kind (db 0x92000034 52) == some .global) "own type info: global"
+  check (kind (db 0x92000035 52) == some .unknown) "another DB's type info"
+  check (kind (db 0x93000003 52) == some .instance) "instance DB"
+  check (kind (db 0x91FD0003 52) == some .udt && kind (db 0x91FF0003 52) == some .udt) "UDT DBs"
+  -- Only the block's own attributes count, the first of two, and only in an accepted form.
+  let items : List Item :=
+    [.objectStart 0x8A0E0034 2574 0 0 0, .objectStart 1 2 0 0 0,
+      .attribute BlockAttribute.number (.scalar (.uint 99)), .objectEnd,
+      .attributeStruct 5 6, .memberStruct 7 8, .structEnd, .structEnd,
+      .attribute BlockAttribute.number (.scalar (.uint 52)),
+      .attribute BlockAttribute.number (.scalar (.uint 53)),
+      .attribute BlockAttribute.loadMemory (.scalar (.dint 7)),
+      .attribute BlockAttribute.title (.sparse DataType.wstring [(1034, .wstring "Title".toUTF8), (1032, .wstring ByteArray.empty)]),
+      .objectEnd, .attribute BlockAttribute.workMemory (.scalar (.udint 1))]
+  match blockProperties 0x8A0E0034 items with
+  | .ok p =>
+    check (p.number == some 52 && p.loadMemory == none && p.workMemory == none) "own, first, accepted attributes"
+    check (texts p.title == [(1033, some "Title")]) "empty texts left out"
+  | .error message => throw <| IO.userError message
 
 /-- The object trees of the CPU 1214C CreateObject request and reply decode, and
     re-encode to exactly the bytes they were read from. -/
@@ -1674,6 +1955,8 @@ def goldenChallengeReply : ByteArray := hexBytes "0000100214" ++ goldenChallenge
 def goldenShortChallengeReply : ByteArray := hexBytes "0000100205" ++ goldenChallenge.extract 0 5 ++ bytes #[0]
 def goldenSetOk : ByteArray := hexBytes "0000"
 def goldenSetRefused : ByteArray := hexBytes "c082b19080c5edfffe00"
+/-- How a CPU 1211C FW V4.7 refuses a wrong new-mode answer: the security subsystem's ACCESS_DENIED. -/
+def goldenNewAccessDenied : ByteArray := hexBytes "c08090b1c7ffffff9c00"
 def goldenLevelReply (level : UInt8) : ByteArray := bytes #[0, 0, 0, 4, level, 0]
 def goldenOmsSecret : ByteArray := seqBytes 32 1 0x50
 
@@ -1753,6 +2036,16 @@ def goldenAuthCases : List GoldenAuth :=
     { name := "new-accepted", level := some 3, version := new, omsSecret := some goldenOmsSecret,
       replies := [goldenChallengeReply, goldenSetOk, goldenLevelReply 1],
       sent := [gvs, goldenNewSet, goldenLevelRead], result := "new", levelAfter := some 1,
+      omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" },
+    -- The PLC rolls its key for a refused answer too, so the secret rolls here as well
+    -- (s7commplus-python #308): the right password on the same session then matches.
+    { name := "new-wrong_password", level := some 3, version := new, omsSecret := some goldenOmsSecret,
+      replies := [goldenChallengeReply, goldenNewAccessDenied], sent := [gvs, goldenNewSet], levelAfter := some 3,
+      result := "wrong password: Legitimation rejected by PLC (wrong password): return_value=0x80008318FFFFFF9C",
+      omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" },
+    { name := "new-set_refused", level := some 3, version := new, omsSecret := some goldenOmsSecret,
+      replies := [goldenChallengeReply, goldenSetRefused], sent := [gvs, goldenNewSet], levelAfter := some 3,
+      result := "failed: Legitimation rejected by PLC: return_value=0x800989001176FFFE",
       omsAfter := some "eb8a50f5e24c1bafa487cf73ac0a798a294f1f40db099138c53904d483bfe9fc" }]
 
 /-- s7commplus `decide_legitimation_mode` on device strings. -/
@@ -2696,6 +2989,10 @@ def main : IO Unit := do
   testReturnValues
   testCliCommands
   testNotifications
+  testSubscriptionRequests
   testTypedBlobs
   testAlarmNotifications
+  testCpuState
+  testBlockProperties
+  testIdentification
   IO.println "All lean-s7commplus tests passed."

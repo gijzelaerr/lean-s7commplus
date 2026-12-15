@@ -131,6 +131,50 @@ Implemented and proved so far:
   `Notification.Form`; only the VLQ fields and the values inside have freedom. The
   differential fuzzer runs it against s7commplus's subscription parser,
   which is more lenient (no terminator needed, last of two items with one reference wins).
+- **Subscription requests** (`LeanS7CommPlus.Subscription`): the CreateObject payload of a
+  data subscription and its DeleteObject payload, as s7commplus's subscription module builds
+  them; the fuzzer checks both byte for byte
+  on random subscriptions. The reference list (a UDInt array of the change counter and,
+  per variable, its reference id, access area, symbol CRC, sub-area and LIDs) has a strict
+  decoder. `Subscription.decodeReferenceList_encode`: round trip inside arbitrary surrounding
+  bytes, and `Subscription.decodeReferenceList_encodeSubscriptionRequest` reads it back out
+  of the whole payload. `Subscription.decodeReferenceList_canonical`: an accepted list is
+  exactly its values in `Subscription.UDIntArrayForm`, each VLQ in any 32-bit form. The
+  differential fuzzer runs it against s7commplus's emulator, which is more lenient (it
+  ignores the array flags, the reserved words, the high halves of the headers and values
+  left over).
+- **CPU operating state** (`LeanS7CommPlus.CpuState`): RUN, STOP or UNKNOWN from the
+  object tree of an EXPLORE of the CPU execution unit, by s7commplus's rules: the
+  operating-state struct decides when present (8 RUN, 4 STOP on PLCSIM Advanced, a named
+  parameter), otherwise the two cycle-load attributes, only when they agree.
+  `cpuState_run_iff` and `cpuState_stop_iff` state exactly when each answer is given. The
+  three PLCSIM captures decode as RUN, RUN and STOP, the CLI's `cpu-state` reads it, and
+  the differential fuzzer compares it with s7commplus's `get_cpu_state()` reading.
+- **Block properties** (`LeanS7CommPlus.BlockProperties`): the name, number, language,
+  memory sizes, change and load times, titles and comments by language, type info and
+  block type that TIA Portal shows for a block, from the object tree of an EXPLORE of the
+  block, and a data block's kind from its type info when it has no IdentES document (that
+  document is zlib-compressed XML and not modelled). `objectAttributes_block` and
+  `directAttributes_nested`: the block's own attributes are read back and the objects
+  inside it skipped; `kindOfTypeInfo_global_iff`, `kindOfTypeInfo_instance_iff` and
+  `kindOfTypeInfo_udt_iff` state when each kind is given. Five replies of a CPU 1512SP
+  F-1 PN FW V1.8.4 (`fixtures/s7-1500-v1.8-block-properties.json`) seed the differential
+  fuzzer against s7commplus's block-properties parser, and the CLI's `block-properties`
+  reads them from the emulator.
+- **Device identification** (`LeanS7CommPlus.Identification`): the GetVarSubstreamed
+  replies TIA Portal reads for a CPU's identity, as the datatype and the value bytes
+  s7commplus's variable-reply parser returns; the PLC clock as a Timestamp in nanoseconds;
+  and the PROFINET I&M0 to I&M3 records (block type, length and version, then fixed-width
+  fields): order and serial number, hardware revision and firmware version from I&M0, the
+  plant designation, location, installation date and additional information from I&M1 to
+  I&M3. `decodeImRecord_encode` and `decodeImRecord_canonical`: an I&M record is read back
+  field by field and is the only input that decodes to it; `decodeIm0_encode`: so is an
+  I&M0's identification. The replies of a CPU 1512SP F-1 PN FW V1.8.4 and a refusal of a
+  CPU 1211C FW V4.5.2 are unit tests and seed the differential fuzzer against s7commplus's
+  identification parsers. `PlcSession.readIdentification` reads the four records and the
+  module name as s7commplus's `read_identification()` does, leaving out a field whose read
+  the controller refused, and `PlcSession.readClock` reads the clock; the CLI's `identify`
+  and `clock` print them, checked against the emulator.
 - **Alarm notifications** (`LeanS7CommPlus.Alarm`): a notification head without values
   and, when the next byte is not 0, the alarm subscription id, a reserved word, the return
   value `0x81` and the alarm objects as object trees. `decodeAlarmNotification_encode`:
@@ -205,6 +249,8 @@ Implemented and proved so far:
   check that the protection level dropped. `legitimate` reproduces s7commplus's recorded
   `authenticate()` requests byte for byte. `decodeProtectionLevel_canonical`,
   `legitimationVerdict_accepted`, `legitimationOutcome_ok_iff` and `Aes.pkcs7Pad_size`.
+  `legitimate_omsSecret_after_response`: once a new-mode answer was sent, the OMS secret
+  rolls whether the PLC accepted or refused it, as the PLC's own key does.
 - **The client's reply parsing** (phase 9a). The client's IO code now reads controller
   bytes only through named pure functions: `splitResponse_canonical` (a response is its
   header and exactly the payload returned), `decodeReturnValue_canonical`,

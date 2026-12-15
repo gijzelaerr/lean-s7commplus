@@ -242,7 +242,7 @@ def check_oracle(arguments: list[str]) -> None:
 
 
 def check_python() -> None:
-    from fuzz import lean_varnames, python_decode
+    from fuzz import lean_as_python, python_decode
 
     cases = load_cases()
     counts: Counter[tuple[str, str]] = Counter()
@@ -250,9 +250,8 @@ def check_python() -> None:
     for case in cases:
         kind = str(case["kind"])
         expected = answer_of(case["expected"])  # type: ignore[arg-type]
-        if kind == "varnames":
-            expected = lean_varnames(expected)
         python = python_decode(kind, bytes.fromhex(str(case["input_hex"])))
+        expected = lean_as_python(kind, expected, python)
         if expected.startswith("ok") and python.startswith("ok"):
             outcome = "both-accept-equal" if expected == python else "accept-different"
             if outcome == "accept-different":

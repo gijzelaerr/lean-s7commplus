@@ -1,19 +1,32 @@
 """Differential fuzzer: the Lean decoders against the Python reference.
 
 Mutates valid VLQ and PValue encodings, GetVarSubstreamed replies, ServerSessionVersions,
-type-information vartype and varname lists, subscription and alarm notifications (byte changes,
-truncation, extension), decodes each input with both, and counts the
+type-information vartype and varname lists, subscription and alarm notifications,
+EXPLORE replies of the CPU execution unit and of blocks, the PLC clock and I&M records
+(byte changes, truncation, extension), decodes each input with both, and counts the
 outcomes. "accept-different" (both accept, but
 the value or the bytes consumed differ) must be zero. "lean-rejects" is expected where
 the Lean decoders are stricter on purpose: out-of-range VLQs, a continuation flag on
 the last VLQ byte, truncated values, arrays and structs, list elements that cross their
 block's end, names not followed by a zero byte, notifications whose item list has no
 terminating status 0x00, and alarm notifications with trailing bytes, values that are not
-in an accepted form, or an alarm field that is not an integer.
+in an accepted form, or an alarm field that is not an integer, and CPU execution unit
+replies whose object tree is malformed or holds no execution unit object, and block
+replies whose object tree is malformed, which s7commplus's byte scanner still reads.
+A data block's kind is compared only where the Lean model decides it, without an IdentES
+document (zlib-compressed XML, not modelled). A subscription reference list (`reflist`) is
+compared with s7commplus's emulator, whose parser does not check the array flags, the
+reserved words, the high halves of the list and item headers, or values left over.
+
+It then builds random data subscriptions and checks that the Lean encoders write the
+CreateObject and DeleteObject payloads of s7commplus `build_subscription_request` and
+`build_delete_subscription_request` byte for byte.
 
 usage: fuzz.py [SEED]
 """
 
+import datetime
+import json
 import logging
 import os
 import random
@@ -25,11 +38,36 @@ from pathlib import Path
 
 from s7commplus import vlq
 from s7commplus.alarm import parse_alarm_notification
+from s7commplus.block_properties import language_tag, parse_block_properties
+from s7commplus.client import _parse_cpu_state
+from s7commplus.codec import parse_or_raise_for_return_value
 from s7commplus.codec import decode_pvalue_to_bytes, encode_pvalue_typed
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
+from s7commplus.identification import (
+    _IM0_ORDER,
+    _IM0_SERIAL,
+    _IM1_FUNCTION,
+    _IM1_LOCATION,
+    _IM2_DATE,
+    _IM3_DESCRIPTOR,
+    _text,
+    clock_from_reply,
+    parse_im0,
+    parse_im1,
+    parse_im2,
+    parse_im3,
+    parse_variable_reply,
+)
 from s7commplus.legitimation import decide_legitimation_mode, extract_session_version_string
-from s7commplus.protocol import DataType
-from s7commplus.subscription import parse_subscription_notification
+from s7commplus.protocol import DataType, Ids
+from s7commplus.server import _parse_subscription_object
+from s7commplus.subscription import (
+    SubscriptionItem,
+    _reference_list,
+    build_delete_subscription_request,
+    build_subscription_request,
+    parse_subscription_notification,
+)
 from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,8 +88,40 @@ PYTHON = {
     "varnames": lambda data, offset: (lambda r: (",".join(name.encode().hex() for name in r[0]), r[1]))(
         parse_varname_list(data, offset)),
     "notification": lambda data, offset: notification(data),
+    "reflist": lambda data, offset: reference_list(data),
     "alarm": lambda data, offset: alarm(data),
+    "cpustate": lambda data, offset: cpu_state(data),
+    "blockprops": lambda data, offset: block_properties(data),
+    "varreply": lambda data, offset: (lambda r: (f"{r[0]}/{r[1].hex()}", 0))(parse_variable_reply(data, "fuzz")),
+    "clock": lambda data, offset: (clock_microseconds(data), 0),
+    "im0": lambda data, offset: (im0(data), 0),
+    "im1": lambda data, offset: ("/".join(text.encode().hex() for text in parse_im1(data)), 0),
+    "im2": lambda data, offset: (parse_im2(data).encode().hex(), 0),
+    "im3": lambda data, offset: (parse_im3(data).encode().hex(), 0),
 }
+
+_SERIAL = b"S C-ABC123456789".hex()
+_IM0_RECORD = "002000380100002a" + b"6ES7 512-1SK01-0AB0 ".hex() + _SERIAL + "0003560108040000000000000101000e"
+IDENTIFICATION_REPLIES = (
+    "00000014003c" + _IM0_RECORD,
+    (
+        "00000014003c00210038010043505532202d205044202020202020202020202020202020202020202020202043505532202d204c4920"
+        "202020202020202020202020"
+    ),
+    "000000140016002200120100323032362d31312d32362031323a3331",
+    (
+        "00000014003c00230038010043505532202d2041492020202020202020202020202020202020202020202020202020202020"
+        "20202020202020202020202020202020"
+    ),
+    "000000150d" + b"PLC2-1500-V18".hex(),
+    "d7fd90b08089d3ff9c00",
+)
+CLOCK_REPLY = "00001018ecf4e152536000"
+
+# The text fields of each I&M kind, as (start, length) in the record: the Lean oracle prints
+# them raw, s7commplus decodes them as ASCII and strips spaces and zero bytes.
+IM_TEXT_FIELDS = {"im0": (_IM0_ORDER, _IM0_SERIAL), "im1": (_IM1_FUNCTION, _IM1_LOCATION), "im2": (_IM2_DATE,),
+                  "im3": (_IM3_DESCRIPTOR,)}
 
 # Vartype and varname lists of two s7-ground-truth types (Tests.lean, testTypeInfoLists).
 GT_SCRATCH_VARTYPES = "00d40200008009000000b861d3e8018ac008000000000a000000b3d89e43018ac019000000000b0000004fceac7c058ac008020002000c0000002a9e9064078ac008040004000d000000141e3c2a088ac008080008000e00000035967396308ac0080c000c000f000000a8af7114038ac008140014001000000044d5edab139ac008140016001600000016000000110000006842608b3e9ac0080a000c002c0000002c000000120000008e9569f60b8ac00844004400130000005146b3ab018ac0084800480014000000890571f9078ac0084a004a000000"
@@ -75,6 +145,13 @@ ALARM_OBJECT = (
 )
 
 
+CPU_EXEC_UNIT_REPLIES = [
+    "000000003005a100000034910330925906a3816900150f435055206578656320756e69745f31a39315000500a39316000400a39313000400a3913d001700000d999b1a0008009b1b000c000000009b1c000b00019b1d000c000080009b1e0008089b1f0014000000a3914c000800a39152000100a39153000805a3915400030000a39155000200a39156000208a39157000202a39158000400a391590014000400010022a3915a00030034a3915b00030000a3915c000a00a39c67000b0000a39c68000800a39f2e001700000fd79f58000300009f59000300009f5a000300009f5b000300019f5c0004009f5d0003000600a391500014000d435055206578656320756e6974a3a419000b0001a3a41a00087fa3a41b00087fa3bb0e000100a3be65001200000000a3c007001700001fffc00000030000c00100030000c00200030000c00300030001c004000400c00500030006c00600010100a3bf6500030000a3bf6c000b0000a39112000802a39243401400a39245401400a39242401400a39244401400a39f7c000400a3a00a000c00000000a39d2900140000a39f5f00140000a3a01200140000a39f6000140000a39f6100140000a39f6200140000a3bc3a00140000a3bd10000b0000a39078000803a3907b001180c7c3a300a3907c0011bd8440a3907d001183c3ef47a3907e0011bd9d6aa3907f001180c89023a3a3660003000aa3bf0000030000a3bf010003000aa3be5400030000a3a0480014004a323b233134343131353138383037353835353837333d2231342e302e302e30222332373d2241514141414a63414141414141414141436b787659324673666b56345a574d434e54493d22a3a140401500a3a452401400a3bc5100140000a4915d00000031a200000000",
+    "000000003005a100000034910330925906a3816900150f435055206578656320756e69745f31a39315000500a39316000400a39313000400a3913d001700000d999b1a0008009b1b000c000000009b1c000b00019b1d000c000080009b1e0008089b1f0014000000a3914c000800a39152000100a39153000805a3915400030000a39155000200a39156000208a39157000202a39158000400a391590014000400010022a3915a00030034a3915b00030000a3915c000a00a39c67000b0000a39c68000800a39f2e001700000fd79f58000300009f59000300009f5a000300009f5b000300019f5c0004009f5d0003000600a391500014000d435055206578656320756e6974a3a419000b0001a3a41a00087fa3a41b00087fa3bb0e000100a3be65001200000000a3c007001700001fffc00000030000c00100030000c00200030000c00300030001c004000400c00500030006c00600010100a3bf6500030000a3bf6c000b0000a39112000802a39243401400a39245401400a39242401400a39244401400a39f7c000400a3a00a000c00000000a39d2900140000a39f5f00140000a3a01200140000a39f6000140000a39f6100140000a39f6200140000a3bc3a00140000a3bd10000b0000a39078000803a3907b001180c7c3a300a3907c0011bd8440a3907d001180f09f12a3907e0011bda408a3907f001180c5db57a3a3660003000aa3bf0000030000a3bf0100030008a3be5400030000a3a0480014004a323b233134343131353138383037353835353837333d2231342e302e302e30222332373d2241514141414a63414141414141414141436b787659324673666b56345a574d434e54493d22a3a140401500a3a452401400a3bc5100140000a4915d00000031a200000000",
+    "000000003005a100000034910330925906a3816900150f435055206578656320756e69745f31a39315000500a39316000400a39313000400a3913d001700000d999b1a0008009b1b000c000000009b1c000b00019b1d000c000080009b1e0008049b1f0014000000a3914c000800a39152000100a39153000805a3915400030000a39155000200a39156000208a39157000202a39158000400a391590014000400010022a3915a00030034a3915b00030000a3915c000a00a39c67000b0000a39c68000800a39f2e001700000fd79f58000300009f59000300009f5a000300009f5b000300019f5c0004009f5d0003000600a391500014000d435055206578656320756e6974a3a419000b0001a3a41a00087fa3a41b00087fa3bb0e000100a3be65001200000000a3c007001700001fffc00000030000c00100030000c00200030000c00300030001c004000400c00500030006c00600010100a3bf6500030000a3bf6c000b0000a39112000802a39243401400a39245401400a39242401400a39244401400a39f7c000400a3a00a000c00000000a39d2900140000a39f5f00140000a3a01200140000a39f6000140000a39f6100140000a39f6200140000a3bc3a00140000a3bd10000b0000a39078000803a3907b001180c7c3a300a3907c0011bd8440a3907d001183c3ef47a3907e0011bd9d6aa3907f0011bdb43ca3a3660003000aa3bf0000030000a3bf0100030000a3be540003ffffa3a0480014004a323b233134343131353138383037353835353837333d2231342e302e302e30222332373d2241514141414a63414141414141414141436b787659324673666b56345a574d434e54493d22a3a140401500a3a452401400a3bc5100140000a4915d00000031a200000000",
+]
+
+
 def lean_varnames(line: str) -> str:
     """The Lean oracle prints names as raw bytes; s7commplus decodes them as UTF-8 with replacement."""
     parts = line.split(" ")
@@ -86,6 +163,8 @@ def lean_varnames(line: str) -> str:
 
 # decide_legitimation_mode warns about every device string it cannot read.
 logging.getLogger("s7commplus.legitimation").setLevel(logging.ERROR)
+# parse_block_properties warns about every mangled IdentES document and partial block.
+logging.getLogger("s7commplus.block_properties").setLevel(logging.ERROR)
 
 
 def legitimation_mode(raw: bytes) -> str:
@@ -93,6 +172,82 @@ def legitimation_mode(raw: bytes) -> str:
     text = extract_session_version_string(raw)
     mode = decide_legitimation_mode(text) if text is not None else None
     return "none" if mode is None else mode.name.lower()
+
+
+def cpu_state(payload: bytes) -> tuple[str, int]:
+    """An EXPLORE(theCPUexecUnit) reply payload, read as get_cpu_state() reads it."""
+    parse_or_raise_for_return_value(payload, "CPU state read")
+    return _parse_cpu_state(payload), 0
+
+
+def clock_microseconds(payload: bytes) -> int:
+    """The PLC clock as clock_from_reply() reads it, in microseconds since 1970."""
+    delta = clock_from_reply(payload) - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    return (delta.days * 86_400 + delta.seconds) * 1_000_000 + delta.microseconds
+
+
+def im0(record: bytes) -> str:
+    v = parse_im0(record)
+    assert v.order_number is not None and v.serial_number is not None
+    return f"{v.order_number.encode().hex()}/{v.serial_number.encode().hex()}/{v.hardware_revision}/{v.firmware}"
+
+
+def lean_im_texts(kind: str, line: str) -> str:
+    """Decode the raw text fields the Lean oracle prints as s7commplus does."""
+    parts = line.split(" ")
+    if parts[0] != "ok" or len(parts) != 3:
+        return line
+    fields = parts[1].split("/")
+    count = len(IM_TEXT_FIELDS[kind])
+    texts = [_text(bytes.fromhex(field), (0, len(field) // 2)).encode().hex() for field in fields[:count]]
+    return f"ok {'/'.join(texts + fields[count:])} {parts[2]}"
+
+
+def _texts(texts: dict[str, str]) -> str:
+    return ",".join(f"{tag}={text.encode().hex()}" for tag, text in sorted(texts.items()))
+
+
+def block_properties(data: bytes) -> tuple[str, int]:
+    """A block's relation id (four bytes) and the EXPLORE reply, read as block_properties() reads it."""
+    if len(data) < 4:
+        raise ValueError("no relation id")
+    rid = int.from_bytes(data[:4], "big")
+    payload = data[4:]
+    parse_or_raise_for_return_value(payload, "Block properties")
+    p = parse_block_properties(payload, rid)
+
+    def opt(value: object) -> str:
+        return "-" if value is None else str(value)
+
+    fields = [
+        opt(p.block_type), "-" if p.name is None else p.name.encode().hex(), opt(p.number), opt(p.language),
+        opt(p.load_memory), opt(p.work_memory), opt(p.block_modified_ns), opt(p.interface_modified_ns),
+        opt(p.data_modified_ns), opt(p.last_loaded_ns), _texts(p.title), _texts(p.comment), opt(p.type_info_rid),
+        "-" if p.db_kind is None else p.db_kind.value,
+    ]
+    return "/".join(fields), 0
+
+
+def lean_block_properties(line: str, python_line: str) -> str:
+    """The Lean oracle prints the name and texts as raw bytes keyed by LCID; s7commplus decodes them and keys the
+    texts by language tag. A data block's kind that the IdentES document decides ("?") is taken from s7commplus."""
+    parts = line.split(" ")
+    if parts[0] != "ok" or len(parts) != 3:
+        return line
+    fields = parts[1].split("/")
+    if fields[1] != "-":
+        raw = bytes.fromhex(fields[1])
+        fields[1] = raw.decode("utf-16-be" if b"\x00" in raw else "utf-8", errors="replace").rstrip("\x00").encode().hex()
+    for index in (10, 11):
+        texts: dict[str, str] = {}
+        for entry in filter(None, fields[index].split(",")):
+            lcid, text = entry.split("=")
+            texts[language_tag(int(lcid))] = bytes.fromhex(text).decode("utf-8", errors="replace")
+        fields[index] = _texts(texts)
+    python_parts = python_line.split(" ")
+    if fields[13] == "?" and python_parts[0] == "ok" and len(python_parts) == 3:
+        fields[13] = python_parts[1].split("/")[13]
+    return f"ok {'/'.join(fields)} {parts[2]}"
 
 
 def alarm(body: bytes) -> tuple[str, int]:
@@ -113,6 +268,60 @@ def notification(body: bytes) -> tuple[str, int]:
     timestamp = "-" if n.timestamp_microseconds is None else n.timestamp_microseconds
     text = f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.change_counter}:{values}:{errors}"
     return text, len(body) - len(n.trailing_data)
+
+
+def reference_list(data: bytes) -> tuple[str, int]:
+    """A reference list attribute value, as the oracle prints it, read by s7commplus's emulator."""
+    attribute = b"\xa3" + vlq.encode_uint32_vlq(Ids.SUBSCRIPTION_REFERENCE_LIST)
+    request = _parse_subscription_object(0, b"\x00\x00" + attribute + data, 0)
+    items = ",".join(
+        f"{item.reference_id}/{item.access_area}/" + ".".join(str(lid) for lid in item.lids) for item in request.items
+    )
+    return f"{request.change_counter}|{items}", len(data)
+
+
+def random_subscription(rng: random.Random) -> tuple[bytes, bytes]:
+    """A random data subscription as the oracle's `subreq` spec and s7commplus's payload."""
+    container, relation, cycle = rng.getrandbits(32), rng.choice([0x7FFFC001, rng.getrandbits(32)]), rng.getrandbits(32)
+    credit = rng.choice([-1, 0, 10, 0x7FFF, rng.randrange(0x8000)])
+    counter, route = rng.randrange(1, 256), rng.randrange(256)
+    references = rng.sample(range(1, 1000), rng.randrange(1, 6))
+    items, spec_items = [], b""
+    for reference in references:
+        area = rng.choice([0x8A0E0000 + rng.randrange(0x10000), 80, 81, 82, rng.getrandbits(32)])
+        lids = tuple(rng.getrandbits(rng.choice([4, 16, 32])) for _ in range(rng.randrange(1, 6)))
+        sub_area = rng.choice([None, rng.getrandbits(32)])
+        item = SubscriptionItem(area, lids, sub_area, rng.choice([0, rng.getrandbits(32)]), reference)
+        items.append(item)
+        spec_items += struct.pack(">IIIIB", reference, area, item.symbol_crc, item.resolved_sub_area, len(lids))
+        spec_items += b"".join(struct.pack(">I", lid) for lid in lids)
+    spec = struct.pack(">IIIHBBB", container, relation, cycle, credit & 0xFFFF, counter, route, len(items)) + spec_items
+    payload, _ = build_subscription_request(
+        container, items, cycle_ms=cycle, credit_limit=credit, change_counter=counter, relation_id=relation, route_mode=route
+    )
+    return spec, payload
+
+
+def check_encoders(rng: random.Random, count: int) -> None:
+    """The Lean subscription encoders against s7commplus, byte for byte."""
+    cases: list[tuple[str, bytes, bytes]] = []
+    for _ in range(count):
+        spec, payload = random_subscription(rng)
+        cases.append(("subreq", spec, payload))
+        subscription_id, version = rng.getrandbits(32), rng.choice([1, 2, 3])
+        cases.append(("subdel", struct.pack(">IB", subscription_id, 0 if version == 1 else 1),
+                      build_delete_subscription_request(subscription_id, version)))
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{kind} {spec.hex()}: lean {line} python ok {payload.hex()} 0"
+             for (kind, spec, payload), line in zip(cases, lean) if line != f"ok {payload.hex()} 0"]
+    print(f"{len(cases)} subscription payloads encoded, {len(wrong)} differ")
+    for line in wrong[:20]:
+        print("  DIFFERENT", line)
+    if len(lean) != len(cases) or wrong:
+        raise SystemExit(f"{len(wrong)} subscription payloads differ")
 
 
 def seeds() -> list[tuple[str, bytes]]:
@@ -184,6 +393,14 @@ def seeds() -> list[tuple[str, bytes]]:
         head + "05" + "92000000024015" + "01" + "026869" + "8101" + "0141" + "00" + "00",
     ]:
         out.append(("notification", bytes.fromhex(hexed)))
+    # Subscription reference lists as s7commplus `_reference_list` writes them.
+    db, flags = 0x8A0E0001, 82
+    for items, counter in [
+        ([SubscriptionItem(db, (0xA,), reference_id=1)], 1),
+        ([SubscriptionItem(db, (0xA,), reference_id=1), SubscriptionItem(flags, (3, 0x10, 2), symbol_crc=0x12345678)], 3),
+        ([SubscriptionItem(80, (1, 2, 3, 4, 5, 6), reference_id=300)], 255),
+    ]:
+        out.append(("reflist", _reference_list(items, counter)))
     # Alarm notifications: a notification head without values, then the alarm subscription
     # id, a reserved word, return value 0x81 and the alarm objects (s7commplus's
     # tests/test_s7_alarm.py builds the same object, with and without its texts).
@@ -196,6 +413,23 @@ def seeds() -> list[tuple[str, bytes]]:
         stamped_head + "00" + "70000001" + "0000" + "81" + ALARM_OBJECT_WITHOUT_TEXTS,
     ]:
         out.append(("alarm", bytes.fromhex(hexed)))
+    # EXPLORE(theCPUexecUnit) replies of PLCSIM Advanced in RUN, RUN and STOP (s7commplus
+    # tests/fixtures/plcsim_cpu_exec_unit_20261008.py).
+    for hexed in CPU_EXEC_UNIT_REPLIES:
+        out.append(("cpustate", bytes.fromhex(hexed)))
+    # EXPLORE replies of blocks of a CPU 1512SP F-1 PN FW V1.8.4 (fixtures/s7-1500-v1.8-block-properties.json),
+    # each after its relation id.
+    # GetVarSubstreamed replies of a CPU 1512SP F-1 PN FW V1.8.4 to TIA Portal V21: the I&M
+    # records, the module name and the clock, and a refused read of a CPU 1211C FW V4.5.2
+    # (s7commplus tests/test_identification.py; the serial number is made up).
+    for hexed in IDENTIFICATION_REPLIES:
+        out.append(("varreply", bytes.fromhex(hexed)))
+    out.append(("clock", bytes.fromhex(CLOCK_REPLY)))
+    for kind, hexed in zip(("im0", "im1", "im2", "im3"), IDENTIFICATION_REPLIES[:4]):
+        out.append((kind, bytes.fromhex(hexed)[6:]))
+    captured = json.loads((ROOT / "fixtures" / "s7-1500-v1.8-block-properties.json").read_text())
+    for reply in captured["replies"]:
+        out.append(("blockprops", int(reply["relation_id"], 16).to_bytes(4, "big") + bytes.fromhex(reply["hex"])))
     return out
 
 
@@ -221,6 +455,17 @@ def python_decode(kind: str, data: bytes) -> str:
     return f"ok {value} {consumed}"
 
 
+def lean_as_python(kind: str, lean_line: str, python_line: str) -> str:
+    """The Lean oracle's answer in the form s7commplus gives it, where the two print a value differently."""
+    if kind == "varnames":
+        return lean_varnames(lean_line)
+    if kind == "blockprops":
+        return lean_block_properties(lean_line, python_line)
+    if kind in IM_TEXT_FIELDS:
+        return lean_im_texts(kind, lean_line)
+    return lean_line
+
+
 def main() -> None:
     rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
     inputs: list[tuple[str, bytes]] = []
@@ -238,8 +483,7 @@ def main() -> None:
     different: list[str] = []
     for (kind, data), lean_line in zip(inputs, lean):
         python_line = python_decode(kind, data)
-        if kind == "varnames":
-            lean_line = lean_varnames(lean_line)
+        lean_line = lean_as_python(kind, lean_line, python_line)
         if lean_line.startswith("ok") and python_line.startswith("ok"):
             outcome = "both-accept-equal" if lean_line == python_line else "accept-different"
             if outcome == "accept-different":
@@ -260,6 +504,7 @@ def main() -> None:
         print("  DIFFERENT", line)
     if different:
         raise SystemExit(f"{len(different)} inputs decode differently")
+    check_encoders(rng, 300)
 
 
 if __name__ == "__main__":

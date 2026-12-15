@@ -25,6 +25,29 @@ in the Python reference's representation:
   `ID:TICK:SEQUENCE:TIMESTAMP:COUNTER:ALARMS`, ALARMS being, for each object of the alarm
   class, `CPUALARMID/ALLSTATESINFO/DOMAIN/MESSAGETYPE/SEQUENCECOUNTER` joined by `,`
   (`alarmText`).
+- `cpustate`: the reply to an EXPLORE of the CPU execution unit (return value, ExploreId,
+  IntegrityId, object trees), as `RUN`, `STOP` or `UNKNOWN` (`readCpuState`).
+- `blockprops`: the relation id of a block (four bytes) and the reply to an EXPLORE of it
+  (return value, ExploreId, IntegrityId, object trees), as
+  `TYPE/NAME/NUMBER/LANGUAGE/LOAD/WORK/CODE/INTERFACE/DATA/LOADED/TITLES/COMMENTS/TYPEINFO/KIND`
+  (`blockProperties`): decimal numbers, `-` for an absent field, NAME as the hex of the
+  WString's bytes, TITLES and COMMENTS as `LCID=HEX` joined by `,`, and KIND `?` for a data
+  block whose IdentES document decides it, which is not modelled.
+- `varreply`: a GetVarSubstreamed reply payload, as `DATATYPE/HEX` (decimal datatype, the
+  value's bytes) (`decodeVariableReply`); CONSUMED is always 0.
+- `clock`: the reply to a read of the PLC clock, as microseconds since 1970 (`decodeClockReply`).
+- `im0`: an I&M0 record, as `ORDER/SERIAL/HARDWARE/FIRMWARE` (ORDER and SERIAL as hex, FIRMWARE
+  as `V1.8.4`) (`decodeIm0`); `im1`, `im2`, `im3`: an I&M1, I&M2 or I&M3 record, as the hex of
+  its text fields joined by `/` (`decodeImText`).
+- `reflist`: a subscription's reference list attribute value (flags, datatype, count and
+  VLQs), which must take the whole input, as `COUNTER|REF/AREA/LID.LID,...` (decimal)
+  (`Subscription.decodeReferenceList`).
+- `subreq`: not a decoder but the encoder check: a request spec (container, relation and cycle
+  as UInt32, the credit limit bits as UInt16, the change counter, route mode and item count
+  as bytes, then per item the reference id, access area, symbol CRC and sub-area as UInt32,
+  the LID count as a byte and the LIDs as UInt32, all big-endian), as the hex of
+  `Subscription.encodeSubscriptionRequest`; `subdel`: an object id (UInt32) and a form byte
+  (0 fixed, 1 VLQ), as the hex of `Subscription.encodeDeleteSubscription`.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -143,6 +166,57 @@ def alarmText (n : AlarmNotification) : Option String := do
   pure (s!"{subscriptionId.toNat}:{n.head.creditTick.toNat}:{n.head.sequenceNumber.toNat}:" ++
     s!"{timestamp}:{n.head.changeCounter.toNat}:{",".intercalate views}")
 
+def blockPropsText (p : BlockProperties) : String :=
+  let opt {α : Type} (f : α → String) : Option α → String := fun o => o.elim "-" f
+  let texts (entries : List (UInt32 × ByteArray)) :=
+    ",".intercalate (entries.map fun (lcid, text) => s!"{lcid.toNat}={toHex text}")
+  let kind := match p.dataBlockKind with
+    | some kind => kind.name
+    | none => if p.blockType = some "DB" then "?" else "-"
+  "/".intercalate [p.blockType.getD "-", opt toHex p.name, opt toString p.number, opt toString p.language,
+    opt toString p.loadMemory, opt toString p.workMemory,
+    opt (fun (v : UInt64) => toString v.toNat) p.codeModified,
+    opt (fun (v : UInt64) => toString v.toNat) p.interfaceModified,
+    opt (fun (v : UInt64) => toString v.toNat) p.dataModified,
+    opt (fun (v : UInt64) => toString v.toNat) p.lastLoaded,
+    texts p.title, texts p.comment, opt (fun (v : UInt32) => toString v.toNat) p.typeInfoRid, kind]
+
+def refListText (changeCounter : UInt8) (items : List Subscription.RefItem) : String :=
+  s!"{changeCounter.toNat}|" ++ ",".intercalate (items.map fun item =>
+    s!"{item.referenceId.toNat}/{item.accessArea.toNat}/" ++
+      ".".intercalate (item.lids.map fun lid => toString lid.toNat))
+
+def readUInt32List : Nat → Cursor → Except DecodeError (List UInt32 × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (value, cursor) ← cursor.readUInt32BE
+    let (rest, cursor) ← readUInt32List count cursor
+    pure (value :: rest, cursor)
+
+def readRefItems : Nat → Cursor → Except DecodeError (List Subscription.RefItem × Cursor)
+  | 0, cursor => pure ([], cursor)
+  | count + 1, cursor => do
+    let (referenceId, cursor) ← cursor.readUInt32BE
+    let (accessArea, cursor) ← cursor.readUInt32BE
+    let (symbolCrc, cursor) ← cursor.readUInt32BE
+    let (accessSubArea, cursor) ← cursor.readUInt32BE
+    let (lidCount, cursor) ← cursor.readUInt8
+    let (lids, cursor) ← readUInt32List lidCount.toNat cursor
+    let (rest, cursor) ← readRefItems count cursor
+    pure ({ referenceId, accessArea, symbolCrc, accessSubArea, lids } :: rest, cursor)
+
+def readSubscriptionSpec (cursor : Cursor) : Except DecodeError Subscription.Request := do
+  let (containerId, cursor) ← cursor.readUInt32BE
+  let (relationId, cursor) ← cursor.readUInt32BE
+  let (cycleMs, cursor) ← cursor.readUInt32BE
+  let (creditLimit, cursor) ← cursor.readUInt16BE
+  let (changeCounter, cursor) ← cursor.readUInt8
+  let (routeMode, cursor) ← cursor.readUInt8
+  let (count, cursor) ← cursor.readUInt8
+  let (items, cursor) ← readRefItems count.toNat cursor
+  cursor.finish
+  pure { containerId, relationId, items, cycleMs, creditLimit, changeCounter, routeMode }
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -163,12 +237,46 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
     | "varnames" => (decodeVarnameList cursor).map fun (list, c) =>
       (",".intercalate (list.names.map toHex), c.offset)
     | "notification" => (decodeNotification cursor).map fun (n, c) => (notificationText n, c.offset)
+    | "cpustate" =>
+      match exploreItems data true true with
+      | .ok items => match LeanS7CommPlus.readCpuState items with
+        | .ok state => .ok (state.name, 0)
+        | .error _ => .error (.invalidField 0 "no CPU execution unit")
+      | .error _ => .error (.invalidField 0 "EXPLORE reply")
+    | "blockprops" => do
+      let (rid, _) ← cursor.readUInt32BE
+      let items ← (exploreItems (data.extract 4 data.size) true true).mapError
+        fun _ => DecodeError.invalidField 4 "EXPLORE reply"
+      match blockProperties rid items with
+      | .ok p => pure (blockPropsText p, 0)
+      | .error _ => throw (.invalidField 4 "no such object")
+    | "varreply" => (decodeVariableReply data).map fun (datatype, value) =>
+      (s!"{datatype.toNat}/{toHex value}", 0)
+    | "clock" => (decodeClockReply data).map fun ns => (toString (ns.toNat / 1000), 0)
+    | "im0" => (decodeIm0 data).map fun v =>
+      (s!"{toHex v.orderNumber}/{toHex v.serialNumber}/{v.hardwareRevision.toNat}/" ++
+        s!"{Char.ofNat v.firmwarePrefix.toNat}{v.firmware.1.toNat}.{v.firmware.2.1.toNat}.{v.firmware.2.2.toNat}", 0)
+    | "im1" => (decodeImText im1BlockType im1Widths data).map fun fields => ("/".intercalate (fields.map toHex), 0)
+    | "im2" => (decodeImText im2BlockType im2Widths data).map fun fields => ("/".intercalate (fields.map toHex), 0)
+    | "im3" => (decodeImText im3BlockType im3Widths data).map fun fields => ("/".intercalate (fields.map toHex), 0)
     | "alarm" => do
       let (n, c) ← decodeAlarmNotification cursor
       if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")
       match alarmText n with
       | some text => pure (text, c.offset)
       | none => throw (.invalidField 0 "an alarm field is not an integer")
+    | "reflist" => do
+      let ((changeCounter, items), c) ← Subscription.decodeReferenceList cursor
+      if c.offset ≠ data.size then throw (.invalidField c.offset "trailing bytes")
+      pure (refListText changeCounter items, c.offset)
+    | "subreq" => (readSubscriptionSpec cursor).map fun request =>
+      (toHex (Subscription.encodeSubscriptionRequest request), 0)
+    | "subdel" => do
+      let (id, c) ← cursor.readUInt32BE
+      let (form, c) ← c.readUInt8
+      c.finish
+      if form > 1 then throw (.invalidField 4 "form")
+      pure (toHex (Subscription.encodeDeleteSubscription id (if form = 0 then .fixed else .vlq)), 0)
     | _ => .error (.invalidField 0 "unknown kind")
   match result with
   | .ok (value, consumed) => s!"ok {value} {consumed}"
