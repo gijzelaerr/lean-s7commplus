@@ -3168,6 +3168,29 @@ def testBlockInterface : IO Unit := do
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
 
+def testCommentResolution : IO Unit := do
+  let motor := "<BlockInterface><Part Kind=\"DataTypeSource\" Block=\"Motor\"><Payload><Root>" ++
+    "<Member Name=\"speed\" RID=\"0x02000005\" ID=\"51\" /></Root></Payload></Part></BlockInterface>"
+  let db := "<BlockInterface><Part Kind=\"DBSource\" Block=\"DB1\"><Payload><Root>" ++
+    "<Member Name=\"arr\" Type='Array[0..1] of \"Motor\"' RID=\"0x02010011\" ID=\"61\" />" ++
+    "<Member Name=\"plain\" RID=\"0x02000005\" ID=\"62\" /></Root></Payload></Part></BlockInterface>"
+  let comment (path lang text : String) : String :=
+    s!"<Comments><Comment Path=\"{path}\"><DictEntry Language=\"{lang}\">{text}</DictEntry></Comment></Comments>"
+  let some motorBlock := (Comments.forBlock (some motor) (some (comment "51" "en-US" "Speed"))).toOption
+    | throw (IO.userError "Motor")
+  let some dbBlock := (Comments.forBlock (some db) (some (comment "62" "de-DE" "Wert"))).toOption
+    | throw (IO.userError "DB1")
+  match Comments.resolve {} [("Motor", motorBlock), ("DB1", dbBlock)] ["DB1"] [] with
+  | .error m => throw (IO.userError m)
+  | .ok r =>
+    check (r.entries.map (·.1) == ["DB1.arr.speed", "DB1.plain"]) "resolved names"
+    check (r.find "DB1.arr[1].speed" == some "Speed") "an array element falls back to the array's field"
+    check (r.find "DB1.plain" (some "en-US") == none) "no text in that language"
+    check (r.languages == ["en-US", "de-DE"]) "languages in the order first seen"
+  match Comments.resolve { maxComments := 1 } [("Motor", motorBlock), ("DB1", dbBlock)] ["DB1"] [] with
+  | .ok _ => throw (IO.userError "comment limit not enforced")
+  | .error _ => pure ()
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -3233,4 +3256,5 @@ def main : IO Unit := do
   testInflate
   testXml
   testBlockInterface
+  testCommentResolution
   IO.println "All s7commplus-lean tests passed."

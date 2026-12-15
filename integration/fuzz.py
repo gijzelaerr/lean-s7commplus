@@ -155,6 +155,7 @@ PYTHON = {
     "linecomments": lambda data, offset: (line_comments(data), 0),
     "presets": lambda data, offset: (presets(data), 0),
     "interface": lambda data, offset: (block_interface(data), 0),
+    "resolve": lambda data, offset: (resolve_comments(data), 0),
     "tagxml": lambda data, offset: (tag_interface(data), 0),
     "idpath": lambda data, offset: (id_path(data), 0),
 }
@@ -446,16 +447,17 @@ def random_xml(rng: random.Random) -> str:
     return prolog + element(rng.randrange(1, 4)) + rng.choice(["", "\n", "<!-- end -->", " "])
 
 
-def mutate_xml(rng: random.Random, text: str) -> str:
+def mutate_xml(rng: random.Random, text: str, tokens: list[str] | None = None) -> str:
+    tokens = tokens or XML_TOKENS
     for _ in range(rng.randrange(1, 3)):
         i = rng.randrange(len(text) + 1)
         choice = rng.randrange(3)
         if choice == 0:
-            text = text[:i] + rng.choice(XML_TOKENS) + text[i:]
+            text = text[:i] + rng.choice(tokens) + text[i:]
         elif choice == 1:
             text = text[:i] + text[i + rng.randrange(1, 4):]
         else:
-            text = text[:i] + rng.choice(XML_TOKENS) + text[i + rng.randrange(1, 4):]
+            text = text[:i] + rng.choice(tokens) + text[i + rng.randrange(1, 4):]
     return text
 
 
@@ -643,6 +645,160 @@ def check_real_interfaces() -> None:
     print(f"{len(docs)} captured block interfaces and {len(cases) - len(docs)} LineComm paths ({resolved} resolved) read, {len(wrong)} differ")
     if len(lean) != len(cases) or wrong or not docs:
         raise SystemExit(f"{len(wrong)} captured interfaces or paths differ")
+
+
+def _str16(data: bytes, pos: int) -> tuple[str, int]:
+    (n,) = struct.unpack_from(">H", data, pos)
+    if pos + 2 + n > len(data):
+        raise ValueError("string")
+    return data[pos + 2 : pos + 2 + n].decode("utf-8"), pos + 2 + n
+
+
+def resolve_comments(data: bytes) -> str:
+    """Blocks and areas collected as CommentCollector.add collects them, resolved, and looked up."""
+    from s7commplus.blob_decompressor import PresetStream
+    from s7commplus.comments import CommentCollector, _BlockComments
+    from s7commplus.typeinfo import PROCESS_AREAS
+    from s7commplus.zlib_dicts import PresetIdentity
+
+    def stream(kind: str, text: str) -> list[PresetStream]:
+        return [PresetStream(PresetIdentity(0, kind, 0), text)] if text else []
+
+    max_comments, max_depth, count = struct.unpack_from(">IBB", data)
+    pos = 6
+    collector = CommentCollector()
+    for _ in range(count):
+        kind = data[pos]
+        pos += 1
+        if kind <= 1:
+            name, pos = _str16(data, pos)
+            iface, pos = _str16(data, pos)
+            lc, pos = _str16(data, pos)
+            if not name:
+                continue
+            if kind == 0:
+                collector._roots[name] = None
+            streams = stream("DebugInfo IntfDesc", iface) + stream("LineComm", lc)
+            if not streams:
+                continue
+            try:
+                collector._blocks[name] = _BlockComments.for_block(streams)
+            except ValueError:
+                pass
+        elif kind == 2:
+            idx = data[pos]
+            tags, pos = _str16(data, pos + 1)
+            tlc, pos = _str16(data, pos)
+            if idx >= len(PROCESS_AREAS):
+                raise ValueError("area index")
+            streams = stream("IntfDescTag", tags) + stream("TagLineComm", tlc)
+            if not streams:
+                continue
+            try:
+                collector._areas[PROCESS_AREAS[idx][1]] = _BlockComments.for_area(streams)
+            except ValueError:
+                pass
+        else:
+            raise ValueError("record kind")
+    queries = []
+    query_count = data[pos]
+    pos += 1
+    for _ in range(query_count):
+        name, pos = _str16(data, pos)
+        language, pos = _str16(data, pos)
+        queries.append((name, language or None))
+    comments = collector.resolve(max_comments=max_comments, max_depth=max_depth)
+
+    def texts_text(texts: dict[str, str]) -> str:
+        return ",".join(f"{lang.encode().hex()}:{t.encode().hex()}" for lang, t in texts.items())
+
+    entries = ";".join(f"{n.encode().hex()}={texts_text(comments._entries[n])}" for n in comments)
+    languages = ",".join(lang.encode().hex() for lang in comments.languages_present)
+    answers = ",".join(
+        ("-" if (found := comments.find(n, lang)) is None else found.encode().hex()) + "/" + texts_text(comments.languages(n))
+        for n, lang in queries
+    )
+    out = f"{entries}|{languages}|{answers}"
+    return out or "none"
+
+
+def _member(name: str, member_id: int, rid: str = "0x02000005", type_: str = "", sub: int | None = None) -> str:
+    attrs = f' Name="{name}" RID="{rid}" ID="{member_id}" LID="{member_id}" StdO="0"'
+    if type_:
+        attrs += f" Type='{type_}'"
+    if sub is not None:
+        attrs += f' SubPartIndex="{sub}"'
+    return f"<Member{attrs} />"
+
+
+def _interface(kind: str, block: str, members: list[str], subparts: list[str] = ()) -> str:
+    sub = f"<SubParts>{''.join(subparts)}</SubParts>" if subparts else ""
+    return (f'<BlockInterface><Part Kind="{kind}" Block="{block}"><Payload><Root>{"".join(members)}</Root></Payload>'
+            f"{sub}</Part></BlockInterface>")
+
+
+def _linecomm(rng: random.Random, paths: list[str], key: str = "Path", root: str = "Comments") -> str:
+    entries = []
+    for path in paths:
+        texts = "".join(f'<DictEntry Language="{lang}">{rng.choice(["Speed", "Drehzahl", "x", "", "A &amp; B"])}</DictEntry>'
+                        for lang in rng.sample(["en-US", "de-DE", "fr-FR", ""], rng.randrange(1, 3)))
+        entries.append(f'<Comment {key}="{path}">{texts}</Comment>')
+    return f"<{root}>{''.join(entries)}</{root}>"
+
+
+def random_program(rng: random.Random) -> bytes:
+    """A small program in the shape get_comments() sees: UDTs, an FB, data blocks and a process area."""
+    motor_part = _interface("DataTypeSource", "Motor", [_member("speed", 51), _member("on", 52, "0x02000001")])
+    motor_part = motor_part[len("<BlockInterface>") : -len("</BlockInterface>")]
+    records: list[tuple[int, str, str, str]] = []
+    pick = lambda options: rng.choice(options)  # noqa: E731
+    records.append((1, "Motor", _interface("DataTypeSource", "Motor", [
+        _member("speed", 51), _member("on", 52, "0x02000001"),
+        _member("pump", 53, "0x91010000", pick(['"Pump"', '"Motor"', "Int"]))]),
+        _linecomm(rng, rng.sample(["51", "52", "53", "53:1", "9"], rng.randrange(4)))))
+    records.append((1, "Pump", _interface("DataTypeSource", "Pump", [_member("level", 1), _member("back", 2, "0x91010000", pick(['"Motor"', '"Pump"', "Int"]))]),
+                    _linecomm(rng, rng.sample(["1", "2", "2:51"], rng.randrange(3)))))
+    db_members = [_member("m", 60, "0x91010000", '"Motor"', pick([0, None])),
+                  _member("arr", 61, "0x02010011", pick(['Array[0..1] of "Motor"', "Array[0..1, 0..2] of Int"])),
+                  _member("plain", 62), _member("s", 63, "0x91010000", "", 1)]
+    struct_part = '<Part Kind="Structure"><Payload><Member>' + _member("x", 3) + "</Member></Payload></Part>"
+    records.append((pick([0, 0, 1]), "DB1", _interface("DBSource", "DB1", db_members, [motor_part, struct_part]),
+                    _linecomm(rng, rng.sample(["62", "60:51", "61[0]", "61[0]:52", "61", "63:3", "63", "60[1]", "0"], rng.randrange(6)))))
+    records.append((0, "IDB", '<BlockInterface><Part Kind="Values" Block="IDB"><SubParts><Part Kind="BlockSource" Block="FB1">'
+                    "<Payload><Root>" + _member("v", 5) + _member("t", 6, "0x91010000", '"Motor"') + "</Root></Payload></Part></SubParts></Part></BlockInterface>",
+                    pick(["", _linecomm(rng, ["5"])])))
+    records.append((1, "FB1", _interface("BlockSource", "FB1", [_member("v", 5), _member("t", 6, "0x91010000", '"Motor"')]),
+                    _linecomm(rng, rng.sample(["5", "6", "6:51"], rng.randrange(3)))))
+    rng.shuffle(records)
+    records = records[: rng.randrange(2, len(records) + 1)]
+    if rng.random() < 0.2:
+        records.append((0, "DB1", "", ""))
+    out = bytearray()
+    body = bytearray()
+    n = 0
+    for kind, name, iface, lc in records:
+        if rng.random() < 0.15:
+            # ASCII only: the Lean reader refuses names outside ASCII, and a block it skips changes the result
+            iface = mutate_xml(rng, iface, [t for t in XML_TOKENS if t.isascii()])
+        body += bytes([kind]) + _s16(name) + _s16(iface) + _s16(lc)
+        n += 1
+    if rng.random() < 0.7:
+        tags = '<Tags><Ident Name="Start" LID="12" /><Ident Name="Valve" LID="13"><UserDataType>Motor</UserDataType></Ident></Tags>'
+        tlc = _linecomm(rng, rng.sample(["12", "13", "99"], rng.randrange(3)), key="RefID", root="TagLineComm")
+        body += bytes([2, rng.choice([0, 0, 2])]) + _s16(tags) + _s16(tlc)
+        n += 1
+    queries = ["DB1.plain", "DB1.m.speed", "DB1.arr[0].speed", "DB1.arr[1].speed", "DB1.arr[1].on", "DB1.arr[0,1]",
+               "DB1.arr", "DB1.s.x", "IDB.v", "IDB.t.speed", "IArea.Start", "IArea.Valve.speed", "MArea.Start", "x", ""]
+    chosen = rng.sample(queries, rng.randrange(1, 6))
+    tail = bytes([len(chosen)]) + b"".join(_s16(q) + _s16(rng.choice(["", "", "en-US", "de-DE"])) for q in chosen)
+    limits = struct.pack(">IB", rng.choice([1000000, 1000000, 3, 1, 0]), rng.choice([64, 64, 1, 0]))
+    out += limits + bytes([n]) + body + tail
+    return bytes(out)
+
+
+def _s16(text: str) -> bytes:
+    raw = text.encode()
+    return struct.pack(">H", len(raw)) + raw
 
 
 def alarm_records(data: bytes) -> tuple[str, int]:
@@ -1217,6 +1373,8 @@ def seeds() -> list[tuple[str, bytes]]:
             out.append(("idpath", bytes([len(path)]) + path.encode() + struct.pack(">H", len(text.encode())) + text.encode()))
     for text in TAG_SEEDS:
         out.append(("tagxml", text.encode()))
+    for k in range(6):
+        out.append(("resolve", random_program(random.Random(k))))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1345,6 +1503,7 @@ def main() -> None:
             inputs.append((kind, mutate(rng, seed)))
     inputs += xml_inputs(rng, 1500)
     inputs += interface_inputs(rng, 1000, real_interfaces()[0])
+    inputs += [("resolve", random_program(rng)) for _ in range(800)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,
