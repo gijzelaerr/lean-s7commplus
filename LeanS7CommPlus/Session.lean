@@ -310,6 +310,9 @@ inductive Request where
   /-- GetVarSubstreamed of an address of another object, such as the I&M records of
       object 49 (`LeanS7CommPlus.Identification`). -/
   | getVariableOf (objectId address : UInt32)
+  /-- SetVariable of an encoded value to an address of another object, such as the
+      operating-state request and the clock (`LeanS7CommPlus.Control`). -/
+  | setVariableOf (objectId address : UInt32) (value : ByteArray)
   /-- SetVarSubstreamed of the legitimation answer. -/
   | legitimate (answer : ByteArray)
   /-- SetVariable of a new encoded SecurityKey to address 1830: the key renewal. -/
@@ -330,6 +333,7 @@ def Request.function : Request → UInt16
   | .getVarSubstreamed _ => FunctionCode.getVarSubstreamed
   | .getVarSubstreamedV1 _ => FunctionCode.getVarSubstreamed
   | .getVariableOf .. => FunctionCode.getVarSubstreamed
+  | .setVariableOf .. => FunctionCode.setVariable
   | .legitimate _ => FunctionCode.setVarSubstreamed
   | .renewSessionKey _ => FunctionCode.setVariable
   | .setVariable .. => FunctionCode.setVariable
@@ -366,6 +370,7 @@ def Request.payload (session : Session) : Request → ByteArray
   | .getVarSubstreamed address => getVarSubstreamedPayload session.sessionId address
   | .getVarSubstreamedV1 address => getVarSubstreamedV1Payload session.sessionId address session.sequence
   | .getVariableOf objectId address => getVarSubstreamedPayload objectId address
+  | .setVariableOf objectId address value => setVariablePayload objectId address value
   | .legitimate answer => legitimatePayload session.sessionId answer
   | .renewSessionKey securityKey =>
     setVariablePayload session.sessionId AttributeId.sessionSetupLegitimation securityKey

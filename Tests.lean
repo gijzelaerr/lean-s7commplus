@@ -2986,6 +2986,31 @@ def testTypedWrites : IO Unit := do
     some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
     "each tag gets the value of its own form"
 
+/-- Routing notifications to subscriptions, as s7commplus's `SubscriptionRegistry` does. -/
+def testSubscriptionRegistry : IO Unit := do
+  let note (sequence tick : Nat) (counter : Nat := 0) : SubscriptionRegistry.Note :=
+    { subscriptionId := 7, changeCounter := counter, sequence, creditTick := tick }
+  let script : List SubscriptionRegistry.Op :=
+    [.route (note 0 0), .register 7 0 10 5 2, .route (note 1 0), .route (note 2 9), .route (note 5 0),
+     .route (note 6 0 1), .diagnostics 7, .pop 7, .clear, .pending, .unregister 7, .route (note 7 0)]
+  check (SubscriptionRegistry.runScript script == "n;r;m;m,15;m;n;d2/3/2;p7/0/2/9;c;s7/10/5/2;u;n;x1")
+    s!"registry script: {SubscriptionRegistry.runScript script}"
+
+/-- CPU control and the clock: the SetVariable payloads s7commplus sends
+    (`_build_set_operating_state_payload`, `clock_write_payload`). -/
+def testControl : IO Unit := do
+  check (operatingStatePayload OperatingStateRequest.stop.code ==
+      hexBytes "00000034019077000801000004e88969001200000000896a001300896b000400000000000000")
+    "STOP request payload"
+  check (operatingStatePayload OperatingStateRequest.run.code ==
+      hexBytes "00000034019077000803000004e88969001200000000896a001300896b000400000000000000")
+    "RUN request payload"
+  check (clockWritePayload 1797292800000000000 ==
+      hexBytes "00000032019275001018f14447755e0000000004e88969001200000000896a001300896b000400000000000000")
+    "clock write of 2026-12-15 00:00 UTC"
+  check (OperatingStateRequest.resetRetentive.target == none) "RESET_RETENTIVE is refused"
+  check (OperatingStateRequest.stop.target == some .stop) "STOP leads to STOP"
+
 /-- Session information from the handshake: OMS versions and the device string, as
     s7commplus `extract_session_oms_version` and `parse_device_string` read them. -/
 def testSessionInfo : IO Unit := do
@@ -3067,4 +3092,6 @@ def main : IO Unit := do
   testIdentification
   testTypedWrites
   testSessionInfo
+  testControl
+  testSubscriptionRegistry
   IO.println "All s7commplus-lean tests passed."

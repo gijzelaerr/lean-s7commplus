@@ -70,6 +70,7 @@ from s7commplus.codec import (
     parse_create_object_attributes,
 )
 from s7commplus.devices import parse_device_string
+from s7commplus._handshake import _build_set_operating_state_payload
 from s7commplus._session_core import SessionCore
 from s7commplus.connection import _parse_get_var_substreamed_response, _parse_protection_level_response
 from s7commplus.identification import (
@@ -81,6 +82,8 @@ from s7commplus.identification import (
     _IM3_DESCRIPTOR,
     _text,
     clock_from_reply,
+    clock_write_payload,
+    datetime_to_timestamp,
     parse_im0,
     parse_im1,
     parse_im2,
@@ -92,6 +95,8 @@ from s7commplus.protocol import DataType, Ids, ProtocolVersion
 from s7commplus.server import _parse_subscription_object
 from s7commplus.subscription import (
     SubscriptionItem,
+    SubscriptionNotification,
+    SubscriptionRegistry,
     _reference_list,
     build_delete_subscription_request,
     build_subscription_request,
@@ -479,6 +484,18 @@ def random_tag_writes(rng: random.Random) -> list[tuple[str, bytes, bytes | None
     return cases
 
 
+def random_control_requests(rng: random.Random) -> list[tuple[str, bytes, bytes | None]]:
+    """Operating-state requests and clock writes, as s7commplus builds them."""
+    code = rng.choice([1, 2, 3, 4, 0, -1, rng.randrange(-(2**31), 2**31)])
+    moment = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc) + datetime.timedelta(
+        microseconds=rng.choice([0, 1, rng.randrange(0, 2**62 // 1000)]))
+    nanoseconds = datetime_to_timestamp(moment)
+    return [
+        ("opstate", struct.pack(">i", code), _build_set_operating_state_payload(Ids.NATIVE_THE_CPU_EXEC_UNIT_RID, code)),
+        ("clockset", struct.pack(">Q", nanoseconds), clock_write_payload(moment)),
+    ]
+
+
 def check_encoders(rng: random.Random, count: int) -> None:
     """The Lean subscription, data-access and typed tag-write encoders against s7commplus, byte for byte."""
     cases: list[tuple[str, bytes, bytes | None]] = []
@@ -486,6 +503,7 @@ def check_encoders(rng: random.Random, count: int) -> None:
         cases.extend(random_tag_writes(rng))
     for _ in range(count):
         cases.extend(random_access_requests(rng))
+        cases.extend(random_control_requests(rng))
         spec, payload = random_subscription(rng)
         cases.append(("subreq", spec, payload))
         subscription_id, version = rng.getrandbits(32), rng.choice([1, 2, 3])
@@ -498,11 +516,94 @@ def check_encoders(rng: random.Random, count: int) -> None:
     expected = ["err" if payload is None else f"ok {payload.hex()} 0" for _, _, payload in cases]
     wrong = [f"{kind} {spec.hex()}: lean {line} python {want}"
              for (kind, spec, _), line, want in zip(cases, lean, expected) if line != want]
-    print(f"{len(cases)} subscription, data-access and tag-write payloads encoded, {len(wrong)} differ")
+    print(f"{len(cases)} subscription, data-access, tag-write and control payloads encoded, {len(wrong)} differ")
     for line in wrong[:20]:
         print("  DIFFERENT", line)
     if len(lean) != len(cases) or wrong:
         raise SystemExit(f"{len(wrong)} encoded payloads differ")
+
+
+def random_registry_script(rng: random.Random) -> tuple[bytes, str]:
+    """A script of SubscriptionRegistry operations and s7commplus's results, as the
+    `subregistry` kind of the Lean oracle prints them."""
+    registry = SubscriptionRegistry()
+    ids = [rng.getrandbits(32) for _ in range(3)]
+    sequences: dict[int, int] = {}
+    script, results = b"", []
+    if rng.random() < 0.1:
+        # More notifications for a subscription not yet registered than the orphan queue holds.
+        for sequence in range(rng.randrange(95, 110)):
+            script += struct.pack(">BIBIB", 3, ids[0], 0, sequence, 0)
+            registry.route(SubscriptionNotification(ids[0], 0, sequence, 0, {}, {}))
+            results.append("n")
+    for _ in range(rng.randrange(1, 120)):
+        op = rng.choices(range(1, 9), weights=[3, 1, 14, 4, 2, 1, 1, 1])[0]
+        subscription_id = rng.choice(ids)
+        if op == 1:
+            counter, limit = rng.randrange(4), rng.choice([-1, 0, 1, 2, 5, 10, 254, 255, rng.randrange(-32768, 32768)])
+            step, size = rng.choice([0, 1, 5, 200, 254, 255, rng.randrange(256)]), rng.choice([0, 1, 2, 3, 100])
+            script += struct.pack(">BIBhBH", 1, subscription_id, counter, limit, step, size)
+            try:
+                registry.register(subscription_id, [], change_counter=counter, credit_limit=limit,
+                                  credit_step=step, queue_size=size)
+                results.append("r")
+            except ValueError:
+                results.append("E")
+        elif op == 2:
+            script += struct.pack(">BI", 2, subscription_id)
+            registry.unregister(subscription_id)
+            results.append("u")
+        elif op == 3:
+            counter, tick = rng.randrange(4), rng.randrange(256)
+            sequence = sequences.get(subscription_id, 0) + rng.choice([1, 1, 1, 2, 5, 0, -1])
+            sequence = rng.getrandbits(32) if rng.random() < 0.02 else sequence % 2**32
+            sequences[subscription_id] = sequence
+            script += struct.pack(">BIBIB", 3, subscription_id, counter, sequence, tick)
+            notification = SubscriptionNotification(subscription_id, tick, sequence, counter, {}, {})
+            matched, credit = registry.route(notification)
+            results.append(("m" + ("" if credit is None else f",{credit}")) if matched else "n")
+        elif op in (4, 5):
+            script += struct.pack(">BI", op, subscription_id)
+            try:
+                if op == 4:
+                    popped = registry.pop(subscription_id)
+                    results.append("p" if popped is None else
+                                   f"p{popped.subscription_id}/{popped.change_counter}/{popped.sequence_number}/{popped.credit_tick}")
+                else:
+                    d = registry.diagnostics(subscription_id)
+                    results.append(f"d{d.queued_notifications}/{d.dropped_notifications}/{d.missed_sequence_updates}")
+            except KeyError:
+                results.append("E")
+        elif op == 6:
+            script += bytes([6])
+            registry.clear()
+            results.append("c")
+        elif op == 7:
+            script += bytes([7])
+            results.append("s" + ",".join(f"{p.subscription_id}/{p.credit_limit}/{p.credit_step}/{p.queue_size}"
+                                          for p in registry.pending_restore))
+        else:
+            script += struct.pack(">BI", 8, subscription_id)
+            registry.mark_restored(subscription_id)
+            results.append("k")
+    results.append(f"x{registry.unmatched_notifications}")
+    return script, ";".join(results)
+
+
+def check_registry(rng: random.Random, count: int) -> None:
+    """The Lean subscription registry model against s7commplus's SubscriptionRegistry."""
+    cases = [random_registry_script(rng) for _ in range(count)]
+    lean = subprocess.run(
+        [str(ORACLE)], input="".join(f"subregistry {script.hex()}\n" for script, _ in cases),
+        capture_output=True, text=True, check=True, timeout=300,
+    ).stdout.splitlines()
+    wrong = [f"{script.hex()}: lean {line} python {want}"
+             for (script, want), line in zip(cases, lean) if line != f"ok {want} 0"]
+    print(f"{len(cases)} subscription registry scripts run, {len(wrong)} differ")
+    for line in wrong[:5]:
+        print("  DIFFERENT", line)
+    if len(lean) != len(cases) or wrong:
+        raise SystemExit(f"{len(wrong)} registry scripts differ")
 
 
 def seeds() -> list[tuple[str, bytes]]:
@@ -765,6 +866,7 @@ def main() -> None:
     if different:
         raise SystemExit(f"{len(different)} inputs decode differently")
     check_encoders(rng, 300)
+    check_registry(rng, 300)
 
 
 if __name__ == "__main__":

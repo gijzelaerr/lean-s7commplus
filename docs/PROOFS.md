@@ -227,6 +227,35 @@ with zero bytes, or an IntegrityId and zero bytes (`exploreItems`, `zeroTrailer`
 an object early no longer makes the two read different CPU states. The fuzzer kinds
 `sessioninfo` and `createobj` compare both with s7commplus.
 
+### CPU control and the clock
+
+Module: `LeanS7CommPlus.Control`.
+
+The two writes that change the controller. `operatingStatePayload` is the SetVariable of a
+DINT request code to CPUexecUnit.OperatingStateREQ, `clockWritePayload` the SetVariable of a
+Timestamp to the clock attribute of object 50. `setVariablePayload_layout` gives the frame
+around the value, and `operatingStatePayload_value` and `clockWritePayload_value` read the
+value back from inside the payload. `PlcSession.setOperatingState` refuses the two untested
+requests as s7commplus does (`OperatingStateRequest.target_some`) and polls the CPU state
+until it reaches the target. The CLI sends either write only with `--allow-control`. The
+fuzzer kinds `opstate` and `clockset` compare the payloads with s7commplus byte for byte; the
+emulator does not model the CPU, so no CI run reaches a controller with them.
+
+### Routing subscription notifications
+
+Module: `LeanS7CommPlus.SubscriptionRegistry`.
+
+What a client does with the notifications of its data subscriptions, as s7commplus's
+`SubscriptionRegistry` does it for both of its clients: orphans that wait for their
+subscription, change counters, bounded queues, missed sequence numbers and credit updates.
+`SubscriptionRegistry.creditUpdate_range` proves every credit update is a limit the credit frame accepts (1 to
+255); `SubscriptionRegistry.apply_wellFormed` that no operation lets a queue grow beyond its size or the orphans
+beyond 100; `SubscriptionRegistry.route_retired` that a deleted subscription's late notifications are never
+queued; `SubscriptionRegistry.route_accept` and `SubscriptionRegistry.State.accept_missed` that a notification is taken by its
+subscription and the missed count grows by exactly the jump in sequence numbers. The fuzzer
+kind `subregistry` runs random scripts of every operation through both and compares each
+result.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.

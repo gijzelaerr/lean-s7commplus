@@ -57,8 +57,8 @@ and block upload and download (not implemented in Python either).
 | `write_tag`, `write_value` typed forms | Done for `write_tags`: `writeForm`, `typedValue_spec`, `PlcSession.writeTags`, fuzz kind `tagwrite`. `write_value` (Python values to bytes) is not modelled | | done |
 | `protection_level`, session info getters, `device_info` | Done: `Client.serverSessionRoles`, `sessionOmsVersion`, `deviceInfo` (device table generated from s7commplus), fuzz kinds `sessioninfo`, `createobj`. The TLS client keeps no CreateObject reply yet | | done |
 | `read_area`, `write_area` | Done: `ItemAddress.area`, `PlcSession.readArea`/`writeArea`; DB and area request payloads fuzzed byte for byte | | done |
-| `set_plc_time`, `set_plc_operating_state`, `request_operating_state` | None | Request encoders byte-equal to Python, reply decoders with theorems, behind an explicit flag | 2 PRs |
-| Subscriptions as client operations, `resubscribe` | Payloads and notifications only | Subscription state (credit, sequence numbers, resubscribe after reconnect); see TLA+ | 2 to 3 PRs |
+| `set_plc_time`, `set_plc_operating_state`, `request_operating_state` | Done: `operatingStatePayload`, `clockWritePayload`, `PlcSession.setOperatingState`/`setClock`, CLI behind `--allow-control`, fuzz kinds `opstate`, `clockset` | | done |
+| Subscriptions as client operations, `resubscribe` | Payloads, notifications and the notification routing (`SubscriptionRegistry`, fuzz kind `subregistry`); the client does not subscribe yet | Subscription state (credit, sequence numbers, resubscribe after reconnect); see TLA+ | 2 to 3 PRs |
 | Alarm subscriptions, `read_alarms`, alarm texts | Notifications only | Alarm subscription payloads, the `read_alarms` EXPLORE, text decoding | 2 PRs |
 | `get_comments`, `explore_xml`, IdentES, `program_objects` | None | zlib inflate with preset dictionaries in Lean (dictionaries loaded at runtime: LGPL), then LineComm and XML extraction | 3 PRs |
 | `reconnect`, `auto_reconnect`, `refresh_caches_if_program_changed` | None | Client lifecycle model; TLA+ | 1 to 2 PRs |

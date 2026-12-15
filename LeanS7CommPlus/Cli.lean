@@ -27,6 +27,10 @@ transport:
     write-lids-multi AREA:LID:LID=HEX...  one line per variable
     read-tags BLOCK.TAG...             one line per tag
     write-tags BLOCK.TAG=HEX...        one line per tag
+    set-clock NS --allow-control       set the clock (nanoseconds since 1970 UTC)
+    set-operating-state STOP|RUN --allow-control   change the operating state and wait for it
+
+The last two change the controller and run only with `--allow-control` after them.
 
 The multi-item commands read or write every item in as few requests as the limits allow
 and print, per item in order, the bytes as hex (`read-multi`), the datatype and bytes
@@ -100,7 +104,8 @@ def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
     "browse | cpu-state | block-properties RID | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
-    "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX...)"
+    "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
+    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control)"
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)
@@ -121,6 +126,8 @@ inductive Command where
   | writeLidsMulti (variables : List (UInt32 × List UInt32 × Value))
   | readTags (tags : List String)
   | writeTags (values : List (String × ByteArray))
+  | setClock (nanoseconds : UInt64)
+  | setOperatingState (request : OperatingStateRequest)
 
 /-- A number below `bound`. -/
 def parseBelow (bound : Nat) (parse : String → Option Nat) (text : String) : Option Nat :=
@@ -166,6 +173,11 @@ def parseCommand : List String → Option Command
         pure (area, lids, Value.scalar (.blob 0 (← parseHex hex)))
       | _ => none).map .writeLidsMulti
   | "read-tags" :: tags@(_ :: _) => some (.readTags tags)
+  | ["set-clock", nanoseconds, "--allow-control"] => do
+    let value ← nanoseconds.toNat?
+    if value < 2 ^ 64 then some (.setClock (UInt64.ofNat value)) else none
+  | ["set-operating-state", "STOP", "--allow-control"] => some (.setOperatingState .stop)
+  | ["set-operating-state", "RUN", "--allow-control"] => some (.setOperatingState .run)
   | "write-tags" :: values@(_ :: _) =>
     (values.mapM fun (entry : String) =>
       match entry.splitOn "=" with
@@ -311,6 +323,14 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
   | .writeTags values => do
     let (session, errors) ← PlcSession.writeTags session values limits
     for error in errors do IO.println (writtenLine error)
+    pure session
+  | .setClock nanoseconds => do
+    let session ← PlcSession.setClock session nanoseconds
+    IO.println "ok"
+    pure session
+  | .setOperatingState request => do
+    let session ← PlcSession.setOperatingState session request
+    IO.println "ok"
     pure session
 
 end LeanS7CommPlus.Cli
