@@ -49,7 +49,14 @@ from collections import Counter, deque
 from pathlib import Path
 
 from s7commplus import vlq
-from s7commplus.alarm import parse_alarm_notification
+from s7commplus.alarm import (
+    _alarm_from_object,
+    _alarm_texts,
+    _decode_objects,
+    build_alarm_explore_request,
+    build_alarm_subscription_request,
+    parse_alarm_notification,
+)
 from s7commplus.block_properties import language_tag, parse_block_properties
 from s7commplus.client import (
     _build_area_read_payload,
@@ -139,6 +146,7 @@ PYTHON = {
     "sessioninfo": lambda data, offset: (session_info(data), 0),
     "createobj": lambda data, offset: (create_object(data), 0),
     "incoming": lambda data, offset: (incoming(data), 0),
+    "alarmrecords": lambda data, offset: alarm_records(data),
 }
 
 _SERIAL = b"S C-ABC123456789".hex()
@@ -301,6 +309,57 @@ def alarm(body: bytes) -> tuple[str, int]:
         f"{a.cpu_alarm_id}/{a.all_states_info}/{a.domain}/{a.message_type}/{a.sequence_counter}" for a in n.alarms
     )
     return f"{n.subscription_id}:{n.credit_tick}:{n.sequence_number}:{timestamp}:{n.subscription_change_counter}:{alarms}", len(body)
+
+
+def alarm_records(data: bytes) -> tuple[str, int]:
+    """The alarm objects among consecutive objects as _alarm_from_object reads them, with the
+    texts before interpolation (the Lean model leaves the @N%fmt@ tokens in place)."""
+    objects, offset = _decode_objects(data, 0)
+    records = []
+    for obj in objects:
+        if obj.class_id != 2681:
+            continue
+        a = _alarm_from_object(obj, None)
+        raw_name = obj.attributes.get(233, "")
+        name = raw_name.encode().hex() if isinstance(raw_name, str) else "?"
+        texts = _alarm_texts(obj.attributes.get(2715), None, ())
+
+        def stamp(value: int | None) -> str:
+            return "-" if value is None else str(int(value))
+
+        text_list = ",".join(
+            f"{t.language_id}=" + "/".join(x.encode().hex() for x in (t.info_text, t.alarm_text, *t.additional_texts))
+            for t in texts.values()
+        )
+        records.append("|".join([
+            str(a.cpu_alarm_id), str(a.all_states_info), str(a.domain), str(a.message_type), str(a.sequence_counter),
+            name, a.state, stamp(a.timestamp), stamp(a.acknowledge_timestamp), a.hmi_info.hex(),
+            ",".join(v.hex() for v in a.associated_values), text_list,
+        ]))
+    return ";".join(records), offset
+
+
+def lean_alarm_records(line: str) -> str:
+    """The Lean oracle prints alarm names and texts raw; s7commplus decodes them as UTF-8 with replacement."""
+    if not line.startswith("ok "):
+        return line
+    value, consumed = line[3:].rsplit(" ", 1)
+
+    def text(hexed: str) -> str:
+        return bytes.fromhex(hexed).decode("utf-8", errors="replace").encode().hex()
+
+    records = []
+    for record in value.split(";") if value else []:
+        fields = record.split("|")
+        if fields[5] != "?":
+            fields[5] = text(fields[5])
+        if fields[11]:
+            fields[11] = ",".join(
+                entry.split("=", 1)[0] + "=" + "/".join(text(t) for t in entry.split("=", 1)[1].split("/"))
+                for entry in fields[11].split(",")
+            )
+        records.append("|".join(fields))
+    return f"ok {';'.join(records)} {consumed}"
 
 
 class PythonQuirk(Exception):
@@ -528,6 +587,23 @@ def random_control_requests(rng: random.Random) -> list[tuple[str, bytes, bytes 
     ]
 
 
+def random_alarm_subscription(rng: random.Random) -> tuple[str, bytes, bytes | None]:
+    """A random alarm subscription as the oracle's `alarmsub` spec and s7commplus's payload."""
+    container = rng.getrandbits(32)
+    credit = rng.choice([-1, 0, 10, 255, rng.randrange(-1, 256)])
+    full = rng.random() < 0.7
+    domains = [rng.choice([0xFFFF, rng.randrange(0x10000)]) for _ in range(rng.randrange(0, 5))] if full else []
+    languages = [rng.choice([1031, 1033, rng.getrandbits(32)]) for _ in range(rng.randrange(0, 4))] if full else []
+    spec = struct.pack(">IHB", container, credit & 0xFFFF, int(full)) + bytes([len(domains)])
+    spec += b"".join(struct.pack(">H", d) for d in domains) + bytes([len(languages)])
+    spec += b"".join(struct.pack(">I", lang) for lang in languages)
+    if full:
+        payload = build_alarm_subscription_request(container, languages, domains, credit)
+    else:
+        payload = build_alarm_subscription_request(container, None, None, credit, texts_and_domain_filter=False)
+    return "alarmsub", spec, payload
+
+
 def check_encoders(rng: random.Random, count: int) -> None:
     """The Lean subscription, data-access and typed tag-write encoders against s7commplus, byte for byte."""
     cases: list[tuple[str, bytes, bytes | None]] = []
@@ -541,6 +617,8 @@ def check_encoders(rng: random.Random, count: int) -> None:
         subscription_id, version = rng.getrandbits(32), rng.choice([1, 2, 3])
         cases.append(("subdel", struct.pack(">IB", subscription_id, 0 if version == 1 else 1),
                       build_delete_subscription_request(subscription_id, version)))
+        cases.append(random_alarm_subscription(rng))
+    cases.append(("alarmexplore", b"", build_alarm_explore_request()))
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {spec.hex()}\n" for kind, spec, _ in cases),
         capture_output=True, text=True, check=True, timeout=300,
@@ -752,6 +830,18 @@ def seeds() -> list[tuple[str, bytes]]:
         stamped_head + "00" + "70000001" + "0000" + "81" + ALARM_OBJECT_WITHOUT_TEXTS,
     ]:
         out.append(("alarm", bytes.fromhex(hexed)))
+    # The same alarm objects on their own, as an alarm EXPLORE reply carries them, and variants:
+    # a going alarm without a timestamp, a NULL state and texts in a struct.
+    going = ALARM_OBJECT.replace("a39471001700000a71", "a39475001700000a71")
+    for hexed in [
+        ALARM_OBJECT,
+        ALARM_OBJECT_WITHOUT_TEXTS + ALARM_OBJECT,
+        going,
+        ALARM_OBJECT_WITHOUT_TEXTS[:-2] + "a3947500000000" + "a2",
+        "a18a7e0001947900000000a3951b001700000001808a0014000003414243808b00150141" + "00a2",
+        "a10000000194790000a2" + ALARM_OBJECT + "00000000",
+    ]:
+        out.append(("alarmrecords", bytes.fromhex(hexed)))
     # EXPLORE(theCPUexecUnit) replies of PLCSIM Advanced in RUN, RUN and STOP (s7commplus
     # tests/fixtures/plcsim_cpu_exec_unit_20261008.py).
     for hexed in CPU_EXEC_UNIT_REPLIES:
@@ -863,6 +953,8 @@ def lean_as_python(kind: str, lean_line: str, python_line: str) -> str:
         return lean_block_properties(lean_line, python_line)
     if kind in IM_TEXT_FIELDS:
         return lean_im_texts(kind, lean_line)
+    if kind == "alarmrecords":
+        return lean_alarm_records(lean_line)
     return lean_line
 
 

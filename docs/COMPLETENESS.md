@@ -39,6 +39,10 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
 - subscribe to variables, receive their notifications and unsubscribe in plain and SessionKey
   sessions (`Client.subscribe`, `Client.receiveNotification`, `Client.unsubscribe`; queued while
   waiting for replies by `sortIncoming`, fuzzed against s7commplus);
+- read the active alarms, subscribe to alarms, receive and decode alarm notifications and
+  unsubscribe in plain and SessionKey sessions (`Client.readAlarms`, `Client.subscribeAlarms`,
+  `Client.receiveAlarmNotification`, `Client.unsubscribeAlarms`; payloads and alarm records
+  fuzzed against s7commplus, `encodeAlarmSubscription_split`), not run against a controller;
 - route data notifications to subscriptions as s7commplus does: orphans, change counters,
   bounded queues, missed sequence numbers and credit updates (`SubscriptionRegistry`,
   `SubscriptionRegistry.apply_wellFormed`, `SubscriptionRegistry.creditUpdate_range`; fuzzed against s7commplus's registry);
@@ -60,11 +64,9 @@ decisions for the owner, not unfinished work:
 - symbolic access by name: the owner chose it on 2026-12-06; reads by LID path, the type
   information and tag names are in the list above. Process areas (inputs, outputs, flags,
   timers, counters) by name are not;
-- alarms and subscriptions beyond decoding their notifications
-  (`LeanS7CommPlus.Notification`, `LeanS7CommPlus.Alarm`) and building a data subscription's
-  CreateObject and DeleteObject payloads (`LeanS7CommPlus.Subscription`): the client does not
-  create subscriptions, changing one, alarm subscriptions, an alarm's texts and state,
-  acknowledging;
+- subscriptions and alarms over TLS, changing a subscription, acknowledging an alarm, and the
+  interpolation of an alarm text's `@N%fmt@` tokens, which s7commplus does with Python's `%`
+  formatting (the Lean records keep the raw texts and the associated values);
 - comments, a block's IdentES document, CPU control (changing the operating state), setting
   the clock or the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to

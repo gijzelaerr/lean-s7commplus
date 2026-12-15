@@ -6,6 +6,7 @@ import LeanS7CommPlus.Tree
 import LeanS7CommPlus.Access
 import LeanS7CommPlus.Write
 import LeanS7CommPlus.Subscription
+import LeanS7CommPlus.Alarms
 
 /-!
 # Plain V1 sessions
@@ -336,6 +337,10 @@ inductive Request where
   /-- SetVariable of a subscription's credit limit, which the controller does not answer
       (s7commplus `_build_subscription_credit_frame`). -/
   | subscriptionCredit (subscriptionId : UInt32) (creditLimit : UInt16)
+  /-- CreateObject of an alarm subscription (`encodeAlarmSubscription`). -/
+  | createAlarmSubscription (subscription : AlarmSubscription)
+  /-- EXPLORE of the alarm subsystem's active alarms (`alarmExplorePayload`). -/
+  | exploreAlarms
 
 def Request.function : Request → UInt16
   | .initSsl => FunctionCode.initSsl
@@ -356,6 +361,8 @@ def Request.function : Request → UInt16
   | .createSubscription _ => FunctionCode.createObject
   | .deleteSubscription .. => FunctionCode.deleteObject
   | .subscriptionCredit .. => FunctionCode.setVariable
+  | .createAlarmSubscription _ => FunctionCode.createObject
+  | .exploreAlarms => FunctionCode.explore
 
 /-- The phase a request may be sent in. -/
 def Request.phase : Request → Phase
@@ -399,6 +406,8 @@ def Request.payload (session : Session) : Request → ByteArray
   | .deleteSubscription subscriptionId form => Subscription.encodeDeleteSubscription subscriptionId form
   | .subscriptionCredit subscriptionId creditLimit =>
     setVariablePayload subscriptionId subscriptionCreditLimitAddress (PValue.int creditLimit).encode
+  | .createAlarmSubscription subscription => encodeAlarmSubscription subscription
+  | .exploreAlarms => alarmExplorePayload
 
 /-- Send `request`: the frame to put on the wire and the session after it, or `none`
     when the request is not allowed in the session's phase. -/

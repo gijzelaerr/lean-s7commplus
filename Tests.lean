@@ -3006,6 +3006,52 @@ def testSubscriptionClient : IO Unit := do
      { referenceId := 2, accessArea := 0x52, symbolCrc := 0, accessSubArea := 3736, lids := [1] }])
     "subscription items numbered from 1, DB or controller sub-area"
 
+/-- Alarms: the CreateObject and EXPLORE payloads s7commplus builds
+    (`build_alarm_subscription_request`, `build_alarm_explore_request`), the record of the alarm
+    object s7commplus's tests/test_s7_alarm.py builds, and the S7-1200 order-number check. -/
+def testAlarms : IO Unit := do
+  check (encodeAlarmSubscription { containerId := 0x70000002 } == hexBytes (
+      "7000000200040000000000a17fffc00187690000a38169001517537562736372697074696f6e5f32" ++
+      "313437343637323635a3883a000202a3876a00030000a3876b000900a38810000202a38811000101" ++
+      "a3881820040388808480000000a38819000400a3881a000400a3881b000200a3881c000200a3881d" ++
+      "0007000aa3881e0003ffffa15101000194660000a381690015125337704472697665725f416c6172" ++
+      "6d696e67a3876d000203a3946310030a0000000000000000000000000000000000000000a3bc3320" ++
+      "0301ffffa3bf75200400a3bf6d000101a4946400000008a2a200000000"))
+    "alarm subscription as build_alarm_subscription_request(0x70000002)"
+  check (encodeAlarmSubscription { containerId := 0x70000002, creditLimit := 0xFFFF, textsAndDomainFilter := false } ==
+    hexBytes (
+      "7000000200040000000000a17fffc00187690000a38169001517537562736372697074696f6e5f32" ++
+      "313437343637323635a3883a000202a3876a00030000a3876b000900a38810000202a38811000101" ++
+      "a3881820040388808480000000a38819000400a3881a000400a3881b000200a3881c000200a3881d" ++
+      "0007ffffa3881e0003ffffa15101000194660000a381690015125337704472697665725f416c6172" ++
+      "6d696e67a3876d000203a3946310030a0000000000000000000000000000000000000000a4946400" ++
+      "000008a2a200000000"))
+    "S7-1200 alarm subscription without the filters, credit limit -1"
+  check (alarmExplorePayload == hexBytes "00000008946b010100000a946e946f9470947194759f6fbd058169bd6d951b0000000000")
+    "alarm EXPLORE as build_alarm_explore_request()"
+  let object := hexBytes (
+      "a18a7e000194790000a3946e000d8a7e0001002a0000a3946f000203a3947000030100a39f6f0008" ++
+      "01a3bd6d000411a381690015064d6f746f7231a3bd0500140003686d69a39471001700000a719b13" ++
+      "001000000000075bcd159b141014060109747970652d696e666f9080800500000000000000000302" ++
+      "000401000100010090a8817e0000000000000000030bfe093d46362b53322d473100a3951b4014a0" ++
+      "9c80010004496e666fa09c80020011416c61726d204031256440204035257340a0a480020005416c" ++
+      "65727400a2")
+  match decodeTrees object.size { data := object } with
+  | .ok (items, _) =>
+    match alarmRecords items with
+    | some [r] =>
+      check (r.cpuAlarmId == 0x8a7e0001002a0000 && r.allStatesInfo == 3 && r.domain == 256 &&
+        r.messageType == 1 && r.sequenceCounter == 17) "alarm integer fields"
+      check (r.name == some "Motor1".toUTF8 && r.state == "coming" && r.timestamp == some 123456789 &&
+        r.acknowledgeTimestamp == none && r.hmiInfo == "hmi".toUTF8) "alarm name, state and timestamps"
+      check (r.associatedValues.length == 6) "associated values"
+      check ((r.texts.map (·.languageId)) == [1031, 1033] &&
+        (r.texts.map (·.alarmText)) == ["Alarm @1%d@ @5%s@".toUTF8, "Alert".toUTF8]) "alarm texts by language, raw"
+    | _ => check false "one alarm record"
+  | .error _ => check false "alarm object decodes"
+  check (namesS71200 "1;6ES7 214-1AG40-0XB0 ;V4.2" && namesS71200 "  6AG1 212-1BE40-0XB0" &&
+    !namesS71200 "1;6ES7 512-1SK01-0AB0 ;V2.9" && !namesS71200 "1;6ES7 SIM-01200-VPLC") "S7-1200 order numbers"
+
 /-- Routing notifications to subscriptions, as s7commplus's `SubscriptionRegistry` does. -/
 def testSubscriptionRegistry : IO Unit := do
   let note (sequence tick : Nat) (counter : Nat := 0) : SubscriptionRegistry.Note :=
@@ -3115,4 +3161,5 @@ def main : IO Unit := do
   testControl
   testSubscriptionRegistry
   testSubscriptionClient
+  testAlarms
   IO.println "All s7commplus-lean tests passed."

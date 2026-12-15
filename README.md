@@ -130,6 +130,7 @@ Commands:
 | `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
 | `cpu-state`, `block-properties RID`, `identify`, `clock` | The CPU's operating state, a block's properties, the I&M records and module name, the PLC clock |
 | `subscribe COUNT AREA:LID:LID...` | Subscribe to the variables, print COUNT notifications (`REF=HEX` or `REF=error STATUS` per item) and unsubscribe. Plain and SessionKey sessions |
+| `alarms`, `subscribe-alarms COUNT` | The active alarms, one line per alarm after a count, or subscribe to alarms, print COUNT alarm notifications and unsubscribe. Plain and SessionKey sessions |
 | `set-clock NS --allow-control`, `set-operating-state STOP\|RUN --allow-control` | Set the PLC clock (nanoseconds since 1970, UTC) or switch the CPU to STOP or RUN and wait until it gets there. Refused without `--allow-control` |
 
 `s7commplus-lean-tls-cli` in [`tls/`](tls/README.md) runs the same commands over TLS 1.3,

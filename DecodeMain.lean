@@ -88,6 +88,18 @@ in the Python reference's representation:
   value, error list), as `refused` for a request refused as a whole (`WriteReply.perItem`),
   otherwise each item's error (`WriteReply.itemErrors`) joined by `,`: decimal, or `-` for an
   item the PLC accepted; CONSUMED is always 0.
+- `alarmsub`: not a decoder but the encoder check of alarm subscriptions: the container id
+  (UInt32), the credit limit bits (UInt16), a byte that is 1 for the domain filter and text
+  attributes, a domain count (a byte) and the domains (UInt16), a language count (a byte) and
+  the languages (UInt32), as the hex of `encodeAlarmSubscription`; `alarmexplore`: an empty
+  input, as the hex of `alarmExplorePayload`.
+- `alarmrecords`: consecutive objects (from `A1`), as the alarm records among them
+  (`alarmRecords`, s7commplus `_alarm_from_object`) joined by `;`, each as
+  `ID|ALLSTATES|DOMAIN|TYPE|SEQUENCE|NAME|STATE|TIMESTAMP|ACK|HMI|VALUES|TEXTS`: the integers
+  in decimal, NAME as hex (`?` for a value that is not a string), the timestamps `-` when
+  absent, VALUES the associated values' hex joined by `,`, and TEXTS per language
+  `LCID=INFO/ALARM/A3/../A11` in hex joined by `,`. What follows the objects is ignored, as
+  `_decode_objects` ignores it; CONSUMED is the offset after them.
 -/
 
 open LeanS7 LeanS7CommPlus
@@ -147,22 +159,6 @@ def notificationText (n : Notification) : String :=
   let timestamp := n.timestamp.elim "-" (fun t => toString t.toNat)
   s!"{n.subscriptionId.toNat}:{n.creditTick.toNat}:{n.sequenceNumber.toNat}:{timestamp}:" ++
     s!"{n.changeCounter.toNat}:{render values}:{render errors}"
-
-/-- The integer Python's `int()` gives an alarm attribute, for the integer datatypes. -/
-def pythonInt : Value → Option Int
-  | .scalar value =>
-    match value with
-    | .bool raw => some (if raw = 0 then 0 else 1)
-    | .usint x | .byte x => some x.toNat
-    | .sint bits => some (if bits.toNat < 128 then bits.toNat else (bits.toNat : Int) - 256)
-    | .uint x | .word x => some x.toNat
-    | .int bits => some (if bits.toNat < 32768 then bits.toNat else (bits.toNat : Int) - 65536)
-    | .udint x | .aid x | .dword x | .rid x => some x.toNat
-    | .dint x => some x.toInt
-    | .ulint x | .lword x | .timestamp x => some x.toNat
-    | .lint x | .timespan x => some x.toInt
-    | _ => none
-  | _ => none
 
 /-- The attributes of an object tree's outermost object, in order (`none` for a struct). -/
 def topAttributes (items : List Item) : List (UInt32 × Option Value) :=
@@ -256,6 +252,21 @@ def readSubscriptionSpec (cursor : Cursor) : Except DecodeError Subscription.Req
   let (items, cursor) ← readRefItems count.toNat cursor
   cursor.finish
   pure { containerId, relationId, items, cycleMs, creditLimit, changeCounter, routeMode }
+
+/-- An alarm subscription spec (`alarmsub`). -/
+def readAlarmSpec (cursor : Cursor) : Except DecodeError AlarmSubscription := do
+  let (containerId, cursor) ← cursor.readUInt32BE
+  let (creditLimit, cursor) ← cursor.readUInt16BE
+  let (flag, cursor) ← cursor.readUInt8
+  if flag > 1 then throw (.invalidField 6 "filter flag")
+  let (domainCount, cursor) ← cursor.readUInt8
+  let (domains, cursor) ← (List.range domainCount.toNat).foldlM
+    (fun (acc, c) _ => do let (d, c) ← c.readUInt16BE; pure (acc ++ [d], c)) ([], cursor)
+  let (languageCount, cursor) ← cursor.readUInt8
+  let (languages, cursor) ← (List.range languageCount.toNat).foldlM
+    (fun (acc, c) _ => do let (l, c) ← c.readUInt32BE; pure (acc ++ [l], c)) ([], cursor)
+  cursor.finish
+  pure { containerId, creditLimit, domains, languages, textsAndDomainFilter := flag == 1 }
 
 /-- A script of registry operations (`subregistry`): until the input ends, an operation
     byte and its fields, big-endian. `fuel` bounds the recursion; each operation takes a byte. -/
@@ -384,6 +395,15 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       pure (refListText changeCounter items, c.offset)
     | "subreq" => (readSubscriptionSpec cursor).map fun request =>
       (toHex (Subscription.encodeSubscriptionRequest request), 0)
+    | "alarmsub" => (readAlarmSpec cursor).map fun spec => (toHex (encodeAlarmSubscription spec), 0)
+    | "alarmexplore" => do
+      cursor.finish
+      pure (toHex alarmExplorePayload, 0)
+    | "alarmrecords" => do
+      let (items, c) ← decodeTrees data.size cursor
+      match alarmRecords items with
+      | some records => pure (";".intercalate (records.map Cli.alarmRecordText), c.offset)
+      | none => throw (.invalidField 0 "an alarm field is not an integer")
     | "subdel" => do
       let (id, c) ← cursor.readUInt32BE
       let (form, c) ← c.readUInt8

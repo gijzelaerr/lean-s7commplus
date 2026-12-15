@@ -16,6 +16,8 @@ import LeanS7CommPlus.Control
 import LeanS7CommPlus.Dispatch
 import LeanS7CommPlus.Notification
 import LeanS7CommPlus.SubscriptionRegistry
+import LeanS7CommPlus.Alarms
+import LeanS7CommPlus.Alarm
 
 /-!
 # A plain V1 client
@@ -97,6 +99,12 @@ structure Client where
       them at 1 and 0x7FFFC001). -/
   subscriptionChangeCounter : UInt8 := 1
   subscriptionRelationId : UInt32 := 0x7FFFC001
+  /-- The live alarm subscriptions of this session. -/
+  alarmIds : List UInt32 := []
+  /-- Deleted alarm subscriptions, whose late notifications are dropped. -/
+  retiredAlarmIds : List UInt32 := []
+  /-- Alarm notifications that arrived while waiting for a data notification. -/
+  alarmFrames : Array ByteArray := #[]
 
 private def awaitIO (operation : Async α) : IO α := do
   let task ← operation.toIO
@@ -591,6 +599,17 @@ def Client.awaitNotification (client : Client) : IO Client := do
   | .ok _ => pure client
   | .error message => throw <| IO.userError message
 
+/-- Alarm notifications kept for `receiveAlarmNotification` (s7commplus keeps 100). -/
+def maxQueuedAlarmFrames : Nat := 100
+
+/-- The subscription id of a notification message (from its opcode), if it has one. -/
+def notificationSubscriptionId (message : ByteArray) : Option UInt32 :=
+  if message.size ≥ 5 && message.get! 0 == 0x33 then
+    match ({ data := message, offset := 1 } : Cursor).readUInt32BE with
+    | .ok (id, _) => some id
+    | .error _ => none
+  else none
+
 /-- The next notification of a data subscription (of `subscriptionId`, or of any), as
     s7commplus routes it: notifications that arrived while waiting for replies come first,
     and a credit update is sent when the controller has used up its credits but one. -/
@@ -611,6 +630,17 @@ partial def Client.receiveNotification (client : Client) (subscriptionId : Optio
     client ← client.awaitNotification
   let some message := client.notifications[0]? | return (← client.receiveNotification subscriptionId)
   client := { client with notifications := client.notifications.extract 1 client.notifications.size }
+  -- Alarm notifications wait for `receiveAlarmNotification`; late ones of deleted alarm
+  -- subscriptions are dropped (s7commplus `receive_notification()`).
+  let frameId := (notificationSubscriptionId message).getD 0
+  if client.alarmIds.contains frameId then
+    let alarmFrames := if client.alarmFrames.size ≥ maxQueuedAlarmFrames then
+        client.alarmFrames.extract 1 client.alarmFrames.size
+      else client.alarmFrames
+    client := { client with alarmFrames := alarmFrames.push message }
+    return (← client.receiveNotification subscriptionId)
+  if client.retiredAlarmIds.contains frameId && (client.registry.find? frameId.toNat).isNone then
+    return (← client.receiveNotification subscriptionId)
   let notification ← match decodeNotification { data := message } with
     | .ok (notification, _) => pure notification
     | .error error => throw <| IO.userError s!"notification: {reprStr error}"
@@ -637,6 +667,132 @@ def Client.unsubscribe (client : Client) (subscriptionId : UInt32) : IO Client :
   | .ok 0 => pure { client with registry := client.registry.unregister subscriptionId.toNat }
   | .ok value => throw <| IO.userError s!"subscription delete failed: PLC returned {showCode value}"
   | .error error => throw <| IO.userError s!"DeleteObject reply: {reprStr error}"
+
+/-! ## Alarms -/
+
+/-- Whether a device string names an S7-1200 by its order number, as s7commplus's
+    `_S7_1200_ORDER_NUMBER` (`(?:^|;)\s*(?:6ES7|6AG1) 21\d-`) finds it. -/
+def namesS71200 (device : String) : Bool :=
+  let chars := device.toList
+  let matchesAt (rest : List Char) : Bool :=
+    let rest := rest.dropWhile isPythonSpace
+    ["6ES7 21".toList, "6AG1 21".toList].any fun pattern =>
+      rest.take pattern.length == pattern &&
+        match rest.drop pattern.length with
+        | digit :: '-' :: _ => '0' ≤ digit && digit ≤ '9'
+        | _ => false
+  matchesAt chars || (List.range chars.length).any fun i =>
+    chars[i]? == some ';' && matchesAt (chars.drop (i + 1))
+
+/-- Whether an alarm subscription may carry the domain filter and the text attributes:
+    not on an S7-1200, known by its key family or its device string (s7commplus
+    `_alarm_texts_and_domain_filter`). -/
+def Client.alarmTextsAndDomainFilter (client : Client) : Bool :=
+  let family := client.keyOwner.map (·.1)
+  let device := client.createReply.bind (sessionVersionString ·.serverSessionVersion)
+  !(family == some .s71200 || (device.map namesS71200).getD false)
+
+/-- The options of `Client.subscribeAlarms`, as s7commplus `create_alarm_subscription`
+    takes them: `none` for every language and every domain. -/
+structure AlarmOptions where
+  languages : Option (List UInt32) := none
+  domains : Option (List UInt16) := none
+  creditLimit : Int := 10
+
+/-- Subscribe to alarm events (s7commplus `create_alarm_subscription()`): the new alarm
+    subscription's object id. -/
+def Client.subscribeAlarms (client : Client) (options : AlarmOptions := {}) : IO (Client × UInt32) := do
+  let container := (client.createReply.map (·.subscriptionContainer)).getD 0
+  if container == 0 then
+    throw <| IO.userError "the PLC did not provide a subscription container object"
+  unless -1 ≤ options.creditLimit ∧ options.creditLimit ≤ 255 do
+    throw <| IO.userError "credit limit must be -1 (unlimited) or between 0 and 255"
+  let full := client.alarmTextsAndDomainFilter
+  if !full && (options.languages.isSome || options.domains.isSome) then
+    throw <| IO.userError "this PLC refuses the alarm domain filter and text languages in an alarm subscription"
+  let subscription : AlarmSubscription :=
+    { containerId := container, languages := options.languages.getD [],
+      domains := options.domains.getD [0xFFFF],
+      creditLimit := (Int16.ofInt options.creditLimit).toUInt16, textsAndDomainFilter := full }
+  let (client, payload) ← client.step (.createAlarmSubscription subscription)
+  let body ← client.bodyOf FunctionCode.createObject payload
+  let ids ← match createdObjectIds body with
+    | .ok ids => pure ids
+    | .error message => throw <| IO.userError s!"alarm subscription failed: {message}"
+  let some subscriptionId := ids.head? | throw <| IO.userError "alarm subscription failed: no object id"
+  let alarmIds := client.alarmIds.filter (· != subscriptionId) ++ [subscriptionId]
+  let retiredAlarmIds := client.retiredAlarmIds.filter (· != subscriptionId)
+  pure ({ client with alarmIds, retiredAlarmIds }, subscriptionId)
+
+/-- Delete one alarm subscription (s7commplus `delete_alarm_subscription()`); its queued
+    and late notifications are dropped. -/
+def Client.unsubscribeAlarms (client : Client) (subscriptionId : UInt32) : IO Client := do
+  unless client.alarmIds.contains subscriptionId do
+    throw <| IO.userError s!"unknown alarm subscription {subscriptionId}"
+  let (client, payload) ← client.step (.deleteSubscription subscriptionId client.qualifierForm)
+  match decodeReturnValue (← client.bodyOf FunctionCode.deleteObject payload) with
+  | .ok 0 =>
+    let alarmFrames := client.alarmFrames.filter (notificationSubscriptionId · != some subscriptionId)
+    pure { client with alarmIds := client.alarmIds.filter (· != subscriptionId),
+                       retiredAlarmIds := client.retiredAlarmIds ++ [subscriptionId], alarmFrames }
+  | .ok value => throw <| IO.userError s!"alarm subscription delete failed: PLC returned {showCode value}"
+  | .error error => throw <| IO.userError s!"DeleteObject reply: {reprStr error}"
+
+/-- An alarm notification as s7commplus's `AlarmNotification`. -/
+structure AlarmEvent where
+  subscriptionId : UInt32
+  creditTick : UInt8
+  sequenceNumber : UInt32
+  changeCounter : UInt8
+  timestamp : Option UInt64
+  alarms : List AlarmRecord
+
+/-- The event of an alarm notification message, as `parse_alarm_notification` reads it. -/
+def alarmEvent (message : ByteArray) : Except String AlarmEvent := do
+  let (n, _) ← (decodeAlarmNotification { data := message }).mapError
+    fun error => s!"alarm notification: {reprStr error}"
+  let objects := (n.alarms.map (·.objects)).getD []
+  let some alarms := (objects.filter isAlarmClass).mapM alarmRecord
+    | throw "alarm notification: an alarm field is not an integer"
+  let subscriptionId := match n.alarms with
+    | some alarmSection => if n.head.subscriptionId = 0 then alarmSection.subscriptionId else n.head.subscriptionId
+    | none => n.head.subscriptionId
+  pure { subscriptionId, creditTick := n.head.creditTick, sequenceNumber := n.head.sequenceNumber,
+         changeCounter := n.head.changeCounter, timestamp := n.head.timestamp, alarms }
+
+/-- The next alarm notification (s7commplus `receive_alarm_notification()`): queued alarm
+    notifications first; data notifications that come first are routed to their
+    subscriptions, and late ones of deleted alarm subscriptions are dropped. -/
+partial def Client.receiveAlarmNotification (client : Client) : IO (Client × AlarmEvent) := do
+  let mut client := client
+  let message ← match client.alarmFrames[0]? with
+    | some message =>
+      client := { client with alarmFrames := client.alarmFrames.extract 1 client.alarmFrames.size }
+      pure message
+    | none =>
+      if client.notifications.isEmpty then
+        client ← client.awaitNotification
+      let some message := client.notifications[0]? | return (← client.receiveAlarmNotification)
+      client := { client with notifications := client.notifications.extract 1 client.notifications.size }
+      pure message
+  let id := (notificationSubscriptionId message).getD 0
+  if (client.registry.find? id.toNat).isSome then
+    let notification ← match decodeNotification { data := message } with
+      | .ok (notification, _) => pure notification
+      | .error error => throw <| IO.userError s!"notification: {reprStr error}"
+    let note : SubscriptionRegistry.Note :=
+      { subscriptionId := notification.subscriptionId.toNat, changeCounter := notification.changeCounter.toNat,
+        sequence := notification.sequenceNumber.toNat, creditTick := notification.creditTick.toNat, message }
+    let (registry, matched, credit) := client.registry.route note
+    client := { client with registry }
+    if matched then
+      if let some limit := credit then
+        client ← client.sendCredit notification.subscriptionId limit
+    return (← client.receiveAlarmNotification)
+  if client.retiredAlarmIds.contains id then return (← client.receiveAlarmNotification)
+  match alarmEvent message with
+  | .ok event => pure (client, event)
+  | .error message => throw <| IO.userError message
 
 /-- Where this session's reply to a function carries its IntegrityId. -/
 def Client.responseIntegrity (client : Client) (function : UInt16) : ResponseIntegrity :=
@@ -784,6 +940,17 @@ def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
     throw "EXPLORE reply: bytes after its objects"
   pure items
 
+/-- The PLC's active alarms (s7commplus `read_alarms()`), from an EXPLORE of the alarm
+    subsystem. -/
+def Client.readAlarms (client : Client) : IO (Client × List AlarmRecord) := do
+  let (client, payload) ← client.step .exploreAlarms
+  match exploreItems payload (client.peer == .controller) client.keyed.isSome with
+  | .error message => throw <| IO.userError message
+  | .ok items =>
+    match alarmRecords items with
+    | some alarms => pure (client, alarms)
+    | none => throw <| IO.userError "alarm browse: an alarm field is not an integer"
+
 /-- The data blocks in the reply to an EXPLORE of thePLCProgram: relation id, name and
     number. s7commplus 0.3.0 sends the data blocks as consecutive top-level objects,
     later versions wrap them in thePLCProgram. -/
@@ -862,6 +1029,18 @@ class PlcSession (σ : Type) where
   /-- Delete a data subscription. -/
   unsubscribe : σ → UInt32 → IO σ :=
     fun _ _ => throw <| IO.userError "subscriptions are not supported in this session"
+  /-- The PLC's active alarms. -/
+  readAlarms : σ → IO (σ × List AlarmRecord) :=
+    fun _ => throw <| IO.userError "alarms are not supported in this session"
+  /-- Create an alarm subscription: its object id. -/
+  subscribeAlarms : σ → AlarmOptions → IO (σ × UInt32) :=
+    fun _ _ => throw <| IO.userError "alarms are not supported in this session"
+  /-- The next alarm notification. -/
+  receiveAlarmNotification : σ → IO (σ × AlarmEvent) :=
+    fun _ => throw <| IO.userError "alarms are not supported in this session"
+  /-- Delete an alarm subscription. -/
+  unsubscribeAlarms : σ → UInt32 → IO σ :=
+    fun _ _ => throw <| IO.userError "alarms are not supported in this session"
 
 /-- EXPLORE with this session's reply layout: a controller sends an ExploreId, and in a
     session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
@@ -881,6 +1060,10 @@ instance : PlcSession Client where
   getVariable := fun client objectId address => client.step (.getVariableOf objectId address)
   setVariable := fun client objectId address value => client.step (.setVariableOf objectId address value)
   subscribe := fun client variables options => client.subscribe variables options
+  readAlarms := Client.readAlarms
+  subscribeAlarms := fun client options => client.subscribeAlarms options
+  receiveAlarmNotification := Client.receiveAlarmNotification
+  unsubscribeAlarms := Client.unsubscribeAlarms
   receiveNotification := fun client id => client.receiveNotification id
   unsubscribe := Client.unsubscribe
 
