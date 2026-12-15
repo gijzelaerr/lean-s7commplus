@@ -449,6 +449,19 @@ Three whole blobs equal s7commplus's byte for byte, and the real
 CPU 1214C blob's header matches. `lean-s7commplus-cli --sessionkey` opens a
 SessionKey session with all draws random.
 
+### The AES inverse
+
+Module: `LeanS7CommPlus.AesInverse`.
+
+The inverse cipher undoes the encryption the client does, for every key schedule and
+round count: `Aes.decryptRounds_encryptRounds`, hence `Aes.decryptBlock_encryptBlock`
+(AES-128) and `Aes.decryptBlock256_encryptBlock256` (AES-256), for any 16-byte block.
+Step by step: `Aes.invSub_sub` (the inverse S-box), `Aes.invSubShift_subShift`,
+`Aes.invMixColumns_mixColumns` (from `Aes.xtime_xor`, multiplication by x is linear,
+and `Aes.invMixRow_mixRow` on one column) and `Aes.addRoundKey_addRoundKey`. PKCS#7:
+`Aes.pkcs7Unpad_pkcs7Pad`. That the tables and rounds are FIPS-197's stays a
+known-answer boundary.
+
 ### Key renewal
 
 Functions: `Client.renewSessionKey`, `Keyed.finishRenewal`.
