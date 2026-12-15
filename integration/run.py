@@ -1,6 +1,6 @@
 """End-to-end test of the Lean client against the Python s7commplus emulator.
 
-Starts integration/emulator.py, runs lean-s7commplus-cli against it, and checks each
+Starts integration/emulator.py, runs s7commplus-lean-cli against it, and checks each
 result against the emulator's data and against the Python client. The checks run
 against whole replies, against replies split into 8-byte fragments, and in V1
 SessionKey sessions with split replies and a key of family 01, then of family 00. In the SessionKey pass both clients get key2
@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sessionkey_emulator import KEY2, SESSION_KEY
 
 ROOT = Path(__file__).resolve().parent.parent
-CLI = ROOT / ".lake" / "build" / "bin" / ("lean-s7commplus-cli.exe" if os.name == "nt" else "lean-s7commplus-cli")
+CLI = ROOT / ".lake" / "build" / "bin" / ("s7commplus-lean-cli.exe" if os.name == "nt" else "s7commplus-lean-cli")
 
 
 KEYED = False

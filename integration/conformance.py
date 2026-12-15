@@ -7,7 +7,7 @@ answer as the Lean oracle on every case (conformance/v1/README.md).
 The inputs are the differential fuzzer's seeds (integration/fuzz.py), every
 truncation of each seed, two one-byte extensions and a fixed set of mutations
 drawn from a seeded generator that does not depend on Python's ``random``.
-The expected answers come from the Lean oracle (lean-s7commplus-decode), never
+The expected answers come from the Lean oracle (s7commplus-lean-decode), never
 from Python.
 
 usage:
@@ -139,7 +139,7 @@ def lean_oracle() -> list[str]:
     from fuzz import ORACLE
 
     if not ORACLE.exists():
-        raise SystemExit(f"{ORACLE} is missing: run `lake build lean-s7commplus-decode` first")
+        raise SystemExit(f"{ORACLE} is missing: run `lake build s7commplus-lean-decode` first")
     return [str(ORACLE)]
 
 
@@ -162,7 +162,7 @@ def build() -> dict[str, str]:
     files = {"decode.json": dump(decode)}
     manifest = {
         "manifest_version": 1,
-        "corpus": "lean-s7commplus-conformance",
+        "corpus": "s7commplus-lean-conformance",
         "corpus_version": CORPUS_VERSION,
         "lean_s7commplus_version": lake_version(),
         "lean_toolchain": (ROOT / "lean-toolchain").read_text(encoding="utf-8").strip(),

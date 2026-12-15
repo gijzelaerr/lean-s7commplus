@@ -62,7 +62,7 @@ An implementation that has only some decoders so far passes `--kinds u32,u64,i32
 ## How the corpus is made
 
 `python integration/conformance.py generate` writes `decode.json` and the manifest. It
-needs `lake build lean-s7commplus-decode` and the s7commplus version CI pins, because
+needs `lake build s7commplus-lean-decode` and the s7commplus version CI pins, because
 the inputs are the seeds of the differential fuzzer ([fuzz.py](../../integration/fuzz.py)),
 some of them encoded by s7commplus. From each seed it derives every truncation (at most
 24 evenly spaced lengths for long seeds), two one-byte extensions and 24 mutations

@@ -30,9 +30,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: leanprover/lean-action@v1
         with:
-          build-args: LeanS7CommPlus lean-s7commplus-tests lean-s7commplus-axioms lean-s7commplus-cli lean-s7commplus-decode
-      - run: lake exe lean-s7commplus-tests
-      - run: lake exe lean-s7commplus-axioms
+          build-args: LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
+      - run: lake exe s7commplus-lean-tests
+      - run: lake exe s7commplus-lean-axioms
       - name: Fixtures are valid JSON with even-length hex
         run: |
           python3 - <<'PY'
@@ -65,7 +65,7 @@ jobs:
       - name: The conformance corpus equals the generator's output
         run: python integration/conformance.py verify
       - name: The Lean decoder oracle passes the conformance corpus
-        run: python integration/conformance.py check-oracle .lake/build/bin/lean-s7commplus-decode${{ runner.os == 'Windows' && '.exe' || '' }}
+        run: python integration/conformance.py check-oracle .lake/build/bin/s7commplus-lean-decode${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: The Python decoders against the conformance corpus
         run: python integration/conformance.py check-python
 

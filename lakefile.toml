@@ -1,4 +1,4 @@
-name = "lean-s7commplus"
+name = "s7commplus-lean"
 version = "0.2.0"
 defaultTargets = ["LeanS7CommPlus"]
 
@@ -14,17 +14,17 @@ rev = "v0.4.0"
 name = "LeanS7CommPlus"
 
 [[lean_exe]]
-name = "lean-s7commplus-tests"
+name = "s7commplus-lean-tests"
 root = "Tests"
 
 [[lean_exe]]
-name = "lean-s7commplus-axioms"
+name = "s7commplus-lean-axioms"
 root = "AxiomAuditMain"
 
 [[lean_exe]]
-name = "lean-s7commplus-cli"
+name = "s7commplus-lean-cli"
 root = "CliMain"
 
 [[lean_exe]]
-name = "lean-s7commplus-decode"
+name = "s7commplus-lean-decode"
 root = "DecodeMain"

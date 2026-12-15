@@ -1,4 +1,4 @@
-# lean-s7commplus
+# s7commplus-lean
 
 An exploratory Lean 4 implementation of Siemens S7CommPlus, the protocol S7-1200 and
 S7-1500 controllers use for optimized and symbolic access. Its codecs and session state
@@ -41,7 +41,7 @@ a Lean server.
 
 Every theorem cited below, in [docs/PROOFS.md](docs/PROOFS.md) and in
 [docs/COMPLETENESS.md](docs/COMPLETENESS.md) is checked by `lake exe
-lean-s7commplus-axioms`, which also fails if any project theorem depends on an axiom
+s7commplus-lean-axioms`, which also fails if any project theorem depends on an axiom
 beyond `propext`, `Classical.choice` and `Quot.sound` (no `sorry`), or if a codec
 appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.md).
 
@@ -69,7 +69,7 @@ that fixes it, not a theorem.
 
 Besides the proofs, every change runs:
 
-- `lean-s7commplus-tests`: unit tests, VLQ vectors from s7commplus's `vlq.py`, and
+- `s7commplus-lean-tests`: unit tests, VLQ vectors from s7commplus's `vlq.py`, and
   [fixtures](fixtures/) from real controllers (every frame of a CPU 1214C V4.2.2 session
   decodes and re-encodes byte for byte);
 - `integration/run.py`: the Lean client against the Python s7commplus emulator, with whole
@@ -89,9 +89,9 @@ a decoder oracle with the line protocol of `DecodeMain.lean`, and
 `check-python` runs s7commplus's decoders against it.
 
 ```console
-lake build LeanS7CommPlus lean-s7commplus-tests lean-s7commplus-axioms lean-s7commplus-cli lean-s7commplus-decode
-lake exe lean-s7commplus-tests
-lake exe lean-s7commplus-axioms
+lake build LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
+lake exe s7commplus-lean-tests
+lake exe s7commplus-lean-axioms
 python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@<commit pinned in .github/workflows/ci.yml>"
 python integration/run.py
 python integration/fuzz.py
@@ -100,12 +100,12 @@ python integration/fuzz.py
 The command-line client:
 
 ```console
-lake exe lean-s7commplus-cli 127.0.0.1 PORT read 1 0 4
-lake exe lean-s7commplus-cli 127.0.0.1 PORT read-multi 1:0:4 7:0:4 99:0:1
-lake exe lean-s7commplus-cli --sessionkey HOST 102 read-lids 0x8A0E005A 11
-lake exe lean-s7commplus-cli --sessionkey HOST 102 read-tag GT_Scratch_Opt.Counter
-lake exe lean-s7commplus-cli --sessionkey HOST 102 read-tags GT_Scratch_Opt.Counter GT_Scratch_Opt.Total
-lake exe lean-s7commplus-cli --sessionkey HOST 102 type-info
+lake exe s7commplus-lean-cli 127.0.0.1 PORT read 1 0 4
+lake exe s7commplus-lean-cli 127.0.0.1 PORT read-multi 1:0:4 7:0:4 99:0:1
+lake exe s7commplus-lean-cli --sessionkey HOST 102 read-lids 0x8A0E005A 11
+lake exe s7commplus-lean-cli --sessionkey HOST 102 read-tag GT_Scratch_Opt.Counter
+lake exe s7commplus-lean-cli --sessionkey HOST 102 read-tags GT_Scratch_Opt.Counter GT_Scratch_Opt.Total
+lake exe s7commplus-lean-cli --sessionkey HOST 102 type-info
 ```
 
 Connection options, before the host:
@@ -130,7 +130,7 @@ Commands:
 | `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
 | `cpu-state`, `block-properties RID`, `identify`, `clock` | The CPU's operating state, a block's properties, the I&M records and module name, the PLC clock |
 
-`lean-s7commplus-tls-cli` in [`tls/`](tls/README.md) runs the same commands over TLS 1.3,
+`s7commplus-lean-tls-cli` in [`tls/`](tls/README.md) runs the same commands over TLS 1.3,
 using [tls13-lean](https://github.com/gijzelaerr/tls13-lean) (pure Lean over HACL*; needs
 a C compiler, Linux). Most current S7-1500s and S7-1200s from FW V4.3 accept only TLS
 sessions; the plain CLI reports their SERVICE_TLS_ONLY refusal.

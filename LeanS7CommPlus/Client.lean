@@ -385,7 +385,7 @@ def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := non
   -- The challenge is read with the generic layout for every family, as s7commplus
   -- `_renewal_challenge_payload` does: a CPU 1214C FW V4.2 rejects the S7-1200
   -- legitimation layout mid-session (s7commplus#169), and a CPU 1211C FW V4.5.2
-  -- configured as V4.2 reset the connection on it (lean-s7commplus run of 2026-11-29).
+  -- configured as V4.2 reset the connection on it (s7commplus-lean run of 2026-11-29).
   let read : Request := .getVarSubstreamed AttributeId.serverSessionRequest
   let (client, payload) ← client.step read
   let challenge ← orFail "renewal challenge" (decodeLegitimationChallenge payload)
@@ -524,7 +524,7 @@ def collectDataBlocks : List Item → Nat → Option (Nat × UInt32 × String ×
 /-- The items of the object trees in the reply to an EXPLORE. A controller follows the
     return value with the ExploreId (a fixed UInt32) and, in a session with IntegrityIds,
     the IntegrityId, before the objects: a CPU 1512SP F-1 PN FW V2.6 answers
-    `00 00000001 06 a1 …` (lean-s7commplus run of 2026-11-29; s7commplus
+    `00 00000001 06 a1 …` (s7commplus-lean run of 2026-11-29; s7commplus
     `_parse_alarm_explore_response`). The emulator starts the objects right away
     (`exploreHeader := false`). Every tree that follows is read. -/
 def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :

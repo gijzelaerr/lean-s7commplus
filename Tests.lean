@@ -3015,4 +3015,4 @@ def main : IO Unit := do
   testCpuState
   testBlockProperties
   testIdentification
-  IO.println "All lean-s7commplus tests passed."
+  IO.println "All s7commplus-lean tests passed."

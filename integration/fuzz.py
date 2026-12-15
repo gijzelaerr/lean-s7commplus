@@ -83,7 +83,7 @@ from s7commplus.subscription import (
 from s7commplus.typeinfo import parse_varname_list, parse_vartype_list
 
 ROOT = Path(__file__).resolve().parent.parent
-ORACLE = ROOT / ".lake" / "build" / "bin" / ("lean-s7commplus-decode.exe" if os.name == "nt" else "lean-s7commplus-decode")
+ORACLE = ROOT / ".lake" / "build" / "bin" / ("s7commplus-lean-decode.exe" if os.name == "nt" else "s7commplus-lean-decode")
 
 PYTHON = {
     "u32": vlq.decode_uint32_vlq,

@@ -26,7 +26,7 @@ open LeanS7
 
     EXPLORE has five, as s7commplus sends it (`integrity_tail=5`): a CPU 1512SP F-1 PN
     FW V2.6 answers an EXPLORE with the id before four bytes with a fatal SystemEvent,
-    and accepts s7commplus's (lean-s7commplus run of 2026-11-29). -/
+    and accepts s7commplus's (s7commplus-lean run of 2026-11-29). -/
 def Request.integrityTail : Request → Nat
   | .activate => 3
   | .getVarSubstreamedV1 _ => 3
@@ -63,7 +63,7 @@ def Session.sendKeyed (session : Session) (keyed : Keyed) (request : Request) :
     S7-1200 (key family 01) is not: s7commplus `_sends_session_activation` leaves it out,
     because a CPU 1215C FW V4.2 resets the connection on the next CreateObject after it
     (s7commplus#136), and a CPU 1211C FW V4.5.2 configured as V4.2 refused the first write
-    of a session that sent it, its write id one too high (lean-s7commplus run of
+    of a session that sent it, its write id one too high (s7commplus-lean run of
     2026-11-29). -/
 def sendsActivation (family : KeyFamily) : Bool := family != .s71200
 
@@ -72,7 +72,7 @@ def sendsActivation (family : KeyFamily) : Bool := family != .s71200
     KEY_QUALIFIER, and the next write-class IntegrityId is that number plus one, which is
     the session's sequence number right after the activation (`nextSequence`). TIA Portal
     and a WinCC panel activate with 4 and write with 5; a CPU 1512SP F-1 PN FW V2.6
-    answers a lower id with a fatal SystemEvent (s7commplus#248, and the lean-s7commplus
+    answers a lower id with a fatal SystemEvent (s7commplus#248, and the s7commplus-lean
     run of 2026-11-29: activation 3, s7commplus writes with 4, the counter from 0 is
     refused). Other families keep their counters. -/
 def Keyed.continueAfterActivation (keyed : Keyed) (family : KeyFamily) (nextSequence : UInt16) : Keyed :=
@@ -99,7 +99,7 @@ def Keyed.skipAfterLegitimation (keyed : Keyed) (family : KeyFamily) (legitimate
     s7commplus `_fragment_hmac` detects them: the state-resume chain of real S7-1500
     firmware, tags of their own on each fragment, or PLCSIM's feed-forward chain. A CPU
     1211C FW V4.5.2 (key family 01) did not use the state-resume chain for an EXPLORE
-    reply in two fragments (lean-s7commplus run of 2026-11-29), which s7commplus accepts.
+    reply in two fragments (s7commplus-lean run of 2026-11-29), which s7commplus accepts.
     Every chain is keyed with the session key, and a single fragment opens the same way in
     all three. -/
 def Keyed.openReply (keyed : Keyed) (reply : ByteArray) : Except OpenError ByteArray :=

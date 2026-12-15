@@ -1,6 +1,6 @@
-# lean-s7commplus repository guidance
+# s7commplus-lean repository guidance
 
-lean-s7commplus is an exploratory Lean 4 implementation of the Siemens S7CommPlus
+s7commplus-lean is an exploratory Lean 4 implementation of the Siemens S7CommPlus
 protocol with machine-checked codec properties. See
 [the implementation plan](docs/plans/implementation.md) for scope, phases and the
 owner's decisions.
@@ -8,12 +8,12 @@ owner's decisions.
 ## Layout
 
 - `LeanS7CommPlus/`: the library. `LeanS7CommPlus.lean` imports every module.
-- `Tests.lean`: deterministic unit and fixture tests (`lean-s7commplus-tests`).
+- `Tests.lean`: deterministic unit and fixture tests (`s7commplus-lean-tests`).
 - `AxiomAuditMain.lean`: fails if a project theorem depends on anything beyond
   `propext`, `Classical.choice` and `Quot.sound`, if the README, `docs/PROOFS.md` or
   `docs/COMPLETENESS.md` cites a theorem that does not exist, or if a codec (`decode*`,
   `encode*`, `parse*`) appears in no theorem and is not listed in `docs/COVERAGE.md`
-  (`lean-s7commplus-axioms`).
+  (`s7commplus-lean-axioms`).
 - `CliMain.lean`, `DecodeMain.lean`: the command-line client and the decoder oracle used by
   `integration/run.py` and `integration/fuzz.py`. The commands of both CLIs (this one and
   `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
@@ -26,9 +26,9 @@ owner's decisions.
 ## Required checks
 
 ```console
-lake build LeanS7CommPlus lean-s7commplus-tests lean-s7commplus-axioms lean-s7commplus-cli lean-s7commplus-decode
-lake exe lean-s7commplus-tests
-lake exe lean-s7commplus-axioms
+lake build LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
+lake exe s7commplus-lean-tests
+lake exe s7commplus-lean-axioms
 python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@<the commit .github/workflows/ci.yml pins>"
 python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
