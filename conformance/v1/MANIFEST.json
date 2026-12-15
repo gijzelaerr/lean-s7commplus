@@ -9,9 +9,9 @@
    "name": "decode.json",
    "protocol": "S7CommPlus decoder oracle",
    "schema_version": 1,
-   "cases": 4383,
-   "bytes": 1482724,
-   "sha256": "49763515a98463312f77a284aa93f50f2639f9bb07715973ec6b52950842a009",
+   "cases": 4453,
+   "bytes": 1497688,
+   "sha256": "ba6563b9b746fc5958b03d82edc578e575a2b18402e1911b7c91c670f75edd37",
    "generator": "python integration/conformance.py generate"
   }
  ]

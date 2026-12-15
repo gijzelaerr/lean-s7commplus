@@ -2,6 +2,7 @@ import Std.Async.TCP
 import LeanS7.Transport
 import LeanS7CommPlus.Session
 import LeanS7CommPlus.Fragments
+import LeanS7CommPlus.SystemEvents
 import LeanS7CommPlus.KeyedSession
 import LeanS7CommPlus.KeyDerivation
 import LeanS7CommPlus.Blob
@@ -122,22 +123,6 @@ def receiveMessage (connection : Transport.Connection) (timeoutMs : Option Nat)
     units := units + 1
   pure buffer
 
-/-- A SystemEvent the client may skip while it waits for a reply: one with a 16-byte
-    payload, or one whose payload has no Struct after its 16 fixed bytes (an informational
-    message such as LOGOUT). s7commplus `_system_event_return_value` treats both as
-    non-fatal, and a CPU 1512SP F-1 PN FW V2.6 sends a 16-byte one right before its reply
-    to a SessionKey renewal (lean-s7commplus run of 2026-11-29). Any other SystemEvent
-    may carry an error and is not skipped. -/
-def systemEventSkippable (payload : ByteArray) : Bool :=
-  payload.size == 16 ||
-    (20 ≤ payload.size && (payload.extract 16 20).toList != [0x00, 0x00, 0x00, 0x17])
-
-theorem systemEventSkippable_spec (payload : ByteArray) :
-    systemEventSkippable payload = true ↔
-      payload.size = 16 ∨
-        (20 ≤ payload.size ∧ (payload.extract 16 20).toList ≠ [0x00, 0x00, 0x00, 0x17]) := by
-  simp [systemEventSkippable, bne_iff_ne]
-
 /-- The payload of a SystemEvent frame (version `0xfe`), if `frame` is one. -/
 def systemEventPayload? (frame : ByteArray) : Option ByteArray :=
   if 4 ≤ frame.size ∧ frame.get! 0 = 0x72 ∧ frame.get! 1 = 0xfe then
@@ -210,7 +195,8 @@ def Client.exchange (client : Client) (request : Request) :
       | some (frame, header, sent, keyed) => pure (frame, header, sent, some keyed)
       | none => throw <| IO.userError s!"request {request.function} is not allowed in phase {repr client.session.phase}"
   Transport.sendData client.connection.socket frame client.timeoutMs
-  let replyFrame ← receiveReply client.connection client.timeoutMs
+  let replyFrame ← orFail "SystemEvent between reply fragments"
+    (dropSystemEvents (← receiveReply client.connection client.timeoutMs))
   let (reply, payload) ← match client.keyed with
     | none => orFail "reply header" (splitResponse (← orFail "reply frame" (reassemble replyFrame)).2)
     | some before =>

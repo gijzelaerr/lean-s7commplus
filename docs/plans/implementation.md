@@ -945,7 +945,8 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   after the session setup. With the earlier single-frame decoder, the split pass fails
   on the first read.
 - **Not covered.** SystemEvent frames that a PLC interleaves between fragments (the
-  Python client skips up to 16), and V3 fragments, whose data carries a chained HMAC.
+  Python client skips up to 16; later handled by `LeanS7CommPlus.SystemEvents`), and V3
+  fragments, whose data carries a chained HMAC.
 
 ## Phase 4 results (plain V1 against the emulator)
 

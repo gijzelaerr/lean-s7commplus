@@ -133,6 +133,15 @@ encoding of its fragments. `reassemble_bound`: at most `maxFragments` (4096)
 fragments and 65535 bytes per fragment. `reassemble_splitData`: reassembly undoes the
 emulator's split.
 
+Module: `LeanS7CommPlus.SystemEvents`.
+
+The client drops skippable SystemEvents (`systemEventSkippable`) between the fragments
+of a reply, each with or without its own trailer, before it reassembles the reply, and
+fails on any other SystemEvent there. `reassemble_dropSystemEvents`: for a reply with up
+to `maxSystemEventsPerResponse` (16) such events after its fragments, dropping and
+reassembling gives the reply's data. `dropSystemEvents_encodeFragments`: a reply without
+SystemEvents passes unchanged.
+
 ### Message headers and the integrity envelope
 
 Module: `LeanS7CommPlus.Message`.
