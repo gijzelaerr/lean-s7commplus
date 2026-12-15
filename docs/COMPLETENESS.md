@@ -67,8 +67,9 @@ decisions for the owner, not unfinished work:
 - subscriptions and alarms over TLS, changing a subscription, acknowledging an alarm, and the
   interpolation of an alarm text's `@N%fmt@` tokens, which s7commplus does with Python's `%`
   formatting (the Lean records keep the raw texts and the associated values);
-- comments and a block's IdentES document (the inflate they need is in
-  `LeanS7CommPlus.Inflate`), and the I&M records;
+- resolving comments onto variable names and a block's IdentES document (the inflate and
+  XML reading they need are in `LeanS7CommPlus.Inflate`, `LeanS7CommPlus.Xml` and
+  `LeanS7CommPlus.Comments`), and the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;
 - PLCSIM's key family 03 (plan phase 7f);

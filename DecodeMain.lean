@@ -88,6 +88,15 @@ in the Python reference's representation:
   value, error list), as `refused` for a request refused as a whole (`WriteReply.perItem`),
   otherwise each item's error (`WriteReply.itemErrors`) joined by `,`: decimal, or `-` for an
   item the PLC accepted; CONSUMED is always 0.
+- `xml`: a UTF-8 document, as the root element `(TAG,NAME=VALUE,...,TEXT,CHILD,...,TAIL)`
+  with every string in hex of its UTF-8, `TEXT` and `TAIL` `-` when absent or `t` and the hex
+  (`Xml.document`, Python's `ElementTree.fromstring`); CONSUMED is always 0.
+- `linecomments`: a key length (UInt8), the key and a UTF-8 document, as its comments
+  `VALUE=LANG:TEXT,...` joined by `;` in hex, or `none` (`Comments.lineComments`, s7commplus
+  `_parse_comments`); CONSUMED is always 0.
+- `presets`: bytes, as the preset-dictionary headers in them `OFFSET:KIND:VERSION` joined by
+  `;` (spaces in KIND as `_`, VERSION in hex), or `none` (`Comments.presetHeaders`, s7commplus
+  `iter_preset_headers`); CONSUMED is always 0.
 - `inflate`: a dictionary length (UInt16), the dictionary and a raw DEFLATE stream, as the
   hex of the output when its final block ends, or `truncated` when the input ends first;
   CONSUMED is always 0 (zlib may read a byte past the end of the stream) (`Inflate.inflate`, Python's
@@ -331,6 +340,28 @@ def readDbWrites : Nat → Cursor → Except DecodeError (List (ItemAddress × V
     let (rest, cursor) ← readDbWrites count cursor
     pure ((ItemAddress.db db start (UInt32.ofNat data.size), .scalar (.blob 0 data)) :: rest, cursor)
 
+def strHex (s : String) : String := toHex s.toUTF8
+
+mutual
+/-- An XML element as `(TAG,NAME=VALUE,...,TEXT,CHILDREN,...,TAIL)`, every string as the hex of
+    its UTF-8, a text or tail `-` when absent and `t` followed by the hex otherwise. -/
+def xmlText : Xml.Element → String
+  | ⟨tag, attrs, text, children, tail⟩ =>
+    let opt := fun (o : Option String) => match o with | some t => "t" ++ strHex t | none => "-"
+    "(" ++ strHex tag ++ String.join (attrs.map fun (n, v) => "," ++ strHex n ++ "=" ++ strHex v) ++
+      "," ++ opt text ++ xmlListText children ++ "," ++ opt tail ++ ")"
+def xmlListText : List Xml.Element → String
+  | [] => ""
+  | e :: es => "," ++ xmlText e ++ xmlListText es
+end
+
+def readDocument (data : ByteArray) : Except DecodeError Xml.Element :=
+  match String.fromUTF8? data with
+  | none => throw (.invalidField 0 "not UTF-8")
+  | some text => match Xml.document text with
+    | .ok e => pure e
+    | .error _ => throw (.invalidField 0 "not well-formed XML")
+
 def decodeLine (kind : String) (data : ByteArray) : String :=
   let cursor : Cursor := { data }
   let result : Except DecodeError (String × Nat) :=
@@ -399,6 +430,26 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       pure (refListText changeCounter items, c.offset)
     | "subreq" => (readSubscriptionSpec cursor).map fun request =>
       (toHex (Subscription.encodeSubscriptionRequest request), 0)
+    | "xml" => do
+      let e ← readDocument data
+      pure (xmlText e, 0)
+    | "linecomments" => do
+      let (n, c) ← cursor.readUInt8
+      if 1 + n.toNat > data.size then throw (.invalidField 0 "key length")
+      let key ← match String.fromUTF8? (data.extract 1 (1 + n.toNat)) with
+        | some k => pure k
+        | none => throw (.invalidField 1 "key is not UTF-8")
+      let _ := c
+      let e ← readDocument (data.extract (1 + n.toNat) data.size)
+      let comments := Comments.lineComments [e] key
+      let text := ";".intercalate (comments.map fun (v, texts) =>
+        strHex v ++ "=" ++ ",".intercalate (texts.map fun (l, t) => strHex l ++ ":" ++ strHex t))
+      pure (if text.isEmpty then "none" else text, 0)
+    | "presets" =>
+      let headers := Comments.presetHeaders data
+      let text := ";".intercalate (headers.map fun (o, p) =>
+        s!"{o}:{p.kind.replace " " "_"}:{(toHex (ByteArray.mk #[(p.version >>> 24).toUInt8, (p.version >>> 16).toUInt8, (p.version >>> 8).toUInt8, p.version.toUInt8]))}")
+      pure (if text.isEmpty then "none" else text, 0)
     | "inflate" => do
       let (n, c) ← cursor.readUInt16BE
       if 2 + n.toNat > data.size then throw (.invalidField 0 "dictionary length")
