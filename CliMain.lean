@@ -37,11 +37,16 @@ def usage : String :=
     "[--auto-reconnect] " ++ commandUsage
 
 /-- A lost connection, as s7commplus's `S7ConnectionError`: a disconnect or a socket
-    failure, not a timeout. -/
+    failure, not a timeout. Windows reports a send on a reset socket as an invalid
+    argument carrying an OS code (libuv's ENOTCONN, 4053); the client's own input errors
+    carry code 0. -/
 def connectionLost (error : IO.Error) : Bool :=
-  match classifyClientError error with
-  | .disconnected | .transport => true
-  | _ => false
+  match error with
+  | .invalidArgument _ code _ => code != 0
+  | _ =>
+    match classifyClientError error with
+    | .disconnected | .transport => true
+    | _ => false
 
 /-- Run a command; with auto-reconnect a read that finds the connection dropped
     reconnects and runs once more (`Lifecycle.withAutoReconnect`). -/
