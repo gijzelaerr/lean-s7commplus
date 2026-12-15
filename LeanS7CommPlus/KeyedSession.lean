@@ -67,8 +67,9 @@ def Session.sendKeyed (session : Session) (keyed : Keyed) (request : Request) :
     because a CPU 1215C FW V4.2 resets the connection on the next CreateObject after it
     (s7commplus#136), and a CPU 1211C FW V4.5.2 configured as V4.2 refused the first write
     of a session that sent it, its write id one too high (s7commplus-lean run of
-    2026-11-29). -/
-def sendsActivation (family : KeyFamily) : Bool := family != .s71200
+    2026-11-29). Nor is PLCSIM (key family 03): PLCSIM Advanced V8 resets the connection on
+    the next CreateObject after it (s7commplus#66). -/
+def sendsActivation (family : KeyFamily) : Bool := family == .s71500
 
 /-- An S7-1500 (key family 00) expects the write counter to continue from the session
     activation: the activation's ObjectQualifier carries its sequence number as

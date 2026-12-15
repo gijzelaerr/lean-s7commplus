@@ -17,7 +17,7 @@ import sys
 
 from s7commplus.protocol import Ids
 from s7commplus.server import S7CommPlusServer
-from sessionkey_emulator import FAMILY_00_FINGERPRINT, FINGERPRINT, make_server
+from sessionkey_emulator import FAMILY_00_FINGERPRINT, FINGERPRINT, PLCSIM_FINGERPRINT, make_server
 
 
 # Comment documents for get_comments (as in s7commplus tests/test_comments.py): DB1 has a member
@@ -95,11 +95,15 @@ def add_comments(server: S7CommPlusServer) -> None:
 def main() -> None:
     arguments = sys.argv[1:]
     sessionkey = "--sessionkey" in arguments
-    fingerprint = FAMILY_00_FINGERPRINT if "--family00" in arguments else FINGERPRINT
+    fingerprint = (
+        FAMILY_00_FINGERPRINT if "--family00" in arguments
+        else PLCSIM_FINGERPRINT if "--plcsim" in arguments
+        else FINGERPRINT
+    )
     # --rst-after-read: reset the connection after every GetMultiVariables reply, as some
     # S7-1200 firmware does after a symbolic read (s7commplus rst_after_symbolic_read).
     rst = "--rst-after-read" in arguments
-    numbers = [argument for argument in arguments if argument not in ("--sessionkey", "--family00", "--rst-after-read")]
+    numbers = [argument for argument in arguments if argument not in ("--sessionkey", "--family00", "--plcsim", "--rst-after-read")]
     max_response_pdu = int(numbers[0]) if numbers else None
     server = (
         make_server(max_response_pdu, fingerprint)

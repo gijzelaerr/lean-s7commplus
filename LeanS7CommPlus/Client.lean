@@ -16,6 +16,7 @@ import LeanS7CommPlus.Control
 import LeanS7CommPlus.Dispatch
 import LeanS7CommPlus.Notification
 import LeanS7CommPlus.SubscriptionRegistry
+import LeanS7CommPlus.Plcsim
 import LeanS7CommPlus.Alarms
 import LeanS7CommPlus.Alarm
 
@@ -367,6 +368,25 @@ partial def drawBlob (family : KeyFamily) (publicKey challenge : ByteArray) (key
   | some result => pure result
   | none => drawBlob family publicKey challenge key2?
 
+/-- An ephemeral P-256 scalar in `1 … n-1`, from 40 random bytes (the bias is below 2⁻⁶³). -/
+def drawScalar : IO Nat := do
+  let bytes ← IO.getRandomBytes 40
+  pure (Plcsim.beNat bytes % (Plcsim.P256.n - 1) + 1)
+
+/-- The PLCSIM blob and session key from fresh draws; with `testKey1` that key1 instead of a
+    drawn one (the emulator holds the session key derived from it). -/
+def drawPlcsimBlob (publicKey challenge : ByteArray) (testKey1 : Option ByteArray) :
+    IO (ByteArray × ByteArray) := do
+  let key1 ← match testKey1 with
+    | some key1 =>
+      if key1.size == 24 then pure key1 else throw <| IO.userError "a PLCSIM test key is 24 bytes"
+    | none => IO.getRandomBytes 24
+  let key2 ← IO.getRandomBytes 24
+  let iv ← IO.getRandomBytes 16
+  match Plcsim.plcsimBlob publicKey challenge key1 key2 iv (← drawScalar) with
+  | some result => pure result
+  | none => throw <| IO.userError "the PLCSIM public key is not a point of P-256"
+
 /-- Draw the legitimation's randomness and build the answer; drawn again in the
     negligible case that the ladder input gives the point at infinity. -/
 partial def drawLegitimationAnswer (family : KeyFamily) (publicKey sessionKey : ByteArray) (password : String)
@@ -374,7 +394,11 @@ partial def drawLegitimationAnswer (family : KeyFamily) (publicKey sessionKey : 
   let iv ← IO.getRandomBytes 16
   let blinding ← IO.getRandomBytes 20
   let prng2 ← IO.getRandomBytes 20
-  match legitimationAnswer family publicKey sessionKey password challenge iv blinding prng2 with
+  let scalar ← drawScalar
+  let answer := if family = .plcsim then
+      Plcsim.plcsimLegitimation publicKey sessionKey password challenge iv scalar
+    else legitimationAnswer family publicKey sessionKey password challenge iv blinding prng2
+  match answer with
   | some answer => pure answer
   | none => drawLegitimationAnswer family publicKey sessionKey password challenge
 
@@ -402,6 +426,11 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
     activation, the legitimation when a password is given, and the protection-level
     read, then V3 frames throughout.
 
+    PLCSIM (key family 03) builds its 216-byte blob (`Plcsim.plcsimBlob`), echoes the
+    ServerSessionVersion with the S7-1500's elements 315-318
+    (`Plcsim.patchServerSessionVersion`), sends no activation and answers the legitimation
+    with the 284-byte blob; its session key comes from key1, which `testKey2` replaces there.
+
     With `testKey2`, key2 is the given value instead of drawn. That is for the emulator,
     which holds a configured session key: the session key must be the one derived from
     a key2 the emulator knows. Every other draw is random either way. -/
@@ -411,11 +440,13 @@ def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challen
     | throw <| IO.userError s!"unsupported fingerprint {fingerprint}"
   let some publicKey := publicKey? fingerprint
     | throw <| IO.userError s!"no bundled public key for {fingerprint}"
-  if family = .plcsim then
-    throw <| IO.userError "PLCSIM (key family 03) is not supported"
-  let (blob, sessionKey) ← drawBlob family publicKey challenge testKey2
+  let (blob, sessionKey) ← if family = .plcsim then drawPlcsimBlob publicKey challenge testKey2
+    else drawBlob family publicKey challenge testKey2
   let securityKey := SecurityKey.ofKeys family publicKey sessionKey blob
-  let (client, setupReply) ← client.step (.setupSessionKey reply.serverSessionVersion securityKey.encode)
+  -- PLCSIM refuses the legitimation unless the echo carries the S7-1500's elements 315-318.
+  let echo := if family = .plcsim then Plcsim.patchServerSessionVersion reply.serverSessionVersion
+    else reply.serverSessionVersion
+  let (client, setupReply) ← client.step (.setupSessionKey echo securityKey.encode)
   Client.checkSetupReply setupReply
   let client := { client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }
   let client ← if sendsActivation family then pure (← client.step .activate).1 else pure client
@@ -498,6 +529,8 @@ def Client.reconnect (client : Client) : IO Client := do
     (`Keyed.finishRenewal`). Otherwise the connection is closed and an error raised. -/
 def Client.renewSessionKey (client : Client) (testKey2 : Option ByteArray := none) : IO Client := do
   let some (family, publicKey) := client.keyOwner | throw <| IO.userError "renewal needs a SessionKey session"
+  if family = .plcsim then
+    throw <| IO.userError "PLCSIM refuses a session key renewal (s7commplus sends none)"
   -- The challenge is read with the generic layout for every family, as s7commplus
   -- `_renewal_challenge_payload` does: a CPU 1214C FW V4.2 rejects the S7-1200
   -- legitimation layout mid-session (s7commplus#169), and a CPU 1211C FW V4.5.2

@@ -16,6 +16,9 @@ from s7commplus.vlq import encode_uint32_vlq
 FINGERPRINT = "01:BD426B091F08731A"
 # A key of family 00 (S7-1500), for the family-00 pass of run.py.
 FAMILY_00_FINGERPRINT = "00:0448ACCBD5A0BFD2"
+# A PLCSIM key (family 03). Its session key is derived from key1 rather than key2, so the
+# clients pass the emulator's key as key1 there.
+PLCSIM_FINGERPRINT = "03:09013727CCBFBF3C"
 CHALLENGE = bytes(range(20))
 # The clients get key2 instead of drawing it; the emulator holds the session key that
 # s7commplus derives from it and the challenge.

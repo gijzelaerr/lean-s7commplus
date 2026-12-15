@@ -146,6 +146,18 @@ in the Python reference's representation:
   an EXPLORE reply, as `t` and the hex of the first document s7commplus `find_and_decompress`
   returns, or `none`; a reply whose preset-dictionary stream is cut short is refused
   (`ExploreXml.findAndDecompress`); CONSUMED is always 0.
+- `gcm24`: not a decoder but the encryption check of `Plcsim.Gcm24.encrypt`: a 16-byte key, a
+  16-byte IV and the plaintext, as `CIPHER/TAG` in hex (s7commplus `AesGcm24`); CONSUMED is always 0.
+- `plcsimecho`: a ServerSessionVersion struct value, as the hex of what a PLCSIM session
+  echoes (`-` when empty): elements 315 to 318 set to the S7-1500's values (`Plcsim.patchServerSessionVersion`,
+  s7commplus `_patch_plcsim_server_session_version`); CONSUMED is always 0.
+- `plcsimblob`: the challenge (20 bytes), key1 and key2 (24 each), the IV (16), the seed's
+  scalar (32, big-endian) and the public key (64), as `BLOB/SESSIONKEY` in hex
+  (`Plcsim.plcsimBlob`, s7commplus `plcsim.authenticator.authenticate`); refused for a key
+  off the curve or a scalar out of range; CONSUMED is always 0.
+- `plcsimlegit`: the challenge (20 bytes), the session key (24), the IV (16), the scalar (32),
+  the public key (64) and the password (UTF-8), as the 284-byte answer in hex
+  (`Plcsim.plcsimLegitimation`, s7commplus `solve_legitimate_challenge_plcsim`); CONSUMED is always 0.
 - `alarmsub`: not a decoder but the encoder check of alarm subscriptions: the container id
   (UInt32), the credit limit bits (UInt16), a byte that is 1 for the domain filter and text
   attributes, a domain count (a byte) and the domains (UInt16), a language count (a byte) and
@@ -693,6 +705,26 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       | .ok none => pure ("none", 0)
       | .ok (some text) => pure ("t" ++ toHex text.toUTF8, 0)
       | .error message => throw (.invalidField 0 message)
+    | "gcm24" => do
+      if data.size < 32 then throw (.invalidField 0 "key and IV")
+      let (cipher, tag) := Plcsim.Gcm24.encrypt (data.extract 0 16) (data.extract 16 32) (data.extract 32 data.size)
+      pure (toHex cipher ++ "/" ++ toHex tag, 0)
+    | "plcsimecho" =>
+      let patched := Plcsim.patchServerSessionVersion data
+      pure (if patched.isEmpty then "-" else toHex patched, 0)
+    | "plcsimblob" => do
+      if data.size ≠ 20 + 24 + 24 + 16 + 32 + 64 then throw (.invalidField 0 "sizes")
+      let some (blob, sessionKey) := Plcsim.plcsimBlob (data.extract 116 180) (data.extract 0 20)
+          (data.extract 20 44) (data.extract 44 68) (data.extract 68 84) (Plcsim.beNat (data.extract 84 116))
+        | throw (.invalidField 0 "public key or scalar")
+      pure (toHex blob ++ "/" ++ toHex sessionKey, 0)
+    | "plcsimlegit" => do
+      if data.size < 20 + 24 + 16 + 32 + 64 then throw (.invalidField 0 "sizes")
+      let some password := String.fromUTF8? (data.extract 156 data.size) | throw (.invalidField 156 "password")
+      let some blob := Plcsim.plcsimLegitimation (data.extract 92 156) (data.extract 20 44) password
+          (data.extract 0 20) (data.extract 44 60) (Plcsim.beNat (data.extract 60 92))
+        | throw (.invalidField 0 "public key or scalar")
+      pure (toHex blob, 0)
     | "alarmsub" => (readAlarmSpec cursor).map fun spec => (toHex (encodeAlarmSubscription spec), 0)
     | "alarmexplore" => do
       cursor.finish

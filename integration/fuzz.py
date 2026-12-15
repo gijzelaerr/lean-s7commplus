@@ -155,6 +155,10 @@ PYTHON = {
     "linecomments": lambda data, offset: (line_comments(data), 0),
     "presets": lambda data, offset: (presets(data), 0),
     "explorexml": lambda data, offset: (explore_xml(data), 0),
+    "gcm24": lambda data, offset: (gcm24(data), 0),
+    "plcsimblob": lambda data, offset: (plcsim_blob(data), 0),
+    "plcsimecho": lambda data, offset: (__import__("s7commplus._handshake", fromlist=["x"])._patch_plcsim_server_session_version(data).hex() or "-", 0),
+    "plcsimlegit": lambda data, offset: (plcsim_legitimation(data), 0),
     "interface": lambda data, offset: (block_interface(data), 0),
     "resolve": lambda data, offset: (resolve_comments(data), 0),
     "commentobjects": lambda data, offset: (comment_objects(data), 0),
@@ -386,6 +390,81 @@ def random_explore_xml(rng: random.Random) -> bytes:
         parts.append(stream)
         parts.append(bytes(rng.randrange(256) for _ in range(rng.randrange(6))))
     return struct.pack(">H", len(dictionary)) + dictionary + b"".join(parts)
+
+
+def gcm24(data: bytes) -> str:
+    """A key, an IV and a plaintext, encrypted by s7commplus AesGcm24."""
+    from s7commplus.v1_session_key.aes_gcm import AesGcm24
+
+    if len(data) < 32:
+        raise ValueError("key and IV")
+    gcm = AesGcm24(data[:16])
+    gcm.start(data[16:32])
+    return gcm.encrypt(data[32:]).hex() + "/" + gcm.tag().hex()
+
+
+def plcsim_blob(data: bytes) -> str:
+    """The PLCSIM blob and session key from s7commplus's authenticator, with the draws given."""
+    from s7commplus.v1_session_key.plcsim.authenticator import authenticate
+
+    if len(data) != 180:
+        raise ValueError("sizes")
+    blob, session_key = authenticate(
+        data[0:20], data[116:180], key1=data[20:44], key2=data[44:68], iv=data[68:84],
+        scalar=int.from_bytes(data[84:116], "big"),
+    )
+    return blob.hex() + "/" + session_key.hex()
+
+
+def plcsim_legitimation(data: bytes) -> str:
+    """The PLCSIM legitimation answer from s7commplus, with the IV and the seed's scalar given."""
+    from s7commplus.v1_session_key.key_derivation import (
+        derive_challenge_encryption_key, derive_legitimation_challenge_key,
+    )
+    from s7commplus.v1_session_key.legitimation import solve_legitimate_challenge_plcsim
+    from s7commplus.v1_session_key.plcsim.seed import encrypt_seed
+
+    if len(data) < 156:
+        raise ValueError("sizes")
+    challenge, session_key, iv, scalar, public_key = data[0:20], data[20:44], data[44:60], data[60:92], data[92:156]
+    password = data[156:].decode("utf-8")
+    challenge_key = derive_challenge_encryption_key(derive_legitimation_challenge_key(session_key))
+    seed = encrypt_seed(public_key, challenge_key, int.from_bytes(scalar, "big"))
+    return solve_legitimate_challenge_plcsim(challenge, public_key, session_key, password, seed=seed, iv=iv).hex()
+
+
+_P256_ORDER = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+
+
+def plcsim_public_keys() -> list[bytes]:
+    """The bundled family-03 public keys of s7commplus."""
+    from s7commplus.v1_session_key.keys import fingerprints_for_family, get_public_key
+
+    return [get_public_key(fingerprint) for fingerprint in fingerprints_for_family(3)]
+
+
+def random_scalar(rng: random.Random) -> bytes:
+    return rng.choice([1, 2, _P256_ORDER - 1, _P256_ORDER, 0, rng.randrange(1, _P256_ORDER)]
+                      + [rng.randrange(1, _P256_ORDER)] * 6).to_bytes(32, "big")
+
+
+def random_plcsim(rng: random.Random) -> list[tuple[str, bytes]]:
+    """Inputs of the three PLCSIM kinds: bundled keys, now and then a key off the curve."""
+    keys = plcsim_public_keys()
+    def key() -> bytes:
+        chosen = rng.choice(keys)
+        if rng.randrange(8) == 0:
+            position = rng.randrange(64)
+            chosen = chosen[:position] + bytes([chosen[position] ^ 1]) + chosen[position + 1 :]
+        return chosen
+    def draw(n: int) -> bytes:
+        return bytes(rng.randrange(256) for _ in range(n))
+    password = rng.choice(["", "secret", "p\u00e4ss", "x" * 40])
+    return [
+        ("gcm24", draw(32) + draw(rng.randrange(80))),
+        ("plcsimblob", draw(20) + draw(24) + draw(24) + draw(16) + random_scalar(rng) + key()),
+        ("plcsimlegit", draw(20) + draw(24) + draw(16) + random_scalar(rng) + key() + password.encode()),
+    ]
 
 
 # Made-up preset dictionaries and documents in the style of the Siemens ones (which are
@@ -1688,6 +1767,16 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("identes", random_ident_es(random.Random(k))))
         out.append(("programobjects", random_program_objects(random.Random(k))))
         out.append(("explorexml", random_explore_xml(random.Random(k))))
+        out += random_plcsim(random.Random(k))
+    # ServerSessionVersion structs: PLCSIM Advanced's elements 315-318 around the PAOM
+    # string, a BLOB, an element the walk cannot size, and the terminator.
+    paom = b"1;6ES7 SIM-01500-VPLC ;V2.9"
+    elements = [
+        "823b0004" + "8240", "823c0004" + "8240", "823d0004" + "82c00140", "823e0004" + "8100",
+        "823f0015" + f"{len(paom):02x}" + paom.hex(), "82400014" + "03aabbcc", "82410002" + "07",
+    ]
+    for order in ([0, 1, 2, 3, 4], [4, 0, 1, 5, 2, 3], [0, 6, 1, 2, 3], [3, 2, 1, 0]):
+        out.append(("plcsimecho", bytes.fromhex("0017" + "0000013a" + "".join(elements[i] for i in order) + "00")))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1821,6 +1910,7 @@ def main() -> None:
     inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
     inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
     inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]
+    inputs += [case for _ in range(60) for case in random_plcsim(rng)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,
