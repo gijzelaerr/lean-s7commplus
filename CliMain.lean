@@ -43,6 +43,9 @@ def usage : String :=
 def connectionLost (error : IO.Error) : Bool :=
   match error with
   | .invalidArgument _ code _ => code != 0
+  -- On macOS a reset seen by a receive with a deadline (Std's `Selectable.one`) came back
+  -- as a user error holding the socket error's text (CI run of 2026-12-15).
+  | .userError message => message.startsWith "resource vanished (error code: "
   | _ =>
     match classifyClientError error with
     | .disconnected | .transport => true
