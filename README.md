@@ -57,7 +57,7 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 
 **Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
 SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time;
-tag-name resolution (`Symbols`) is tested against s7commplus on three CPUs; the IO code of
+splitting a tag name's text into steps is tested, not proved (resolving the steps is); the IO code of
 the clients and the CLI are not proved beyond the batch loops and the request path every
 request takes (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), but read controller
 bytes only through the proved decoders. Behaviour that only a controller decides (where a reply carries its

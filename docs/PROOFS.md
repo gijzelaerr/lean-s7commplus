@@ -208,6 +208,21 @@ as a whole. `Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
 given), and `TlsClient.readDbMulti` and `writeDbMulti`, use them. The payloads and splits
 equal s7commplus's byte for byte.
 
+### Tag names
+
+Modules: `LeanS7CommPlus.Symbols`, `LeanS7CommPlus.SymbolsAssurance`.
+
+`leaves` lists a data block's tags as s7commplus's browse() does, and `resolveLeaf` turns a
+tag name back into LIDs. `LeanS7CommPlus.leaves_resolve`: every tag `leaves` lists has name
+steps that print as its name (`renderSteps`), and any text `parseName` splits into those
+steps resolves to exactly that tag's LIDs and software datatype, through structs, arrays
+of any dimension (BOOL rows padded to 8), arrays of structs and members without a name.
+The condition, `TypesResolvable`, is that the members of each type object have distinct
+names and every member is a scalar, a struct or an array with an element; the tests check
+it on their type objects. `LeanS7CommPlus.leavesOf_resolve` is the induction behind it, and
+`LeanS7CommPlus.positions_indicesOf` that an element's printed indices give back its
+position.
+
 ### Session information
 
 Modules: `LeanS7CommPlus.SessionInfo`, `LeanS7CommPlus.Devices`, `LeanS7CommPlus.Session`.
@@ -873,8 +888,8 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   ladder, the GF(2¹²⁸) checksum, SHA-1, SHA-256, HMAC) are checked against known-answer
   vectors from Python and RFC 4231 only; none is proved equal to its standard, and none
   is constant-time. Only output sizes are proved.
-- Tag-name resolution (`LeanS7CommPlus.Symbols`) is tested against s7commplus's browse()
-  on three CPUs, not proved.
+- Splitting tag-name text into steps (`parseName`) is tested, not proved (the toolchain has no
+  `String.splitOn` lemmas); resolving the steps is proved (`LeanS7CommPlus.leaves_resolve`).
 - The IO code of the clients is proved only for the request path every request takes
   (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`); the operations built on it, the
   connection setup, the `tls/` package and the CLI are not, and read controller bytes

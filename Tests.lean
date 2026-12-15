@@ -2742,6 +2742,8 @@ def testSymbolNames : IO Unit := do
   check (names.length == 5 + 6 + 2 * 12) "every element and member is a leaf"
   check ((leaves types 77).all fun leaf => (resolveName types 77 (leaf.name.drop 1).toString).toOption == some leaf.lids)
     "every array leaf resolves to its own LIDs"
+  check (decide (TypesResolvable types) && decide (TypesResolvable scratch))
+    "the test types meet `leaves_resolve`'s condition: distinct member names, supported shapes"
   check ((leaves types 77).all fun leaf =>
       (resolveLeaf types 77 (leaf.name.drop 1).toString).toOption == some (leaf.lids, leaf.softdatatype))
     "every array leaf resolves to its own software datatype"
