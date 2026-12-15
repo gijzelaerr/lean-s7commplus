@@ -443,7 +443,8 @@ def main() -> None:
         try:
             for check in (["--pin", pin], ["--insecure"]):
                 label = check[0]
-                browse = cli(check, port, "browse")
+                # The emulator sends no ExploreId before the objects of an EXPLORE reply.
+                browse = cli(check, port, "browse", options=("--emulator",))
                 expect(browse.returncode == 0, f"{label}: browse exits 0", browse)
                 expect("connected over TLSv1.3" in browse.stderr, f"{label}: the session runs over TLS 1.3", browse)
                 if label == "--insecure":
