@@ -88,6 +88,10 @@ in the Python reference's representation:
   value, error list), as `refused` for a request refused as a whole (`WriteReply.perItem`),
   otherwise each item's error (`WriteReply.itemErrors`) joined by `,`: decimal, or `-` for an
   item the PLC accepted; CONSUMED is always 0.
+- `inflate`: a dictionary length (UInt16), the dictionary and a raw DEFLATE stream, as the
+  hex of the output when its final block ends, or `truncated` when the input ends first;
+  CONSUMED is always 0 (zlib may read a byte past the end of the stream) (`Inflate.inflate`, Python's
+  `zlib.decompressobj(wbits=-15, zdict=...)`).
 - `alarmsub`: not a decoder but the encoder check of alarm subscriptions: the container id
   (UInt32), the credit limit bits (UInt16), a byte that is 1 for the domain filter and text
   attributes, a domain count (a byte) and the domains (UInt16), a language count (a byte) and
@@ -395,6 +399,14 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       pure (refListText changeCounter items, c.offset)
     | "subreq" => (readSubscriptionSpec cursor).map fun request =>
       (toHex (Subscription.encodeSubscriptionRequest request), 0)
+    | "inflate" => do
+      let (n, c) ← cursor.readUInt16BE
+      if 2 + n.toNat > data.size then throw (.invalidField 0 "dictionary length")
+      let dictionary := data.extract 2 (2 + n.toNat)
+      match Inflate.inflate dictionary (data.extract (2 + n.toNat) data.size) with
+      | .done output _ => pure (toHex output, 0)
+      | .truncated => pure ("truncated", 0)
+      | .invalid _ => throw (.invalidField c.offset "invalid deflate stream")
     | "alarmsub" => (readAlarmSpec cursor).map fun spec => (toHex (encodeAlarmSubscription spec), 0)
     | "alarmexplore" => do
       cursor.finish

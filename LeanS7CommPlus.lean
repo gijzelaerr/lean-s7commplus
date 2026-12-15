@@ -18,6 +18,7 @@ import LeanS7CommPlus.Write
 import LeanS7CommPlus.Notification
 import LeanS7CommPlus.Alarm
 import LeanS7CommPlus.Alarms
+import LeanS7CommPlus.Inflate
 import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
 import LeanS7CommPlus.Identification

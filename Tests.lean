@@ -3052,6 +3052,28 @@ def testAlarms : IO Unit := do
   check (namesS71200 "1;6ES7 214-1AG40-0XB0 ;V4.2" && namesS71200 "  6AG1 212-1BE40-0XB0" &&
     !namesS71200 "1;6ES7 512-1SK01-0AB0 ;V2.9" && !namesS71200 "1;6ES7 SIM-01200-VPLC") "S7-1200 order numbers"
 
+/-- Inflate: stored, fixed and dynamic blocks and a preset-dictionary zlib stream, as
+    Python's zlib decodes them. -/
+def testInflate : IO Unit := do
+  let result (r : Inflate.InflateResult) : String := match r with
+    | .done output consumed => s!"done {String.ofList (output.toList.map fun b => Char.ofNat b.toNat)} {consumed}"
+    | .truncated => "truncated"
+    | .invalid message => s!"invalid {message}"
+  check (result (Inflate.inflate ByteArray.empty (hexBytes "010300fcff616263")) == "done abc 8") "stored block"
+  check (result (Inflate.inflate ByteArray.empty (hexBytes "cb48cdc9c957c8409000")) == "done hello hello hello 9")
+    "fixed Huffman block with a back-reference"
+  check (result (Inflate.inflate ByteArray.empty (hexBytes "cb48cdc9c957c840")) == "truncated") "truncated stream"
+  check (result (Inflate.inflate ByteArray.empty (hexBytes "07")) == "invalid invalid block type") "block type 3"
+  check (result (Inflate.inflate ByteArray.empty (hexBytes "010300fdff616263")) == "invalid invalid stored block lengths")
+    "stored lengths that do not match"
+  let dictionary := "<Comment Path=\"\">".toUTF8
+  let expected := String.join (List.replicate 5 "<Comment Path=\"1\"><Comment Path=\"2\">")
+  match Inflate.zlibPreset [ByteArray.empty, dictionary] (hexBytes "787d351e057cb3411530c410311a7c6a00") 0 with
+  | some r => check (result r == s!"done {expected} 11") s!"preset-dictionary stream: {result r}"
+  | none => check false "the dictionary is found by its Adler-32"
+  check (Inflate.zlibPreset [ByteArray.empty] (hexBytes "787d351e057cb3411530c410311a7c6a00") 0).isNone
+    "an unknown dictionary"
+
 /-- Routing notifications to subscriptions, as s7commplus's `SubscriptionRegistry` does. -/
 def testSubscriptionRegistry : IO Unit := do
   let note (sequence tick : Nat) (counter : Nat := 0) : SubscriptionRegistry.Note :=
@@ -3162,4 +3184,5 @@ def main : IO Unit := do
   testSubscriptionRegistry
   testSubscriptionClient
   testAlarms
+  testInflate
   IO.println "All s7commplus-lean tests passed."
