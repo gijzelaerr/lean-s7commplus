@@ -363,13 +363,31 @@ def Client.exchange (client : Client) (request : Request) :
     IO (ResponseHeader × ByteArray × RequestHeader × Session × Option Keyed × Array ByteArray) :=
   client.exchangeW client.ioWire request
 
-/-- Run one request through the session state machine. -/
-def Client.step (client : Client) (request : Request) (sessionId : ByteArray → Option UInt32 := fun _ => none) :
-    IO (Client × ByteArray) := do
-  let (reply, payload, header, sent, keyed, notifications) ← client.exchange request
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- Run one request through the session state machine over `wire`: the exchange, then
+    `Session.receive`, which refuses a reply that does not answer the request. -/
+def Client.stepW (wire : Wire m) (client : Client) (request : Request)
+    (sessionId : ByteArray → Option UInt32 := fun _ => none) : m (Client × ByteArray) := do
+  let (reply, payload, header, sent, keyed, notifications) ← client.exchangeW wire request
   let some next := sent.receive request header reply (sessionId payload)
-    | throw <| IO.userError s!"reply function {reply.function} sequence {reply.sequence} does not answer request {header.function} sequence {header.sequence}"
+    | failW s!"reply function {reply.function} sequence {reply.sequence} does not answer request {header.function} sequence {header.sequence}"
   pure ({ client with session := next, keyed, notifications }, payload)
+
+/-- Send a request that gets no answer over `wire` (a subscription's credit update): the
+    frame `Client.prepare` makes, and the client with the session and keys after it. -/
+def Client.sendOnlyW (wire : Wire m) (client : Client) (request : Request) (refusal : String) : m Client := do
+  let some (frame, _, session, keyed) := client.prepare request | failW refusal
+  wire.send frame
+  pure { client with session, keyed }
+
+end Wire
+
+/-- Run one request through the session state machine (`Client.stepW` on the socket). -/
+def Client.step (client : Client) (request : Request) (sessionId : ByteArray → Option UInt32 := fun _ => none) :
+    IO (Client × ByteArray) :=
+  client.stepW client.ioWire request sessionId
 
 /-- Decode a CreateObject reply; when it opened no session, say why if its return value
     does (`createObjectRefusal`), such as a PLC that accepts only TLS sessions. Otherwise
@@ -773,17 +791,7 @@ def Client.sendCredit (client : Client) (subscriptionId : UInt32) (creditLimit :
   unless 1 ≤ creditLimit ∧ creditLimit ≤ 255 do
     throw <| IO.userError "credit limit must be between 1 and 255"
   let request := Request.subscriptionCredit subscriptionId (UInt16.ofNat creditLimit)
-  match client.keyed with
-  | none =>
-    let some (frame, _, session) := client.session.send request
-      | throw <| IO.userError "credit update outside a ready session"
-    Transport.sendData client.connection.socket frame client.timeoutMs
-    pure { client with session }
-  | some keyed =>
-    let some (frame, _, session, keyed) := client.session.sendKeyed keyed request
-      | throw <| IO.userError "credit update outside a ready session"
-    Transport.sendData client.connection.socket frame client.timeoutMs
-    pure { client with session, keyed := some keyed }
+  client.sendOnlyW client.ioWire request "credit update outside a ready session"
 
 /-- Wait for the next frame when no request is outstanding: a notification is queued,
     a skippable SystemEvent or a late reply (such as one to a credit update) is passed

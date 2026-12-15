@@ -15,6 +15,10 @@ controller or an attacker can send:
   what `Client.acceptReply` makes of one received frame, which `sortIncoming` classified as
   the reply to the request's sequence number (so a stale reply or a notification is never
   taken for it) and which holds no SystemEvent at its start.
+* `ClientIO.step_sends`, `ClientIO.step_ok` — a step (`Client.stepW`, which every
+  operation of the client runs per request) sends the same, and a successful one moved the
+  session by `Session.receive`, so only with a reply that answers the request.
+* `ClientIO.sendOnly_sends` — a credit update sends the prepared frame once, or nothing.
 * `ClientIO.receiveMessage_complete` — a received message is complete (`fragmentsComplete`).
 
 What is not covered: `Transport.sendData` and `Transport.receiveData` themselves (the
@@ -272,6 +276,62 @@ theorem exchange_ok {client : Client} {request : Request} {t t' : Trace}
     cases hv : client.acceptReply request header replyFrame with
     | ok value => rw [hv] at ha; obtain ⟨rfl, -⟩ := pure_ok ha; rfl
     | error message => rw [hv] at ha; exact absurd ha failW_not_ok
+
+/-! ## A step through the session state machine -/
+
+
+/-- A step sends what its exchange sends: the prepared frame once, or nothing. -/
+theorem step_sends (client : Client) (request : Request) (sessionId : ByteArray → Option UInt32) (t : Trace) :
+    (after (client.stepW traceWire request sessionId t)).sent =
+      match client.prepare request with
+      | some (frame, _) => t.sent.push frame
+      | none => t.sent := by
+  show (after (EStateM.bind (client.exchangeW traceWire request) _ t)).sent = _
+  unfold EStateM.bind
+  have h := exchange_sends client request t
+  cases hx : client.exchangeW traceWire request t with
+  | error e t' => simp only [hx, after] at h ⊢; exact h
+  | ok result t' =>
+    simp only [hx, after] at h ⊢
+    rw [← h]
+    obtain ⟨reply, payload, header, sent, keyed, notifications⟩ := result
+    dsimp only
+    cases sent.receive request header reply (sessionId payload) <;> rfl
+
+/-- A successful step moved the session by `Session.receive`: the reply answered the
+    request, and the keys and queued notifications are the exchange's. -/
+theorem step_ok {client next : Client} {request : Request} {sessionId : ByteArray → Option UInt32}
+    {t t' : Trace} {payload : ByteArray}
+    (h : client.stepW traceWire request sessionId t = .ok (next, payload) t') :
+    ∃ frame replyFrame reply header sent,
+      client.prepare request = some (frame, header, sent, next.keyed) ∧
+      sortIncoming next.keyed header.sequence replyFrame = .ok .reply ∧
+      client.acceptReply request header replyFrame = .ok (reply, payload) ∧
+      sent.receive request header reply (sessionId payload) = some next.session := by
+  unfold Client.stepW at h
+  obtain ⟨⟨reply, payload', header, sent, keyed, notifications⟩, t₁, hx, h⟩ := bind_ok h
+  obtain ⟨frame, replyFrame, hp, hs, -, ha⟩ := exchange_ok hx
+  dsimp only at h
+  cases hr : sent.receive request header reply (sessionId payload') with
+  | none => rw [hr] at h; exact absurd h failW_not_ok
+  | some session =>
+    rw [hr] at h
+    obtain ⟨he, -⟩ := pure_ok h
+    cases he
+    exact ⟨frame, replyFrame, reply, header, sent, hp, hs, ha, hr⟩
+
+/-- A request without an answer sends the prepared frame once, or nothing. -/
+theorem sendOnly_sends (client : Client) (request : Request) (refusal : String) (t : Trace) :
+    (after (client.sendOnlyW traceWire request refusal t)).sent =
+      match client.prepare request with
+      | some (frame, _) => t.sent.push frame
+      | none => t.sent := by
+  unfold Client.sendOnlyW
+  cases h : client.prepare request with
+  | none => rfl
+  | some prepared =>
+    obtain ⟨frame, header, sent, keyed⟩ := prepared
+    rfl
 
 end ClientIO
 end LeanS7CommPlus
