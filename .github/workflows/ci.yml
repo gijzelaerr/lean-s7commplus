@@ -94,3 +94,18 @@ jobs:
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py
+
+  tla:
+    name: TLA+ models (TLC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      # TLC from the pinned tlaplus release, checked against its SHA-256; the runner's Java runs it.
+      - name: Fetch TLC 1.8.0
+        run: |
+          curl -sSLf -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          echo "23fd7a13617b05a86f2ed3de0d86776968fa1f4096bbff2f5db98190728d091d  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+      - run: java -version
+      - name: Check every model
+        run: python3 tla/check.py "$RUNNER_TEMP/tla2tools.jar"

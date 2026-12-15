@@ -96,6 +96,13 @@ or time, checked by TLC in CI:
 | Session lifecycle: connect, legitimate, renew, reconnect, close | Every path ends closed or ready; a failed legitimation never leaves a session legitimated |
 | IntegrityId counters across a 16-bit sequence wrap | The reply id rule holds after the wrap |
 
+Status: all five are in [tla/](../../tla/README.md) and checked by TLC in CI (the request
+lock and reconnect in `AsyncClient`, renewal in `Renewal`, subscriptions in `Resubscribe`,
+the lifecycle in `Lifecycle`, the wrap in `SequenceWrap`). `Renewal` and `Resubscribe` each
+found an s7commplus bug (gijzelaerr/s7commplus-python#317). Credit ticks are not modelled:
+s7commplus sends an update whenever the tick reaches the limit, a rule the Lean registry's
+proofs already cover. Trace validation is not done yet.
+
 A spec checks a design, not code: trace validation ties it to the implementations, with
 s7commplus-python's tests logging their session events and TLC checking each log is a
 behaviour of the spec.

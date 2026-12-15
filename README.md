@@ -73,7 +73,10 @@ Besides the proofs, every change runs:
 - `integration/run.py`: the Lean client against the Python s7commplus emulator, with whole
   and fragmented replies and in a SessionKey session;
 - `integration/fuzz.py`: a differential fuzzer comparing the Lean decoders with the Python
-  ones on mutated input (no input may be accepted with a different value).
+  ones on mutated input (no input may be accepted with a different value);
+- [`tla/`](tla/README.md): TLA+ models of the concurrent and long-lived behaviour (the
+  asyncio client, key renewal, resubscribe, the sequence wrap, the session lifecycle),
+  checked by TLC. They found two bugs in s7commplus.
 
 ## Build and use
 
