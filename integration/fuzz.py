@@ -455,6 +455,17 @@ def python_decode(kind: str, data: bytes) -> str:
     return f"ok {value} {consumed}"
 
 
+def lean_as_python(kind: str, lean_line: str, python_line: str) -> str:
+    """The Lean oracle's answer in the form s7commplus gives it, where the two print a value differently."""
+    if kind == "varnames":
+        return lean_varnames(lean_line)
+    if kind == "blockprops":
+        return lean_block_properties(lean_line, python_line)
+    if kind in IM_TEXT_FIELDS:
+        return lean_im_texts(kind, lean_line)
+    return lean_line
+
+
 def main() -> None:
     rng = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
     inputs: list[tuple[str, bytes]] = []
@@ -472,12 +483,7 @@ def main() -> None:
     different: list[str] = []
     for (kind, data), lean_line in zip(inputs, lean):
         python_line = python_decode(kind, data)
-        if kind == "varnames":
-            lean_line = lean_varnames(lean_line)
-        if kind == "blockprops":
-            lean_line = lean_block_properties(lean_line, python_line)
-        if kind in IM_TEXT_FIELDS:
-            lean_line = lean_im_texts(kind, lean_line)
+        lean_line = lean_as_python(kind, lean_line, python_line)
         if lean_line.startswith("ok") and python_line.startswith("ok"):
             outcome = "both-accept-equal" if lean_line == python_line else "accept-different"
             if outcome == "accept-different":
