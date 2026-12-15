@@ -55,7 +55,7 @@ jobs:
       # CreateObject replies carrying the IntegrityId after the body, from #294. Pinned here
       # to the merge commit of #307 on master, which fixes three decoding bugs this
       # fuzzer found: re-pin to a release once out.
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@db571f54df2a32619a06329e76def93c6aa4e28f"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f"
       - name: Lean client against the Python emulator
         run: python integration/run.py
       - name: Differential fuzzer against the Python decoders
@@ -90,7 +90,7 @@ jobs:
       # does, from gijzelaerr/s7commplus#284 (merged, unreleased), and sends a real PLC's reply
       # IntegrityIds from gijzelaerr/s7commplus#288; pinned to the merge
       # commit of gijzelaerr/s7commplus#307 like the job above (re-pin to a release once out).
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@db571f54df2a32619a06329e76def93c6aa4e28f" cryptography
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f" cryptography
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py
@@ -109,3 +109,10 @@ jobs:
       - run: java -version
       - name: Check every model
         run: python3 tla/check.py "$RUNNER_TEMP/tla2tools.jar"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f"
+      # Trace validation: random runs of s7commplus's SubscriptionRegistry checked against Resubscribe.tla.
+      - name: Trace validation
+        run: python tla/trace/resubscribe.py "$RUNNER_TEMP/tla2tools.jar" 40 60

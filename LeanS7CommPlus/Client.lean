@@ -840,7 +840,7 @@ def Client.resubscribe (client : Client) :
       catch error => pure (client, .error (toString error))
     match attempt with
     | (next, .ok id) =>
-      client := { next with registry := next.registry.markRestored spec.subscriptionId }
+      client := { next with registry := next.registry.markSpecRestored spec }
       restored := restored ++ [(spec.subscriptionId, id)]
     | (next, .error message) =>
       client := next

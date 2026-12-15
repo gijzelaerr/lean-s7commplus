@@ -15,7 +15,8 @@ What a client does with the data notifications of its subscriptions, as s7commpl
   counters, `unregister` deletes a subscription and `clear` forgets every subscription
   (after a lost session), adding the live ones, with their variables and cycle, to those
   still waiting for `resubscribe` (`Client.resubscribe`); `markRestored` takes the first
-  waiting one with that id (ids are per session, so two can share one).
+  waiting one with that id (ids are per session, so two can share one), `markSpecRestored`
+  the one `resubscribe` recreated, and `unregister` of a live id keeps a waiting one.
 
 Of a notification the routing reads its subscription, change counter, sequence number and
 credit tick (`Note`); the message travels with it and is decoded by `decodeNotification`
@@ -143,7 +144,9 @@ def Registry.register (registry : Registry) (id changeCounter : Nat) (creditLimi
 def Registry.unregister (registry : Registry) (id : Nat) : Registry :=
   { registry with
     states := removeState registry.states id,
-    restorable := registry.restorable.filter (·.subscriptionId != id),
+    -- Ids are per session: deleting a live subscription keeps one still waiting under its id.
+    restorable := if registry.states.any (·.1 == id) then registry.restorable
+      else registry.restorable.filter (·.subscriptionId != id),
     retired := if registry.retired.contains id then registry.retired else registry.retired ++ [id],
     orphans := registry.orphans.filter (·.subscriptionId != id) }
 
@@ -188,6 +191,11 @@ def Registry.diagnostics (registry : Registry) (id : Nat) : Option (Nat × Nat �
 
 def Registry.markRestored (registry : Registry) (id : Nat) : Registry :=
   { registry with restorable := registry.restorable.eraseP (·.subscriptionId == id) }
+
+/-- `mark_restored(spec)`: forget the waiting subscription `resubscribe` recreated, not merely
+    the first one with its old id. -/
+def Registry.markSpecRestored (registry : Registry) (spec : Spec) : Registry :=
+  { registry with restorable := registry.restorable.erase spec }
 
 /-! ## Scripts, as the fuzzer runs them -/
 
