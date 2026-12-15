@@ -11,6 +11,7 @@ import LeanS7CommPlus.Batch
 import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
 import LeanS7CommPlus.Identification
+import LeanS7CommPlus.SessionInfo
 
 /-!
 # A plain V1 client
@@ -81,6 +82,8 @@ structure Client where
   timeoutMs : Option Nat
   /-- The kind of peer, for where its keyed replies carry their IntegrityId. -/
   peer : PeerProfile := .controller
+  /-- The CreateObject reply of this session, for its session information. -/
+  createReply : Option CreateObjectReply := none
 
 private def awaitIO (operation : Async α) : IO α := do
   let task ← operation.toIO
@@ -244,7 +247,26 @@ def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat)
   -- CreateObject with 0x4000800000000011; s7commplus logs it and goes on.
   if reply.returnValue &&& 0x8000 != 0 then
     throw <| IO.userError s!"CreateObject failed with return value {showCode reply.returnValue}"
-  pure (client, reply)
+  pure ({ client with createReply := some reply }, reply)
+
+/-- ServerSession.Roles (attribute 305) of the CreateObject reply (s7commplus
+    `server_session_roles`); `none` when the PLC did not send it. -/
+def Client.serverSessionRoles (client : Client) : Option UInt32 :=
+  client.createReply.bind (·.roles)
+
+/-- ServerSession.Role (attribute 299), whose bit `0x20000000` s7commplus reads as a
+    secured session. -/
+def Client.serverSessionRole (client : Client) : Option UInt32 :=
+  client.createReply.bind (·.role)
+
+/-- (SystemOMS, ProjectOMS) of the session (s7commplus `session_oms_version`). -/
+def Client.sessionOmsVersion (client : Client) : Option (UInt32 × Option UInt32) :=
+  client.createReply.bind (LeanS7CommPlus.sessionOmsVersion ·.serverSessionVersion)
+
+/-- Order number, firmware, module name and family the PLC reported at connect
+    (s7commplus `device_info`). -/
+def Client.deviceInfo (client : Client) : Option DeviceInfo :=
+  client.createReply.bind (LeanS7CommPlus.deviceInfo ·.serverSessionVersion)
 
 def Client.checkSetupReply (setupReply : ByteArray) : IO Unit := do
   let returnValue ← orFail "SetupSession reply" (decodeReturnValue setupReply)
@@ -541,7 +563,15 @@ def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
         pure cursor
       else pure cursor
     else pure cursor
-  (decodeTrees cursor.remaining cursor).mapError fun error => s!"EXPLORE tree: {reprStr error}"
+  let (items, cursor) ← (decodeTrees cursor.remaining cursor).mapError
+    fun error => s!"EXPLORE tree: {reprStr error}"
+  -- A controller's reply ends its objects with zero bytes (captures of a CPU 1512SP F-1 PN
+  -- FW V1.8.4 end `A2 00 00 00 00`). Other bytes after them, such as the rest of an
+  -- object a damaged byte closed early, are refused rather than ignored: s7commplus scans
+  -- them. The emulator's layout puts its IntegrityId after the objects.
+  unless !exploreHeader || (payload.extract cursor.offset payload.size).toList.all (· == 0) do
+    throw "EXPLORE reply: bytes after its objects"
+  pure items
 
 /-- The data blocks in the reply to an EXPLORE of thePLCProgram: relation id, name and
     number. s7commplus 0.3.0 sends the data blocks as consecutive top-level objects,
