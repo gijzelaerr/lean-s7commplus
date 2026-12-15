@@ -445,16 +445,23 @@ including the key ids of all 25 bundled public keys.
 
 ### The SessionKey blob
 
-Modules: `LeanS7CommPlus.Aes`, `LeanS7CommPlus.Blob`.
+Modules: `LeanS7CommPlus.Aes`, `LeanS7CommPlus.Blob`, `LeanS7CommPlus.BlobAssurance`.
 
-AES-128, the
-PRESENT-80 variant, the x-only ladder on the 160-bit curve, the GF(2¹²⁸) checksum,
-and the 180-byte blob of families 00 and 01 as a pure function of the random draws
-Module: `buildRealPlcBlob`.
+AES-128, the PRESENT-80 variant, the x-only ladder on the 160-bit curve, the GF(2¹²⁸)
+checksum, and the 180-byte blob of families 00 and 01 as a pure function of the random
+draws (`buildRealPlcBlob`).
 
 Three whole blobs equal s7commplus's byte for byte, and the real
 CPU 1214C blob's header matches. `lean-s7commplus-cli --sessionkey` opens a
 SessionKey session with all draws random.
+
+The layout is proved for every draw (`buildRealPlcBlob_layout`): when the draws have
+their sizes, the blob is 180 bytes, starts with the 48 metadata bytes, carries the
+blinding bytes at 88 to 108 and the IV at 108 to 124, and the session key is
+`deriveSessionKey key2 challenge`. `buildRealPlcBlob_header` reads the magic
+`0xfee1dead`, the length field (equal to the blob's size) and both key ids back from
+the bytes, through `leNat_natLe`. The curve, PRESENT and the checksum arithmetic stay
+known-answer.
 
 ### The AES inverse
 
