@@ -104,6 +104,12 @@ in the Python reference's representation:
   bytes, a block's relation id (UInt32) and a controller's EXPLORE reply, as the IdentES fields
   `identes` prints (`blockDetails`); used by `integration/fuzz.py` on captured replies with
   s7commplus's dictionaries, which are LGPL-3.0 and kept out of the corpus. CONSUMED is always 0.
+- `programobjects`: an EXPLORE reply as the emulator sends it (a VLQ return value, the
+  objects, then nothing or zero bytes), as its objects in the order they close,
+  `RID:CLASS:NAME:LANGUAGE:KNOWHOW:UNLINKED:NUMBER` joined by `;` (ids and numbers in decimal,
+  the name in hex, absent ones `-`), or `none` (`programObjects`, s7commplus
+  `_parse_program_objects`). A reply with a relation or a vartype or varname list is refused,
+  as s7commplus scans over those bytes for tags; CONSUMED is always 0.
 - `identes`: flags (UInt8: 1 a data block, 2 with a type info, 4 with a number), the type
   info (UInt32), the number (UInt32) and the UTF-8 text of the IdentES document (empty for
   none), as `AUTHOR/FAMILY/NAME/VERSION/TYPE/KIND/OFNAME/OFNUMBER`, strings in hex, the kind's
@@ -578,6 +584,18 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
           str d.dataBlockType, (d.dataBlockKind.map (·.name)).getD "-", str d.typeName,
           (d.typeNumber.map toString).getD "-"], 0)
       | .error _ => throw (.invalidField pos "no such object")
+    | "programobjects" => do
+      let (_, c) ← Vlq.decodeUInt64 cursor
+      let (items, after) ← decodeTrees c.remaining c
+      unless (data.extract after.offset data.size).toList.all (· == 0) do
+        throw (.invalidField after.offset "bytes after the objects")
+      unless items.all Item.programScanned do
+        throw (.invalidField 0 "a relation or vartype/varname list (s7commplus scans over it)")
+      let opt (v : Option Nat) := (v.map toString).getD "-"
+      let bit (b : Bool) := if b then "1" else "0"
+      let text := ";".intercalate ((programObjects items).map fun o =>
+        s!"{o.relationId.toNat}:{o.classId.toNat}:{toHex o.name.toUTF8}:{opt o.language}:{bit o.knowhowProtected}:{bit o.unlinked}:{opt o.number}")
+      pure (if text.isEmpty then "none" else text, 0)
     | "identes" => do
       if data.size < 9 then throw (.invalidField 0 "flags, type info and number")
       let flags := data.get! 0

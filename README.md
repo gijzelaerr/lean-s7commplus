@@ -126,6 +126,7 @@ Commands:
 | `read-tag BLOCK.TAG` | Read by name, such as `Motor.Speeds[3]` or `Grid[1,0]`, resolved through the type information |
 | `read-multi DB:START:SIZE...`, `write-multi DB:START:HEX...`, `read-lids-multi AREA:LID:LID...`, `write-lids-multi AREA:LID:LID=HEX...`, `read-tags BLOCK.TAG...` | Several items in as few requests as the limits allow, one line per item: the value, `ok` or `error 0xCODE`. `--max-items N` and `--max-request-bytes N` change the limits (0 turns one off) |
 | `browse` | The data blocks, by number and name |
+| `program-objects` | Every object of the program, children before their parent: `RID CLASS NUMBER LANGUAGE KNOWHOW UNLINKED NAME` (`-` for an absent number or language), as s7commplus `program_objects()` lists them |
 | `symbols` | Every tag of every data block, with its access sequence and datatype, as s7commplus's browse() prints it |
 | `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
 | `cpu-state`, `block-properties RID [ZLIB_DICTS_DIR]`, `identify`, `clock` | The CPU's operating state, a block's properties (with the preset dictionaries also its IdentES author, family, user-defined ID, version and data block kind), the I&M records and module name, the PLC clock |

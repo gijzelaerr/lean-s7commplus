@@ -266,13 +266,20 @@ def step : List Frame → Item → Option (List Frame)
     | .structEnd => some rest
     | _ => none
 
-/-- The value after an attribute id or member key: a struct header opens a struct. -/
+/-- A struct id that marks a packed struct, whose members travel as one opaque blob
+    (s7commplus `_is_packed_struct`, after `ValueStruct` in thomas-v2/S7CommPlusDriver). -/
+def packedStructId (id : UInt32) : Bool :=
+  (0x90000000 < id && id < 0x9FFFFFFF) || (0x02000000 < id && id < 0x02FFFFFF)
+
+/-- The value after an attribute id or member key: a struct header opens a struct. A packed
+    struct is refused: its layout is not that of members. -/
 def decodeSlot (cursor : Cursor) : Except DecodeError (Sum UInt32 Value × Cursor) := do
   let (flags, afterFlags) ← cursor.readUInt8
   let (datatype, afterType) ← afterFlags.readUInt8
   if flags = 0x00 ∧ datatype = 0x17 then
     let (structId, next) ← afterType.readUInt32BE
-    pure (.inl structId, next)
+    if packedStructId structId then throw (.invalidField afterType.offset "packed struct")
+    else pure (.inl structId, next)
   else
     let (value, next) ← decodeValue cursor
     pure (.inr value, next)
@@ -548,7 +555,7 @@ theorem decodeValue_encode (value : Value) (hfit : value.Fits) (pre suffix : Byt
 
 /-! ## Round trip of slots and items -/
 
-theorem decodeSlot_struct (structId : UInt32) (pre suffix : ByteArray) :
+theorem decodeSlot_struct (structId : UInt32) (hpacked : packedStructId structId = false) (pre suffix : ByteArray) :
     decodeSlot { data := pre ++ (structHeader structId ++ suffix), offset := pre.size } =
       .ok (.inl structId,
         { data := pre ++ (structHeader structId ++ suffix), offset := pre.size + 6 }) := by
@@ -567,7 +574,7 @@ theorem decodeSlot_struct (structId : UInt32) (pre suffix : ByteArray) :
   rw [r1]
   simp only [and_self, ite_true]
   rw [show pre.size + 1 + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
-  simp only [pure, Except.pure]
+  simp only [hpacked, pure, Except.pure, Bool.false_eq_true, ite_false]
 
 theorem decodeSlot_value (value : Value) (hfit : value.Fits) (pre suffix : ByteArray) :
     decodeSlot { data := pre ++ (value.encode ++ suffix), offset := pre.size } =
@@ -617,7 +624,8 @@ def Item.Fits : Item → Prop
   | .objectStart _ _ _ attributeId attributeFlags => attributeId = 0 → attributeFlags = 0
   | .attribute _ value => value.Fits
   | .member key value => key ≠ 0 ∧ value.Fits
-  | .memberStruct key _ => key ≠ 0
+  | .attributeStruct _ structId => packedStructId structId = false
+  | .memberStruct key structId => key ≠ 0 ∧ packedStructId structId = false
   | .vartypes list => list.Fits
   | .varnames list => list.Fits
   | _ => True
@@ -774,7 +782,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     omega
   case attributeStruct id structId =>
     have r1 := Vlq.decodeUInt32_encodeUInt32 id (pre ++ bytes #[0xa3]) (structHeader structId ++ suffix)
-    have r2 := decodeSlot_struct structId (pre ++ bytes #[0xa3] ++ Vlq.encodeUInt32 id) suffix
+    have r2 := decodeSlot_struct structId hfit (pre ++ bytes #[0xa3] ++ Vlq.encodeUInt32 id) suffix
     simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
       List.length_cons, List.length_nil] at r1 r2
     simp only [Item.top, Item.encode, ByteArray.append_assoc]
@@ -869,7 +877,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
     simp [pure, Except.pure, ByteArray.size_append]
     omega
   case memberStruct key structId =>
-    have hkey : key ≠ 0 := hfit
+    have hkey : key ≠ 0 := hfit.1
     obtain ⟨first, rest, hhead, hfirst⟩ := encodeUInt32_head key hkey
     have hpeek : Cursor.readUInt8
         { data := pre ++ (Vlq.encodeUInt32 key ++ (structHeader structId ++ suffix)), offset := pre.size } =
@@ -878,7 +886,7 @@ theorem decodeItem_encode (item : Item) (hfit : item.Fits) (pre suffix : ByteArr
             offset := pre.size + 1 }) := by
       rw [hhead, ByteArray.append_assoc]
       exact Cursor.readUInt8_append_byte _ _ _
-    have r2 := decodeSlot_struct structId (pre ++ Vlq.encodeUInt32 key) suffix
+    have r2 := decodeSlot_struct structId hfit.2 (pre ++ Vlq.encodeUInt32 key) suffix
     simp only [ByteArray.append_assoc, ByteArray.size_append] at r2
     simp only [Item.top, Item.encode, ByteArray.append_assoc]
     unfold decodeItem
@@ -1299,6 +1307,8 @@ theorem decodeSlot_canonical (cursor next : Cursor) (slot : Sum UInt32 Value)
         split at h
         · contradiction
         · rename_i _ r3 h3
+          split at h
+          · simp [throw, throwThe, MonadExceptOf.throw] at h
           simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
           obtain ⟨rfl, rfl⟩ := h
           obtain ⟨-, hx1, hn1⟩ := readUInt8_extract _ _ _ h1
@@ -1606,7 +1616,7 @@ theorem Item.form_encode (item : Item) (hfit : item.Fits) : item.Form item.encod
   · exact ⟨rfl, hfit⟩
   · exact ⟨rfl, hfit⟩
   · exact ⟨_, _, rfl, Vlq.uint32Form_encode _, hfit.1, Value.form_encode value hfit.2⟩
-  · exact ⟨_, rfl, Vlq.uint32Form_encode _, hfit⟩
+  · exact ⟨_, rfl, Vlq.uint32Form_encode _, hfit.1⟩
   · rfl
 
 theorem itemsForm_encodeItems (items : List Item) (hfits : ∀ item ∈ items, item.Fits) :

@@ -3168,6 +3168,20 @@ def testBlockInterface : IO Unit := do
   | .ok _ => throw (IO.userError "member limit not enforced")
   | .error _ => pure ()
 
+def testProgramObjects : IO Unit := do
+  let o : ProgramObject := ⟨0x8A0E0001, 2574, "", none, false, false, none⟩
+  let lang (array : Bool) (dt : UInt8) (b : List UInt8) := (o.apply ProgramAttribute.language array dt ⟨b.toArray⟩).language
+  check (lang false DataType.usint [5] == some 5) "USInt language"
+  check (lang false DataType.uint [0x01, 0x2c] == some 300) "UInt language, two bytes big-endian"
+  check (lang true DataType.uint [0x01, 0x2c] == none) "an array language is left unset"
+  check (lang false DataType.uint [0x01] == none) "a one-byte UInt language is left unset"
+  let num := (o.apply ProgramAttribute.number false DataType.udint ⟨#[0, 0, 0, 7]⟩).number
+  check (num == some 7) "UDInt number"
+  check ((o.apply ProgramAttribute.knowhowProtected false 0x17 ByteArray.empty).knowhowProtected) "know-how present"
+  let items := [Item.objectStart 3 2520 0 0 0, .objectStart 0x8A0E0001 2574 0 0 0, .objectEnd, .objectEnd]
+  check ((programObjects items).map (·.relationId) == [0x8A0E0001, 3]) "children close first"
+  check (!(Item.relation 1 2).programScanned && (Item.objectEnd).programScanned) "relations are not scanned like Python"
+
 def testIdentEs : IO Unit := do
   let p (classId : UInt32) (typeInfo : Option UInt32) : BlockProperties := {
     classId, name := none, number := some 5, language := none, loadMemory := none, workMemory := none,
@@ -3306,4 +3320,5 @@ def main : IO Unit := do
   testCommentResolution
   testProgramComments
   testIdentEs
+  testProgramObjects
   IO.println "All s7commplus-lean tests passed."

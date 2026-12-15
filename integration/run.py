@@ -153,6 +153,40 @@ def comment_checks(port: int, sessionkey: bool) -> None:
     PLAIN_COMMENTS[:] = lines
 
 
+PLAIN_OBJECTS: list[str] = []
+
+
+def program_object_checks(port: int, sessionkey: bool) -> None:
+    """program-objects: the objects s7commplus program_objects() lists, in its order."""
+    lean = cli(port, "program-objects")
+    lines = lean.stdout.splitlines()
+    expect(lean.returncode == 0 and len(lines) >= 4, f"program-objects: {lean.stdout!r} {lean.stderr!r}")
+    if sessionkey:
+        # s7commplus does not explore the program in a V1 SessionKey session; the Lean client does
+        expect(lines == PLAIN_OBJECTS, f"program-objects in a SessionKey session agree with a plain one: {lines!r}")
+        return
+    client = Client()
+    client.connect("127.0.0.1", port=port)
+    try:
+        objects = client.program_objects()
+    finally:
+        client.disconnect()
+    from s7commplus.protocol import BlockLanguage
+
+    def language(name: str | None) -> str:
+        if name is None:
+            return "-"
+        return name.removeprefix("language ") if name.startswith("language ") else str(BlockLanguage[name].value)
+
+    python = [
+        f"0x{o.rid:X} {o.class_id} {'-' if o.block_number is None else o.block_number} {language(o.language)} "
+        f"{int(o.knowhow_protected)} {int(o.unlinked)} {o.name}"
+        for o in objects
+    ]
+    expect(lines == python, f"program-objects agrees with program_objects(): {lines!r} {python!r}")
+    PLAIN_OBJECTS[:] = lines
+
+
 def ident_es_checks(port: int) -> None:
     """block-properties with the dictionaries: the IdentES fields s7commplus block_properties() reads."""
     client = Client()
@@ -325,6 +359,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         expect(python_multi == lean_multi, f"Python db_read_multi agrees with read-multi: {python_multi!r}")
         comment_checks(port, sessionkey)
         ident_es_checks(port)
+        program_object_checks(port, sessionkey)
         subscription_checks(port, sessionkey)
         alarm_checks(port)
     finally:

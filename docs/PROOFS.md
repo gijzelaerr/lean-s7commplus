@@ -104,6 +104,9 @@ Module: `LeanS7CommPlus.Tree`.
 Objects, attributes, relations, fixed-size
 arrays, arrays of BLOBs (flags `0x10`), sparse BLOB and WSTRING arrays (flags `0x40`, a
 nonzero key per entry, no key twice, and a closing key 0) and nested structs, read as a flat item sequence with a stack.
+A struct whose id s7commplus reads as packed (`0x90000000` to `0x9FFFFFFF` or `0x02000000` to
+`0x02FFFFFF`, exclusive, `packedStructId`) is refused: s7commplus reads its members as one
+packed value, not as items.
 `decodeValue_encode` and `decodeTree_encode`: any well-nested tree, inside arbitrary
 surrounding bytes, decodes to exactly its items. `decodeTree_canonical`: an accepted
 tree is a well-nested item sequence that closes the outermost object (`Closes [] items`),
@@ -401,6 +404,24 @@ compares the CLI's `comments` with `get_comments()` against the emulator with do
 DB with a UDT member and an inline Struct, an instance DB, an FB, a UDT and the I area, in
 whole and split replies, and in SessionKey sessions (which s7commplus does not explore for
 comments) with the same result.
+
+### Program objects
+
+Module: `LeanS7CommPlus.ProgramObjects`. `programObjects` is s7commplus
+`program_objects()`: every object of the program's EXPLORE reply, listed when it closes, so a
+child before its parent (`programObjects_child_first`), with its name, number, language,
+know-how protection and unlinked flag. The number is read from a scalar UInt or UDInt
+(`apply_number_uint`), the language from a scalar USInt's byte or a UInt's or
+Word's two bytes, and a know-how protection attribute marks the block whatever its value
+(`apply_knowhow`). The CLI's `program-objects` prints them.
+
+The fuzz kind `programobjects` builds replies of nested blocks with these attributes (struct
+values included), mutates them, and compares the object list with s7commplus. s7commplus
+steps over tags it does not know one byte at a time and reads on; the Lean reader decodes the
+whole tree and refuses what does not decode, and the oracle refuses a reply with a relation or
+a vartype or varname list, which s7commplus scans for tags instead of skipping.
+`integration/run.py` compares the CLI's `program-objects` with `program_objects()` against
+the emulator in whole and split replies and in SessionKey sessions.
 
 ### Typed tag writes
 

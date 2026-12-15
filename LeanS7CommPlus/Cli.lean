@@ -1,6 +1,7 @@
 import LeanS7CommPlus.Multi
 import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
+import LeanS7CommPlus.ProgramObjects
 
 /-!
 # The commands both command-line clients run
@@ -120,7 +121,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | program-objects | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
@@ -129,6 +130,7 @@ inductive Command where
   | read (db : UInt16) (start size : UInt32)
   | write (db : UInt16) (start : UInt32) (data : ByteArray)
   | browse
+  | programObjects
   | cpuState
   | blockProperties (relationId : UInt32) (dictionaries : Option String)
   | comments (dictionaries : String)
@@ -175,6 +177,7 @@ def parseCommand : List String → Option Command
   | ["read", db, start, size] => do pure (.read (← parseDb db) (← parseOffset start) (← parseOffset size))
   | ["write", db, start, hex] => do pure (.write (← parseDb db) (← parseOffset start) (← parseHex hex))
   | ["browse"] => some .browse
+  | ["program-objects"] => some .programObjects
   | ["cpu-state"] => some .cpuState
   | ["block-properties", rid] => do pure (.blockProperties (← parseId rid) none)
   | ["block-properties", rid, dictionaries] => do pure (.blockProperties (← parseId rid) (some dictionaries))
@@ -313,6 +316,13 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
     let (session, blocks) ← PlcSession.listDataBlocks session
     for (_, name, number) in blocks do
       IO.println s!"{number} {name}"
+    pure session
+  | .programObjects => do
+    let (session, items) ← PlcSession.explore session 3 programObjectAttributes
+    for o in programObjects items do
+      let opt (v : Option Nat) := (v.map toString).getD "-"
+      let bit (b : Bool) := if b then "1" else "0"
+      IO.println s!"{showCode o.relationId.toUInt64} {o.classId.toNat} {opt o.number} {opt o.language} {bit o.knowhowProtected} {bit o.unlinked} {escapeField o.name}"
     pure session
   | .cpuState => do
     let (session, state) ← PlcSession.readCpuState session
