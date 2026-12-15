@@ -66,13 +66,17 @@ def runWithAutoReconnect (client : Client) (limits : BatchLimits) (command : Com
         sinceLastAttemptMs := client.lastAutoReconnectMs.map (now - ·) }
     match Lifecycle.recover context with
     | .rebuild =>
-      let client ← ({ client with lastAutoReconnectMs := some now } : Client).reconnect
+      let client ← try ({ client with lastAutoReconnectMs := some now } : Client).reconnect
+        catch error => throw <| IO.userError s!"auto-reconnect failed: {error}"
       pure (.rebuild, { client with lastAutoReconnectMs := some now })
     | decision => pure (decision, client)
+  let before := client.lastAutoReconnectMs
   let (outcome, client) ← (Lifecycle.withAutoReconnect client.autoReconnect command.retriedOnDrop op onDrop).run client
+  -- A failure of the read run again on the new session says so.
+  let again := if client.lastAutoReconnectMs != before then "after auto-reconnect: " else ""
   match outcome with
   | .ok () => pure client
-  | .dropped message | .failed message => throw <| IO.userError message
+  | .dropped message | .failed message => throw <| IO.userError (again ++ message)
 
 def run (args : List String) : IO UInt32 := do
   -- `--emulator`: the peer is the s7commplus emulator, which places keyed replies'
