@@ -30,6 +30,6 @@ What is not proved, by design or for now, and the evidence that stands in for a 
 | --- | --- | --- |
 | Cryptographic primitives: AES-128, AES-256-CBC, PRESENT-80, the curve ladder, the GF(2¹²⁸) checksum, SHA-1, SHA-256, HMAC | `Aes`, `Blob`, `KeyDerivation`, `Sha256` | Known-answer vectors from s7commplus, Python's `hashlib` and `hmac`, and RFC 4231; whole blobs byte for byte; real controllers accepting the keys. Only output sizes are proved |
 | Tag-name resolution | `Symbols` | Every tag of every data block on three CPUs resolves as s7commplus's browse() gives it |
-| The clients' IO, the CLI and the TLS package | `Client`, `Cli`, `tls/` | They read controller bytes only through the proved decoders; `integration/run.py`, `tls/integration.py` and runs on real controllers |
+| The clients' IO, the CLI and the TLS package | `Client`, `Cli`, `tls/` | The batch loops are proved in a pure trace (`MultiAssurance`); the rest reads controller bytes only through the proved decoders; `integration/run.py`, `tls/integration.py` and runs on real controllers |
 | Controller behaviour | named parameters such as `responseIntegrity` | The capture or hardware run cited where each is defined |
 | TCP, and TLS 1.3 itself | Lean's `Std.Net`, tls13-lean over HACL* | Out of this repository's scope |

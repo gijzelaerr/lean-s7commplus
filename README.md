@@ -50,7 +50,7 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 | VLQ integers, 32 and 64 bits, signed and unsigned | `Vlq`, `VlqSigned`, `VlqAssurance` | Round trips (`Vlq.decodeUInt32_encodeUInt32`, `Vlq.decodeInt64_encodeInt64`), shortest encodings (`Vlq.decodeUInt32_minimal`), the exact accepted sets (`Vlq.decodeUInt32_eq_ok_iff`, `Vlq.decodeInt64_eq_ok_iff`) |
 | Values and object trees | `PValue`, `Tree`, `TypeInfo` | `decodePValue_encode`, `decodePValue_canonical`, `decodeTree_encode`, `decodeTree_canonical`, `decodeVartypeList_canonical` |
 | Frames, fragments, headers | `Frame`, `Fragments`, `Message` | `decodeFrame_canonical`, `decodeFragments_canonical`, `reassemble_bound`, `decodeRequestHeader_canonical` |
-| Reads and writes | `Access`, `Write`, `Batch`, `Multi` | `decodeReadRequest_canonical`, `decodeWriteRequest_canonical`, `ReadReply.results_spec`, `planRequests_spec`, `readBatch_one_per_item` |
+| Reads and writes | `Access`, `Write`, `Batch`, `Multi`, `MultiAssurance` | `decodeReadRequest_canonical`, `decodeWriteRequest_canonical`, `ReadReply.results_spec`, `planRequests_spec`, `readBatch_one_per_item`, `readBatchWith_recorded`, `writeEach_stops` |
 | Notifications and subscriptions | `Notification`, `Alarm`, `Subscription` | `decodeNotification_canonical`, `decodeAlarmNotification_canonical`, `Subscription.decodeReferenceList_canonical` |
 | CPU state, block properties, identification | `CpuState`, `BlockProperties`, `Identification` | `cpuState_run_iff`, `kindOfTypeInfo_global_iff`, `decodeImRecord_canonical` |
 | Session state machines | `Session`, `KeyedSession` | `Session.send_spec`, `Session.receive_spec`, `Session.ready_only_after_setup`, `Session.sendKeyed_spec`, `Keyed.openReply_sound`, `Keyed.finishRenewal_spec` |
@@ -60,8 +60,8 @@ appears in no theorem without being listed in [docs/COVERAGE.md](docs/COVERAGE.m
 **Not proved:** the cryptographic primitives (AES, PRESENT, the curve ladder, SHA-1,
 SHA-256, HMAC) are checked against known-answer vectors only, and are not constant-time;
 tag-name resolution (`Symbols`) is tested against s7commplus on three CPUs; the IO code of
-the clients and the CLI are not proved, but read controller bytes only through the proved
-decoders. Behaviour that only a controller decides (where a reply carries its
+the clients and the CLI are not proved beyond the batch loops, but read controller bytes
+only through the proved decoders. Behaviour that only a controller decides (where a reply carries its
 IntegrityId, fragment sizes, operating-state codes) is a named parameter with the capture
 that fixes it, not a theorem.
 

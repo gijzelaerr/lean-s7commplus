@@ -196,6 +196,21 @@ as a whole. `Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
 `TlsClient.readDbMulti` and `writeDbMulti`, use them. The payloads and splits equal
 s7commplus's byte for byte.
 
+### The batch loops
+
+Module: `LeanS7CommPlus.MultiAssurance`.
+
+`readBatchWith` and `writeBatchWith`, the loops behind every multi-item operation of both
+clients, run in any monad that can throw an `IO.Error`; the clients run them in `IO`, the
+theorems in a pure trace that logs each request sent. `readBatchWith_recorded` and
+`writeBatchWith_recorded`: the requests sent are exactly the planned ones, each once and
+in order, and the result is the merge of their replies. `readBatchWith_plan_error` and
+`writeBatchWith_plan_error`: a batch the planner refuses sends nothing. `writeEach_stops`:
+a write stops at the first reply that refuses its request as a whole.
+`readBatchWith_one_per_item` and `writeBatchWith_one_per_item`: a batch that succeeds
+gives one result per item. The exchange itself (framing, sealing, decoding) is not
+modelled there.
+
 ### Subscription requests
 
 Module: `LeanS7CommPlus.Subscription`.
