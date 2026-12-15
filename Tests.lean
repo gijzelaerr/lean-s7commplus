@@ -1818,6 +1818,18 @@ def testS71500Controller : IO Unit := do
     "the SystemEvent's payload"
   check (afterSystemEvent unit == hexBytes "7203") "what follows the SystemEvent and its trailer"
   check (systemEventPayload? (hexBytes "72030004") == none) "a V3 frame is not a SystemEvent"
+  -- SystemEvents between the fragments of a response are dropped, with or without their trailer.
+  let event := hexBytes "72fe001000000000000004a80000000000000000"
+  let first := hexBytes "720100023200"
+  let tail := hexBytes "7201000105" ++ hexBytes "72010000"
+  check ((dropSystemEvents (first ++ event ++ tail)).toOption == some (first ++ tail)) "a SystemEvent between fragments"
+  check ((dropSystemEvents (first ++ event ++ hexBytes "72fe0000" ++ tail)).toOption == some (first ++ tail))
+    "a SystemEvent and its trailer between fragments"
+  check ((dropSystemEvents (first ++ event ++ tail) >>= reassemble).toOption ==
+      some (.v1, hexBytes "320005")) "the reassembled response"
+  let fatal := hexBytes "72fe001a0000000000000334000000000000000000000017000000009d6c"
+  check (dropSystemEvents (first ++ fatal ++ tail)).toOption.isNone
+    "a SystemEvent with a Struct between fragments ends the exchange"
 
 def testLegitimation : IO Unit := do
   check (toHex (Sha1.hash ByteArray.empty) == "da39a3ee5e6b4b0d3255bfef95601890afd80709") "SHA-1 of nothing"

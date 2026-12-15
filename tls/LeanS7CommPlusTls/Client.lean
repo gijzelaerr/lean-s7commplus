@@ -98,7 +98,7 @@ def TlsClient.plainStep (client : TlsClient) (request : Request)
     (sessionId : ByteArray → Option UInt32 := fun _ => none) : IO (TlsClient × ByteArray) := do
   let some (frame, header, sent) := client.session.send request
     | throw <| IO.userError s!"request {request.function} is not allowed in this phase"
-  let (_, message) ← orFail "reply frame" (reassemble (← client.roundTrip frame))
+  let (_, message) ← orFail "reply frame" (dropSystemEvents (← client.roundTrip frame) >>= reassemble)
   let (reply, payload) ← orFail "reply header" (splitResponse message)
   let some session := sent.receive request header reply (sessionId payload)
     | throw <| IO.userError s!"reply {reply.function} does not answer request {header.function}"
@@ -111,7 +111,7 @@ def TlsClient.plainStep (client : TlsClient) (request : Request)
 def TlsClient.stepReply (client : TlsClient) (request : Request) : IO (TlsClient × UInt16 × ByteArray) := do
   let some (frame, header, sent, counters) := client.session.sendV2 client.counters request
     | throw <| IO.userError s!"request {request.function} is not allowed in this phase"
-  let (_, message) ← orFail "reply frame" (reassemble (← client.roundTrip frame))
+  let (_, message) ← orFail "reply frame" (dropSystemEvents (← client.roundTrip frame) >>= reassemble)
   let (reply, payload) ← orFail "reply header" (splitResponse message)
   let expected := tlsReplyIntegrityId request (client.counters.next request.function).1 header.sequence
   if let .error message := checkReplyTo request expected reply payload then

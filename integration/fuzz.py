@@ -24,8 +24,10 @@ terminating zero, values in a form they do not accept, and a non-zero return val
 by lists they cannot read, which s7commplus takes as a request refused as a whole; inputs
 that s7commplus reads as an S7-1200 single-byte value are counted as "python-quirk".
 Whole fragmented responses (`reassemble`) are compared with s7commplus's receive path
-outside SessionKey sessions. s7commplus rejects V3 fragments there (it checks their HMAC,
-which the Lean reassembly leaves to the session layer), and accepts bytes after the trailer.
+outside SessionKey sessions, after the Lean client drops the skippable SystemEvents
+between fragments. s7commplus rejects V3 fragments there (it checks their HMAC, which the
+Lean reassembly leaves to the session layer), accepts bytes after the trailer and SystemEvents
+the Lean client does not skip, and rejects a SystemEvent followed by its own trailer.
 
 It then builds random data subscriptions and checks that the Lean encoders write the
 CreateObject and DeleteObject payloads of s7commplus `build_subscription_request` and
@@ -531,7 +533,7 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("writereply", bytes([count]) + reply))
     # Fragmented responses (`reassemble`): one V1 frame, one V2 frame, a V1 response in three
     # fragments, a V3 frame (s7commplus needs a session key for it) and fragments with a
-    # SystemEvent between them, which s7commplus skips (seen on S7-1200 FW V4.2).
+    # SystemEvent between them, which s7commplus skips (its reassembly cites an S7-1200 FW V4.2).
     def fragment(version: int, data: bytes) -> bytes:
         return bytes([0x72, version]) + struct.pack(">H", len(data)) + data
 
@@ -543,6 +545,11 @@ def seeds() -> list[tuple[str, bytes]]:
     out.append(("reassemble", fragment(1, b"\x32\x00") + fragment(1, b"\x01\x02\x03") + fragment(1, b"\x04") + last(1)))
     out.append(("reassemble", fragment(3, bytes(40)) + last(3)))
     out.append(("reassemble", fragment(1, b"\x32\x00") + fragment(0xFE, bytes.fromhex("0000000000")) + fragment(1, b"\x05") + last(1)))
+    # A non-fatal 16-byte SystemEvent between fragments, without and with its own trailer
+    # (s7commplus reads that trailer as a malformed empty SystemEvent).
+    event = fragment(0xFE, bytes.fromhex("00000000000004a80000000000000000"))
+    out.append(("reassemble", fragment(1, b"\x32\x00") + event + fragment(1, b"\x05") + last(1)))
+    out.append(("reassemble", fragment(1, b"\x32\x00") + event + last(0xFE) + fragment(1, b"\x05") + last(1)))
     return out
 
 
