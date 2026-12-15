@@ -209,17 +209,17 @@ equal s7commplus's byte for byte.
 
 Module: `LeanS7CommPlus.TypedWrite`.
 
-`writeTags` takes each tag's raw big-endian bytes, as s7commplus `write_tags` does, and
+`writeTags` takes each tag's raw big-endian bytes, as s7commplus `write_tags()` does, and
 sends them in the PValue form of the tag's software datatype (`writeForm`, s7commplus
 `catalog._write_type`; `resolveLeaf` gives the datatype with the LIDs). `writeForm_char`,
 `writeForm_string`, `writeForm_wstring`, `writeForm_dateAndTime`: the four types s7commplus
 sends as a USINT or as USINT and UINT arrays. `writeForm_supported`: every software
 datatype with a form has one `typedValue` can build. `typedScalar_spec`, `typedValue_spec`:
-a built value has the form's datatype and its raw bytes, as `read_tags` returns them, are
+a built value has the form's datatype and its raw bytes, as `read_tags()` returns them, are
 exactly the bytes written. The table itself is s7commplus's (`_WIRE_TYPES`,
 `_WRITE_FORMS`), which records the controllers that accept these forms; that is
 controller behaviour, not a theorem. `integration/fuzz.py` (`tagwrite`) checks the encoded
-values against s7commplus `encode_pvalue_typed` and `encode_pvalue_array` for every
+values against s7commplus `encode_pvalue_typed()` and `encode_pvalue_array()` for every
 software datatype, refusals included.
 
 ### The batch loops

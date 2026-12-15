@@ -29,7 +29,7 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   result per item (`Client.readDbMulti`, `writeDbMulti`, `readSymbolicMulti`,
   `writeSymbolicMulti`, `readTags`, `writeTags`, `writeTagsTyped`; `TlsClient.readDbMulti`,
   `writeDbMulti`); `writeTags` writes each tag's bytes in the PValue form of its software
-  datatype, as s7commplus `write_tags` (`typedValue_spec`, fuzzed byte for byte);
+  datatype, as s7commplus `write_tags()` (`typedValue_spec`, fuzzed byte for byte);
 - list the data blocks (EXPLORE);
 - read the CPU's operating state, RUN, STOP or UNKNOWN (EXPLORE of the CPU execution unit,
   `PlcSession.readCpuState`);
