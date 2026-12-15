@@ -5,9 +5,9 @@ import LeanS7.Binary
 
 A plain implementation of SHA-256 (FIPS 180-4) and HMAC (RFC 2104), for the V3
 integrity tags of SessionKey sessions. It is checked against Python's `hashlib` and
-`hmac` with known-answer vectors (`Tests.lean`); nothing here proves it equal to the
-standard. It is not constant-time and is not meant for anything but this protocol
-model.
+`hmac` with known-answer vectors (`Tests.lean`). The HMAC construction and the message
+padding are proved to be RFC 2104's and FIPS 180-4's; the compression function is not.
+It is not constant-time and is not meant for anything but this protocol model.
 
 `hashFrom` compresses padded data from any chaining state, with the message length
 given separately. Real S7-1200/1500 firmware chains the HMAC tags of a fragmented
@@ -128,6 +128,24 @@ theorem pad_size (data : ByteArray) (total : Nat) : (pad data total).size % 64 =
   rw [hz]
   omega
 
+/-- FIPS 180-4 section 5.1.1: the fewest zero bytes that fill the block. -/
+theorem zeroCount_spec (length : Nat) :
+    zeroCount length < 64 ∧ (length + 1 + zeroCount length + 8) % 64 = 0 := by
+  unfold zeroCount; omega
+
+/-- The padding keeps the data as a prefix. -/
+theorem pad_prefix (data : ByteArray) (total : Nat) : (pad data total).extract 0 data.size = data := by
+  unfold pad
+  rw [ByteArray.append_assoc, ByteArray.append_assoc]
+  exact ByteArray.extract_append_eq_left rfl
+
+/-- The last eight bytes are the bit count, big-endian. -/
+theorem pad_length (data : ByteArray) (total : Nat) :
+    (pad data total).extract ((pad data total).size - 8) (pad data total).size =
+      uint64BE (UInt64.ofNat (total * 8)) := by
+  unfold pad
+  exact ByteArray.extract_append_eq_right (by simp [uint64BE_size]) (by simp [uint64BE_size])
+
 end Sha256
 
 /-! ## SHA-1
@@ -211,6 +229,43 @@ theorem xorPad_size (key : ByteArray) (byte : UInt8) : (xorPad key byte).size = 
   exact h
 
 theorem sha256_size (key message : ByteArray) : (sha256 key message).size = 32 := hash_size _
+
+/-- RFC 2104: HMAC(K, m) = H((K' ⊕ opad) ‖ H((K' ⊕ ipad) ‖ m)), with K' the key as one block. -/
+theorem sha256_eq (key message : ByteArray) :
+    sha256 key message = Sha256.hash (xorPad key 0x5c ++ Sha256.hash (xorPad key 0x36 ++ message)) := rfl
+
+/-- Each pad byte is the block key's byte XOR the pad constant. -/
+theorem xorPad_get! (key : ByteArray) (byte : UInt8) (i : Nat) (hi : i < 64) :
+    (xorPad key byte).get! i = (blockKey key).get! i ^^^ byte := by
+  have h := blockKey_size key
+  simp only [xorPad, ByteArray.get!]
+  have h' : (blockKey key).data.size = 64 := h
+  rw [getElem!_pos _ i (by rw [Array.size_map]; omega), getElem!_pos _ i (by omega)]
+  simp
+
+/-- A key of at most one block is padded with zeros. -/
+theorem blockKey_short (key : ByteArray) (h : key.size ≤ 64) :
+    blockKey key = key ++ ByteArray.mk (Array.replicate (64 - key.size) 0) := by
+  simp [blockKey, Nat.not_lt.mpr h]
+
+/-- A longer key is hashed first. -/
+theorem blockKey_long (key : ByteArray) (h : 64 < key.size) :
+    blockKey key = Sha256.hash key ++ ByteArray.mk (Array.replicate 32 0) := by
+  simp [blockKey, h, Sha256.hash_size]
+
+/-- Zero bytes appended to a key of at most one block do not change the MAC (RFC 2104
+    section 2 pads the key with zeros). -/
+theorem sha256_zero_extend (key message : ByteArray) (count : Nat) (h : key.size + count ≤ 64) :
+    sha256 (key ++ ByteArray.mk (Array.replicate count 0)) message = sha256 key message := by
+  have hsize : (key ++ ByteArray.mk (Array.replicate count (0 : UInt8))).size = key.size + count := by
+    simp [← ByteArray.size_data]
+  have hblock : blockKey (key ++ ByteArray.mk (Array.replicate count 0)) = blockKey key := by
+    rw [blockKey_short _ (by omega), blockKey_short _ (by omega), hsize, ByteArray.append_assoc]
+    congr 1
+    apply ByteArray.ext
+    simp [ByteArray.data_append, Array.replicate_append_replicate]
+    omega
+  simp only [sha256, innerPad, outerPad, xorPad, hblock]
 
 end Hmac
 
