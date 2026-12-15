@@ -2742,6 +2742,9 @@ def testSymbolNames : IO Unit := do
   check (names.length == 5 + 6 + 2 * 12) "every element and member is a leaf"
   check ((leaves types 77).all fun leaf => (resolveName types 77 (leaf.name.drop 1).toString).toOption == some leaf.lids)
     "every array leaf resolves to its own LIDs"
+  check ((leaves types 77).all fun leaf =>
+      (resolveLeaf types 77 (leaf.name.drop 1).toString).toOption == some (leaf.lids, leaf.softdatatype))
+    "every array leaf resolves to its own software datatype"
   check (accessSequence 0x8a0e005a [32, 1, 1, 11] == "8A0E005A.20.1.1.B") "access sequence in hex"
 
 /-- Arrays with flags `0x90`: a CPU 1512SP F-1 PN FW V1.8.4 read GT_Scratch_Opt.Label
@@ -2959,6 +2962,30 @@ def testCliCommands : IO Unit := do
   check (Cli.parseLimits ["--max-items", "x"]).isNone "a limit that is not a number"
   check (Cli.resultLine (.error 0xAFF4830002ECFF9C) == "error 0xAFF4830002ECFF9C") "item errors print in hex"
 
+/-- Typed tag writes: the write forms of s7commplus `write_tags` and the values built from
+    raw bytes (s7commplus `encode_pvalue_typed`, `encode_pvalue_array`). -/
+def testTypedWrites : IO Unit := do
+  let encoded (softdatatype : UInt8) (data : ByteArray) : Option ByteArray := do
+    let form ← writeForm softdatatype
+    (typedValue form data).toOption.map Value.encode
+  check (encoded 7 (hexBytes "fffffffe") == some (hexBytes "00087e")) "a DINT goes out as a signed VLQ"
+  check (encoded 5 (hexBytes "1234") == some (hexBytes "00071234")) "an INT keeps its two bytes"
+  check (encoded 1 (hexBytes "01") == some (hexBytes "000101")) "a BOOL is one byte"
+  check (encoded 3 (hexBytes "41") == some (hexBytes "000241")) "a CHAR goes out as a USINT"
+  check (encoded 19 (hexBytes "04024142") == some (hexBytes "10020404024142"))
+    "a STRING goes out as a USINT array"
+  check (encoded 62 (hexBytes "00020001") == some (hexBytes "10030200020001")) "a WSTRING goes out as a UINT array"
+  check (encoded 62 (hexBytes "000200") == none) "a WSTRING of an odd byte count is refused"
+  check (encoded 7 (hexBytes "0102") == none) "a DINT needs four bytes"
+  check (encoded 17 (hexBytes "00") == none) "a STRUCT has no write form"
+  check (writeForm 67 == none) "a DTL has no write form: it is written member by member"
+  check ((PlcSession.tagWriteValues [(0x8A0E0001, [1], 7)] ["DB.x"] [hexBytes "0102"]).toOption.isNone)
+    "bytes that do not fit the form stop the batch"
+  check ((PlcSession.tagWriteValues [(0x8A0E0001, [1], 7), (0x8A0E0001, [2], 3)] ["DB.x", "DB.c"]
+      [hexBytes "00000001", hexBytes "41"]).toOption ==
+    some [(0x8A0E0001, [1], .scalar (.dint 1)), (0x8A0E0001, [2], .scalar (.usint 0x41))])
+    "each tag gets the value of its own form"
+
 def main : IO Unit := do
   testFrameHeaderBytes
   testFrameVersionBytes
@@ -3015,4 +3042,5 @@ def main : IO Unit := do
   testCpuState
   testBlockProperties
   testIdentification
+  testTypedWrites
   IO.println "All s7commplus-lean tests passed."

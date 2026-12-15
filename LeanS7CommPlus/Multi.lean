@@ -1,5 +1,6 @@
 import LeanS7CommPlus.Batch
 import LeanS7CommPlus.Symbols
+import LeanS7CommPlus.TypedWrite
 
 /-!
 # Reading and writing several items at once
@@ -162,10 +163,12 @@ def writeSymbolicMulti (session : σ) (variables : List (UInt32 × List UInt32 �
   writeItems session (variables.map fun (area, lids, value) => (ItemAddress.symbolic area lids, value))
     limits
 
-/-- The access area and LID path of each tag name, `Block.Member[index]...`, in order.
-    The data-block list and the type information are read once, and each block's
-    type-info id once. An unknown block or name throws before anything is read. -/
-def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × List UInt32)) := do
+/-- The access area, LID path and software datatype of each tag name,
+    `Block.Member[index]...`, in order. The data-block list and the type information are
+    read once, and each block's type-info id once. An unknown block or name throws before
+    anything is read. -/
+def resolveTagLeaves (session : σ) (tags : List String) :
+    IO (σ × List (UInt32 × List UInt32 × UInt8)) := do
   let split (tag : String) : String × String := match tag.splitOn "." with
     | block :: rest => (block, ".".intercalate rest)
     | [] => ("", "")
@@ -185,10 +188,15 @@ def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × 
     let (block, name) := split tag
     let some (_, area, typeId) := roots.find? (·.1 == block)
       | throw <| IO.userError s!"no data block {block}"
-    match resolveName types typeId name with
-    | .ok lids => pure (area, lids)
+    match resolveLeaf types typeId name with
+    | .ok (lids, softdatatype) => pure (area, lids, softdatatype)
     | .error message => throw <| IO.userError message
   pure (last, resolved)
+
+/-- The access area and LID path of each tag name; see `resolveTagLeaves`. -/
+def resolveTags (session : σ) (tags : List String) : IO (σ × List (UInt32 × List UInt32)) := do
+  let (session, leaves) ← resolveTagLeaves session tags
+  pure (session, leaves.map fun (area, lids, _) => (area, lids))
 
 /-- Read several tags by name in as few requests as `limits` allow (s7commplus
     `read_tags`): per tag, its value or its PLC error. -/
@@ -197,10 +205,33 @@ def readTags (session : σ) (tags : List String) (limits : BatchLimits := {}) :
   let (session, variables) ← resolveTags session tags
   readSymbolicMulti session variables limits
 
-/-- Write typed values to several tags by name (s7commplus `write_tags`, with the PValue
-    type given rather than taken from the tag's software datatype): per tag, `none` or
-    its PLC error. -/
-def writeTags (session : σ) (values : List (String × Value)) (limits : BatchLimits := {}) :
+/-- The values s7commplus `write_tags` sends for resolved tags and their raw bytes: each
+    in the write form of its software datatype (`writeForm`, `typedValue`). The first tag
+    without a form, or whose bytes do not fit it, is the error, and nothing is sent. -/
+def tagWriteValues (leaves : List (UInt32 × List UInt32 × UInt8)) (names : List String)
+    (data : List ByteArray) : Except String (List (UInt32 × List UInt32 × Value)) :=
+  ((leaves.zip names).zip data).mapM fun (((area, lids, softdatatype), name), bytes) =>
+    match writeForm softdatatype with
+    | none => .error s!"No S7CommPlus wire datatype mapping for: {name}"
+    | some form => match typedValue form bytes with
+      | .ok value => .ok (area, lids, value)
+      | .error error => .error s!"{name}: {repr error}"
+
+/-- Write several tags by name from their raw big-endian bytes, in the layout `readTags`
+    returns (s7commplus `write_tags`): each in the PValue form of its software datatype.
+    Per tag, `none` or its PLC error. A tag without a form, or bytes that do not fit it,
+    throws before anything is written. -/
+def writeTags (session : σ) (values : List (String × ByteArray)) (limits : BatchLimits := {}) :
+    IO (σ × List (Option UInt64)) := do
+  let names := values.map (·.1)
+  let (session, leaves) ← resolveTagLeaves session names
+  match tagWriteValues leaves names (values.map (·.2)) with
+  | .error message => throw <| IO.userError message
+  | .ok variables => writeSymbolicMulti session variables limits
+
+/-- Write typed values to several tags by name, with the PValue type given rather than
+    taken from the tag's software datatype: per tag, `none` or its PLC error. -/
+def writeTagsTyped (session : σ) (values : List (String × Value)) (limits : BatchLimits := {}) :
     IO (σ × List (Option UInt64)) := do
   let (session, variables) ← resolveTags session (values.map (·.1))
   writeSymbolicMulti session ((variables.zip values).map fun ((area, lids), (_, value)) =>
@@ -240,7 +271,11 @@ def Client.readTags (client : Client) (tags : List String) (limits : BatchLimits
     IO (Client × List ItemResult) :=
   PlcSession.readTags client tags limits
 
-def Client.writeTags (client : Client) (values : List (String × Value)) (limits : BatchLimits := {}) :
+def Client.writeTagsTyped (client : Client) (values : List (String × Value)) (limits : BatchLimits := {}) :
+    IO (Client × List (Option UInt64)) :=
+  PlcSession.writeTagsTyped client values limits
+
+def Client.writeTags (client : Client) (values : List (String × ByteArray)) (limits : BatchLimits := {}) :
     IO (Client × List (Option UInt64)) :=
   PlcSession.writeTags client values limits
 

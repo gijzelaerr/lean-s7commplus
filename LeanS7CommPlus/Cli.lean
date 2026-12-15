@@ -26,11 +26,13 @@ transport:
     read-lids-multi AREA:LID:LID...    one line per variable
     write-lids-multi AREA:LID:LID=HEX...  one line per variable
     read-tags BLOCK.TAG...             one line per tag
+    write-tags BLOCK.TAG=HEX...        one line per tag
 
 The multi-item commands read or write every item in as few requests as the limits allow
 and print, per item in order, the bytes as hex (`read-multi`), the datatype and bytes
 (`read-lids-multi`, `read-tags`), `ok` (`write-multi`, `write-lids-multi`, which writes
-each value as a BLOB), or `error 0xCODE` with the PLC's error for that item. They exit 0
+each value as a BLOB, `write-tags`, which writes each tag's bytes in the PValue form of its
+software datatype, as s7commplus `write_tags`), or `error 0xCODE` with the PLC's error for that item. They exit 0
 when some items fail. `--max-items N` and `--max-request-bytes N` set the limits
 (defaults 50 and 900, as in s7commplus; 0 turns a limit off).
 
@@ -98,7 +100,7 @@ def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
     "browse | cpu-state | block-properties RID | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
-    "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG...)"
+    "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX...)"
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)
@@ -118,6 +120,7 @@ inductive Command where
   | readLidsMulti (variables : List (UInt32 × List UInt32))
   | writeLidsMulti (variables : List (UInt32 × List UInt32 × Value))
   | readTags (tags : List String)
+  | writeTags (values : List (String × ByteArray))
 
 /-- A number below `bound`. -/
 def parseBelow (bound : Nat) (parse : String → Option Nat) (text : String) : Option Nat :=
@@ -163,6 +166,11 @@ def parseCommand : List String → Option Command
         pure (area, lids, Value.scalar (.blob 0 (← parseHex hex)))
       | _ => none).map .writeLidsMulti
   | "read-tags" :: tags@(_ :: _) => some (.readTags tags)
+  | "write-tags" :: values@(_ :: _) =>
+    (values.mapM fun (entry : String) =>
+      match entry.splitOn "=" with
+      | [tag, hex] => do pure (tag, ← parseHex hex)
+      | _ => none).map .writeTags
   | _ => none
 
 /-- Text as UTF-8, or its bytes as hex when they are not UTF-8. -/
@@ -299,6 +307,10 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
   | .readTags tags => do
     let (session, results) ← PlcSession.readTags session tags limits
     for result in results do IO.println (resultLine result)
+    pure session
+  | .writeTags values => do
+    let (session, errors) ← PlcSession.writeTags session values limits
+    for error in errors do IO.println (writtenLine error)
     pure session
 
 end LeanS7CommPlus.Cli

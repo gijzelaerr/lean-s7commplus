@@ -56,6 +56,10 @@ in the Python reference's representation:
   (UInt32); `dbwrite`: an item count, then per item the data block, start, a UInt16 length and
   the bytes; `arearead`: the area's object id, start and size (UInt32); `areawrite`: the area's
   object id and start (UInt32), a UInt16 length and the bytes. All big-endian.
+- `tagwrite`: not a decoder but the encoder check of typed tag writes: a software datatype
+  (a byte) and a tag's raw bytes, as the hex of the value s7commplus `write_tags` sends
+  (`writeForm`, `typedValue`, `Value.encode`), or a rejection when the datatype has no
+  write form or the bytes do not fit it.
 - `readreply`: an item count (a byte, at least 1) and a GetMultiVariables reply payload (return
   value, value list, error list), as `refused` for a request refused as a whole
   (`ReadReply.refused`), otherwise each item's result (`ReadReply.results`) joined by `,`: `v`
@@ -368,6 +372,11 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       pure (toHex (WriteRequest.encode
         { addresses := [ItemAddress.area rid start (UInt32.ofNat payload.size)],
           values := [.scalar (.blob 0 payload)], form, keyQualifier := 0 } none), 0)
+    | "tagwrite" => do
+      let (softdatatype, c) ← cursor.readUInt8
+      let some form := writeForm softdatatype | throw (.invalidField 0 "no write form")
+      let value ← typedValue form (data.extract c.offset data.size)
+      pure (toHex value.encode, 0)
     | "reassemble" => (dropSystemEvents data >>= reassemble).map fun (version, payload) =>
       (s!"{version.toByte.toNat}:{toHex payload}", 0)
     | _ => .error (.invalidField 0 "unknown kind")

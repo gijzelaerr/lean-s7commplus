@@ -120,8 +120,10 @@ def positions (dimensions : List (Int × Nat)) (indices : List Int) : Option (Li
     let position := index - lower
     if 0 ≤ position ∧ position < count then some position.toNat else none
 
-/-- The LIDs below a type object for a tag name; `fuel` bounds the nesting. -/
-def resolveSteps (types : List TypeObject) : Nat → UInt32 → List NameStep → Except String (List UInt32)
+/-- The LIDs below a type object for a tag name and the software datatype of the tag;
+    `fuel` bounds the nesting. -/
+def resolveSteps (types : List TypeObject) : Nat → UInt32 → List NameStep →
+    Except String (List UInt32 × UInt8)
   | 0, _, _ => throw "tag name nests too deep"
   | _, _, [] => throw "empty tag name"
   | fuel + 1, typeId, step :: rest => do
@@ -129,13 +131,14 @@ def resolveSteps (types : List TypeObject) : Nat → UInt32 → List NameStep �
       | throw s!"no type object {typeId}"
     let some (element, _) := type.members.find? (·.2 == step.name)
       | throw s!"no member {step.name}"
-    let continueIn (head : List UInt32) (next : UInt32) : Except String (List UInt32) :=
+    let continueIn (head : List UInt32) (next : UInt32) : Except String (List UInt32 × UInt8) :=
       if rest.isEmpty then
-        if (findType types next).isSome then throw s!"{step.name} is a struct" else pure head
-      else (head ++ ·) <$> resolveSteps types fuel next rest
+        if (findType types next).isSome then throw s!"{step.name} is a struct"
+        else pure (head, element.softdatatype)
+      else (fun (lids, softdatatype) => (head ++ lids, softdatatype)) <$> resolveSteps types fuel next rest
     match element.shape, step.indices with
     | .scalar, [] =>
-      if rest.isEmpty then pure [element.lid] else throw s!"{step.name} has no members"
+      if rest.isEmpty then pure ([element.lid], element.softdatatype) else throw s!"{step.name} has no members"
     | .struct next, [] => continueIn [element.lid] next
     | .array dimensions _ elementType, indices@(_ :: _) =>
       let some places := positions dimensions indices
@@ -143,17 +146,23 @@ def resolveSteps (types : List TypeObject) : Nat → UInt32 → List NameStep �
       let padded := dimensions.length > 1 && isBoolType element.softdatatype
       let id := UInt32.ofNat (accessId padded dimensions places)
       match elementType with
-      | none => if rest.isEmpty then pure [element.lid, id] else throw s!"{step.name} has no members"
+      | none => if rest.isEmpty then pure ([element.lid, id], element.softdatatype) else throw s!"{step.name} has no members"
       | some next => continueIn [element.lid, id, 1] next
     | .array .., [] => throw s!"{step.name} is an array: give an index"
     | .unsupported selector, _ => throw s!"{step.name} has offset-info selector {selector}"
     | _, _ :: _ => throw s!"{step.name} is not an array"
 
-/-- The LIDs of a tag inside the data block (or other area) whose type object is `typeId`. -/
-def resolveName (types : List TypeObject) (typeId : UInt32) (name : String) :
-    Except String (List UInt32) := do
+/-- The LIDs and the software datatype of a tag inside the data block (or other area)
+    whose type object is `typeId`. -/
+def resolveLeaf (types : List TypeObject) (typeId : UInt32) (name : String) :
+    Except String (List UInt32 × UInt8) := do
   let some steps := parseName name | throw s!"cannot parse tag name {name}"
   resolveSteps types (steps.length + 1) typeId steps
+
+/-- The LIDs of a tag inside the data block (or other area) whose type object is `typeId`. -/
+def resolveName (types : List TypeObject) (typeId : UInt32) (name : String) :
+    Except String (List UInt32) :=
+  Prod.fst <$> resolveLeaf types typeId name
 
 /-! ## Every leaf -/
 
