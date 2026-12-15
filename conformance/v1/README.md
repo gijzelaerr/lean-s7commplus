@@ -56,6 +56,9 @@ the decoder read. This is the protocol of the Lean oracle,
 | `xml` | a UTF-8 document | the root element `(TAG,NAME=VALUE,...,TEXT,CHILD,...,TAIL)`, every string the hex of its UTF-8, TEXT and TAIL `-` when absent or `t` and the hex, as Python's `ElementTree.fromstring` reads it; `err` when it is not well-formed; CONSUMED is always 0 |
 | `linecomments` | a key length (UInt8), the key and a UTF-8 document | its comments `VALUE=LANG:TEXT,...` (hex) joined by `;`, or `none`, as s7commplus `_parse_comments()` reads them; CONSUMED is always 0 |
 | `presets` | bytes | the preset-dictionary headers `OFFSET:KIND:VERSION` joined by `;` (spaces in KIND as `_`, VERSION hex), or `none`; CONSUMED is always 0 |
+| `interface` | a member limit (UInt16), a depth limit (UInt8) and a UTF-8 `<BlockInterface>` document | `[MEMBER...];SOURCE;KIND;REFERENCES`, each member `(NAME:TYPE:LID:OFFSET:RID:SECTION:ID:REFERENCED,FIELD,...)`, strings in hex, absent ones `-`, references sorted and joined by `,`, as s7commplus `BlockInterface.from_xml()` reads it; `err` when it refuses; CONSUMED is always 0 |
+| `tagxml` | a UTF-8 `IntfDescTag` document | as `interface`, from `BlockInterface.from_tag_xml()` |
+| `idpath` | a path length (UInt8), a `LineComm` id path, a document length (UInt16), a `<BlockInterface>` document and optionally a second one whose members are the type of every reference of the first | the resolved name in hex, or `none`, as s7commplus `resolve_id_path()` gives it; CONSUMED is always 0 |
 | `reassemble` | a whole S7CommPlus response: fragments `72 VV LLLL DATA` and the trailer `72 VV 0000` | the version byte, decimal, `:` and the hex of the joined fragment data; CONSUMED is 0 |
 
 Run an oracle against the corpus with:

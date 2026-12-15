@@ -337,6 +337,27 @@ s7commplus on generated and mutated documents: no accepted document differs. The
 reader refuses some documents expat accepts (the classes above); it accepts none that
 expat refuses.
 
+### Block interfaces
+
+Module: `LeanS7CommPlus.BlockInterface`. `fromXml` reads a `<BlockInterface>` document into
+the member tree s7commplus `BlockInterface.from_xml()` builds: sections, inline Structs, UDTs
+and FBs embedded through `SubPartIndex`, the source of an instance DB or a DB of a UDT, the
+referenced types, and the same member and depth limits. `fromTagXml` reads a process area's
+`IntfDescTag` tags; each tag's id is its LID (`BlockInterface.fromTagXml_id`).
+`resolveIdPath` turns a `LineComm` path such as `60[0]:51` into member names, one index per
+array dimension, continuing in the members of a type the interface does not embed; nothing
+resolves in an empty member list (`BlockInterface.resolveIdPath_nil`). Numbers are read as
+Python's `int()` reads ASCII text (`BlockInterface.pyInt_examples`), types as s7commplus's
+regular expressions match them (`BlockInterface.typeBlock_array`,
+`BlockInterface.typeBlock_bound_constant`, `BlockInterface.elementType_array`).
+
+The fuzz kinds `interface`, `tagxml` and `idpath` compare them with s7commplus on generated
+and mutated documents, and `integration/fuzz.py` reads the 14 captured interfaces of an
+S7-1200 G2 (FW V4.1) and an S7-1500 (FW V2.9) (`fixtures/s7-1200-1500-block-interfaces.json`,
+inflated with s7commplus's dictionaries at run time) and resolves the 56 `LineComm` paths of
+those blocks: all equal. Where Python accepts digits or white space outside ASCII, the Lean
+reader refuses the number or the path segment.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.

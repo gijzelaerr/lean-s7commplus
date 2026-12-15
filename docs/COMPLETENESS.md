@@ -68,8 +68,8 @@ decisions for the owner, not unfinished work:
   interpolation of an alarm text's `@N%fmt@` tokens, which s7commplus does with Python's `%`
   formatting (the Lean records keep the raw texts and the associated values);
 - resolving comments onto variable names and a block's IdentES document (the inflate and
-  XML reading they need are in `LeanS7CommPlus.Inflate`, `LeanS7CommPlus.Xml` and
-  `LeanS7CommPlus.Comments`), and the I&M records;
+  XML reading and the block interfaces they need are in `LeanS7CommPlus.Inflate`,
+  `LeanS7CommPlus.Xml`, `LeanS7CommPlus.Comments` and `LeanS7CommPlus.BlockInterface`), and the I&M records;
 - the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
   that firmware (#42), but the option also changes other requests and replies;
 - PLCSIM's key family 03 (plan phase 7f);

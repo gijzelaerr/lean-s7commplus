@@ -3134,7 +3134,9 @@ def testXml : IO Unit := do
   check (view "<a>]]></a>" == "error ']]>' in character data") "]]> in text"
   check (view "<a>&foo;</a>" == "error undefined entity") "undefined entity"
   check (view "<a/>x" == "error junk after the root element") "text after the root"
-  check (view "<n:a/>" == "error namespaces are not supported") "namespaces refused"
+  check (view "<n:a/>" == "error unbound prefix") "an unbound prefix is refused"
+  check (view "<a xmlns=\"u\" xmlns:p=\"v\" p:x=\"1\" y=\"2\"><b/></a>" ==
+    "{u}a [({v}x, 1), (y, 2)] none [{u}b] [none]") "namespaces"
   let doc := "<Comments><Comment Path=\"52:51\"><DictEntry Language=\"en-US\">Speed</DictEntry>" ++
     "<DictEntry Language=\"de-DE\">Drehzahl</DictEntry></Comment><Comment UId=\"7\"><DictEntry>x</DictEntry>" ++
     "</Comment><Comment Path=\"52:51\"><DictEntry Language=\"en-US\">Again</DictEntry></Comment></Comments>"
@@ -3145,6 +3147,26 @@ def testXml : IO Unit := do
   | .error m => throw (IO.userError m)
   let bytes := ByteArray.mk #[0, 0x78, 0x7d, 0x3c, 0x55, 0x43, 0x6a, 0x78, 0x7e, 0x3c, 0x55, 0x43, 0x6a]
   check ((Comments.presetHeaders bytes).map (fun (o, p) => (o, p.kind)) == [(1, "LineComm")]) "preset headers"
+
+def testBlockInterface : IO Unit := do
+  let doc := "<BlockInterface><Part Kind=\"DBSource\" Block=\"DB1\"><Payload><Root>" ++
+    "<Member Name=\"arr\" Type='Array[0..1] of \"Motor\"' RID=\"0x02010011\" ID=\"60\" LID=\"1\" StdO=\"0\" SubPartIndex=\"0\" />" ++
+    "<Member Name=\"speed\" RID=\"0x02000005\" ID=\"61\" LID=\"2\" StdO=\"4\" />" ++
+    "</Root></Payload><SubParts><Part Kind=\"DataTypeSource\" Block=\"Motor\"><Payload><Root>" ++
+    "<Member Name=\"on\" RID=\"0x02000001\" ID=\"51\" LID=\"1\" StdO=\"0\" /></Root></Payload></Part>" ++
+    "</SubParts></Part><ExternalType Name=\"Other\" /></BlockInterface>"
+  match BlockInterface.fromXml doc with
+  | .error m => throw (IO.userError m)
+  | .ok i =>
+    check (i.members.map (·.name) == ["arr", "speed"]) "interface members"
+    check (i.members.map (·.dataType) == ["Array[0..1] of \"Motor\"", "Int"]) "member types"
+    check (i.references == ["Motor", "Other"]) "references"
+    check (BlockInterface.resolveIdPath i.members "60[0]:51" [] == some "arr[0].on") "id path"
+    check (BlockInterface.resolveIdPath i.members "60[0,1]:51" [] == none) "one index per dimension"
+    check (BlockInterface.resolveIdPath i.members "61" [] == some "speed") "elementary member"
+  match BlockInterface.fromXml doc { maxMembers := 2 } with
+  | .ok _ => throw (IO.userError "member limit not enforced")
+  | .error _ => pure ()
 
 def main : IO Unit := do
   testFrameHeaderBytes
@@ -3210,4 +3232,5 @@ def main : IO Unit := do
   testAlarms
   testInflate
   testXml
+  testBlockInterface
   IO.println "All s7commplus-lean tests passed."

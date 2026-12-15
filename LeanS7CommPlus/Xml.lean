@@ -18,13 +18,17 @@ It follows expat where it accepts:
   may not contain `]]>`; an attribute value may not contain `<`;
 - an XML declaration with version 1.0, an optional UTF-8 encoding and an optional
   standalone, and comments and white space around the root element;
+- namespaces as ElementTree's parser handles them: `xmlns` and `xmlns:p` declarations are
+  taken out of the attributes, and a name in a namespace becomes `{URI}local` (an attribute
+  without a prefix is in none); an unbound prefix is refused. Controller interface documents
+  put their `<Values>` in a default namespace;
 - a duplicate attribute, a mismatched end tag, text outside the root and characters XML
   does not allow are refused.
 
-It refuses, where expat may accept: names with a colon or a character outside ASCII
-(namespaces), an `xmlns` attribute, processing instructions other than the declaration,
-a document type declaration, and an encoding other than UTF-8. None of these has been
-seen in a controller document.
+It refuses, where expat may accept: names with a character outside ASCII or with two colons,
+declaring the `xml` or `xmlns` prefix or binding their URIs, processing instructions other
+than the declaration, a document type declaration, and an encoding other than UTF-8. None
+of these has been seen in a controller document.
 -/
 
 namespace LeanS7CommPlus.Xml
@@ -149,18 +153,25 @@ def hasCDataEnd : List Char → Bool
   | _ :: rest => hasCDataEnd rest
   | [] => false
 
-/-- A name at the start of `cs`: ASCII, no colon. -/
-def name (cs : List Char) : Except String (String × List Char) :=
+/-- An ASCII name without a colon at the start of `cs`. -/
+def ncName (cs : List Char) : Option (List Char × List Char) :=
   match cs with
   | c :: rest =>
-    if isNameStart c then
-      let n := rest.takeWhile isNameChar
-      let after := rest.dropWhile isNameChar
-      match after with
-      | ':' :: _ => .error "namespaces are not supported"
-      | _ => .ok (String.ofList (c :: n), after)
-    else .error "name expected"
-  | [] => .error "name expected"
+    if isNameStart c then some (c :: rest.takeWhile isNameChar, rest.dropWhile isNameChar) else none
+  | [] => none
+
+/-- A name at the start of `cs`: ASCII, with at most one colon between two parts. -/
+def name (cs : List Char) : Except String (String × List Char) :=
+  match ncName cs with
+  | none => .error "name expected"
+  | some (p, after) =>
+    match after with
+    | ':' :: rest =>
+      match ncName rest with
+      | some (l, ':' :: _) => let _ := l; .error "a name with two colons is not supported"
+      | some (l, after) => .ok (String.ofList (p ++ ':' :: l), after)
+      | none => .error "name expected after a prefix"
+    | _ => .ok (String.ofList p, after)
 
 def skipSpaces (cs : List Char) : List Char := cs.dropWhile isSpace
 
@@ -191,7 +202,6 @@ def attributes : Nat → List Char → List (String × String) →
     | _ =>
       if after.length == cs.length then .error "white space expected before an attribute" else do
       let (n, s) ← name after
-      if n == "xmlns" then .error "namespaces are not supported" else
       if acc.any (·.1 == n) then .error "duplicate attribute" else
       match skipSpaces s with
       | '=' :: s => do
@@ -224,23 +234,21 @@ theorem attributes_nodup (fuel : Nat) (cs : List Char) (acc as : List (String ×
           simp only [hn, bind, Except.bind] at h
           split at h
           · simp at h
-          · split at h
+          · rename_i hdup
+            split at h
+            · rename_i s1 _; cases hv : attrValue (skipSpaces s1) with
+              | error => simp [hv] at h
+              | ok r =>
+                obtain ⟨v, s'⟩ := r
+                simp only [hv] at h
+                refine ih _ _ ?_ h
+                simp only [List.map_cons, List.nodup_cons]
+                refine ⟨?_, hacc⟩
+                intro hm
+                apply hdup
+                obtain ⟨x, hx, hxe⟩ := List.mem_map.mp hm
+                exact List.any_eq_true.mpr ⟨x, hx, by simp [hxe]⟩
             · simp at h
-            · rename_i hx hdup
-              split at h
-              · rename_i s1 _; cases hv : attrValue (skipSpaces s1) with
-                | error => simp [hv] at h
-                | ok r =>
-                  obtain ⟨v, s'⟩ := r
-                  simp only [hv] at h
-                  refine ih _ _ ?_ h
-                  simp only [List.map_cons, List.nodup_cons]
-                  refine ⟨?_, hacc⟩
-                  intro hm
-                  apply hdup
-                  obtain ⟨x, hx, hxe⟩ := List.mem_map.mp hm
-                  exact List.any_eq_true.mpr ⟨x, hx, by simp [hxe]⟩
-              · simp at h
 
 /-- A comment after `<!--`, up to and past `-->`. -/
 def comment : List Char → Except String (List Char)
@@ -266,25 +274,68 @@ def addData (text : Option String) (children : List Element) (d : List Char) :
   | [] => (appendData text d, [])
   | c :: cs => (text, { c with tail := appendData c.tail d } :: cs)
 
+def xmlNamespace : String := "http://www.w3.org/XML/1998/namespace"
+def xmlnsNamespace : String := "http://www.w3.org/2000/xmlns/"
+
+/-- The namespace declarations of a start tag added to `env` (prefix to URI, `""` for the
+    default namespace). Unbinding a prefix, declaring `xml` or `xmlns`, and binding a reserved
+    URI are refused. -/
+def declare (env : List (String × String)) (attrs : List (String × String)) :
+    Except String (List (String × String)) :=
+  attrs.foldlM (fun env (n, v) =>
+    if n == "xmlns" then
+      if v == xmlNamespace || v == xmlnsNamespace then .error "reserved namespace URI"
+      else .ok (("", v) :: env)
+    else if n.startsWith "xmlns:" then
+      let p := String.ofList (n.toList.drop 6)
+      if p == "xml" || p == "xmlns" then .error "reserved prefix"
+      else if v.isEmpty then .error "a prefix cannot be unbound"
+      else if v == xmlNamespace || v == xmlnsNamespace then .error "reserved namespace URI"
+      else .ok ((p, v) :: env)
+    else .ok env) env
+
+/-- A name as ElementTree gives it: `{URI}local` in a namespace, `local` otherwise. An
+    attribute without a prefix is in no namespace. -/
+def expand (env : List (String × String)) (isElement : Bool) (qname : String) :
+    Except String String :=
+  match qname.splitOn ":" with
+  | [local_] =>
+    if !isElement then .ok local_ else
+    match env.find? (·.1 == "") with
+    | some (_, uri) => .ok (if uri.isEmpty then local_ else "{" ++ uri ++ "}" ++ local_)
+    | none => .ok local_
+  | [p, local_] =>
+    if p == "xml" then .ok ("{" ++ xmlNamespace ++ "}" ++ local_) else
+    match env.find? (·.1 == p) with
+    | some (_, uri) => .ok ("{" ++ uri ++ "}" ++ local_)
+    | none => .error "unbound prefix"
+  | _ => .error "invalid name"
+
+def isDeclaration (n : String) : Bool := n == "xmlns" || n.startsWith "xmlns:"
+
 mutual
-/-- An element after its `<`. -/
-def element : Nat → List Char → Except String (Element × List Char)
-  | 0, _ => .error "input exhausted"
-  | fuel + 1, cs => do
-    let (tag, s) ← name cs
-    let (attrs, s) ← attributes (s.length + 1) s []
+/-- An element after its `<`, with the namespaces in scope. -/
+def element : Nat → List (String × String) → List Char → Except String (Element × List Char)
+  | 0, _, _ => .error "input exhausted"
+  | fuel + 1, env, cs => do
+    let (qname, s) ← name cs
+    let (rawAttrs, s) ← attributes (s.length + 1) s []
+    let env ← declare env rawAttrs
+    let tag ← expand env true qname
+    let attrs ← (rawAttrs.filter (!isDeclaration ·.1)).mapM fun (n, v) => do pure ((← expand env false n), v)
+    if (attrs.map (·.1)).eraseDups.length != attrs.length then .error "duplicate attribute"
     match s with
     | '/' :: '>' :: rest => .ok ({ tag, attrs }, rest)
     | '>' :: rest => do
-      let (text, children, rest) ← content fuel tag none [] rest
+      let (text, children, rest) ← content fuel env qname none [] rest
       .ok ({ tag, attrs, text, children }, rest)
     | _ => .error "'>' expected"
 
 /-- The content of `tag` up to and past its end tag. `children` is reversed. -/
-def content : Nat → String → Option String → List Element → List Char →
+def content : Nat → List (String × String) → String → Option String → List Element → List Char →
     Except String (Option String × List Element × List Char)
-  | 0, _, _, _, _ => .error "input exhausted"
-  | fuel + 1, tag, text, children, cs =>
+  | 0, _, _, _, _, _ => .error "input exhausted"
+  | fuel + 1, env, tag, text, children, cs =>
     match cs with
     | '<' :: '/' :: rest => do
       let (n, s) ← name rest
@@ -294,23 +345,23 @@ def content : Nat → String → Option String → List Element → List Char �
       | _ => .error "'>' expected"
     | '<' :: '!' :: '-' :: '-' :: rest => do
       let after ← comment rest
-      content fuel tag text children after
+      content fuel env tag text children after
     | '<' :: '!' :: '[' :: 'C' :: 'D' :: 'A' :: 'T' :: 'A' :: '[' :: rest => do
       let (d, after) ← cdata rest []
       let (text, children) := addData text children d
-      content fuel tag text children after
+      content fuel env tag text children after
     | '<' :: '!' :: _ => .error "markup declarations are not supported"
     | '<' :: '?' :: _ => .error "processing instructions are not supported"
     | '<' :: rest => do
-      let (child, after) ← element fuel rest
-      content fuel tag text (child :: children) after
+      let (child, after) ← element fuel env rest
+      content fuel env tag text (child :: children) after
     | [] => .error "unclosed element"
     | _ =>
       let raw := cs.takeWhile (· != '<')
       if hasCDataEnd raw then .error "']]>' in character data" else do
       let d ← references raw
       let (text, children) := addData text children d
-      content fuel tag text children (cs.dropWhile (· != '<'))
+      content fuel env tag text children (cs.dropWhile (· != '<'))
 end
 
 /-- White space and comments outside the root element. -/
@@ -372,7 +423,7 @@ def document (input : String) : Except String Element := do
   | '<' :: '!' :: _ => throw "markup declarations are not supported"
   | '<' :: '?' :: _ => throw "processing instructions are not supported"
   | '<' :: rest => do
-    let (root, after) ← element fuel rest
+    let (root, after) ← element fuel [] rest
     match ← misc fuel after with
     | [] => pure root
     | _ => throw "junk after the root element"
