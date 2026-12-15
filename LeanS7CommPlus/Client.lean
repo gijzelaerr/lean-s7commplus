@@ -543,6 +543,15 @@ def collectDataBlocks : List Item → Nat → Option (Nat × UInt32 × String ×
   | .objectEnd :: rest, depth, none => collectDataBlocks rest (depth - 1) none
   | _ :: rest, depth, current => collectDataBlocks rest depth current
 
+/-- Whether the bytes of `payload` from `offset` on are zero, or a VLQ IntegrityId and
+    zero bytes. -/
+def zeroTrailer (payload : ByteArray) (offset : Nat) : Bool :=
+  let zerosFrom (start : Nat) := (payload.extract start payload.size).toList.all (· == 0)
+  zerosFrom offset ||
+    match Vlq.decodeUInt32 { data := payload, offset } with
+    | .ok (_, next) => zerosFrom next.offset
+    | .error _ => false
+
 /-- The items of the object trees in the reply to an EXPLORE. A controller follows the
     return value with the ExploreId (a fixed UInt32) and, in a session with IntegrityIds,
     the IntegrityId, before the objects: a CPU 1512SP F-1 PN FW V2.6 answers
@@ -566,10 +575,11 @@ def exploreItems (payload : ByteArray) (exploreHeader integrityId : Bool) :
   let (items, cursor) ← (decodeTrees cursor.remaining cursor).mapError
     fun error => s!"EXPLORE tree: {reprStr error}"
   -- A controller's reply ends its objects with zero bytes (captures of a CPU 1512SP F-1 PN
-  -- FW V1.8.4 end `A2 00 00 00 00`). Other bytes after them, such as the rest of an
-  -- object a damaged byte closed early, are refused rather than ignored: s7commplus scans
-  -- them. The emulator's layout puts its IntegrityId after the objects.
-  unless !exploreHeader || (payload.extract cursor.offset payload.size).toList.all (· == 0) do
+  -- FW V1.8.4 end `A2 00 00 00 00`), or with an IntegrityId and zero bytes (the TLS
+  -- emulator, which ends its replies like a PLC's, s7commplus#284). Other bytes after
+  -- them, such as the rest of an object a damaged byte closed early, are refused rather
+  -- than ignored: s7commplus scans them.
+  unless !exploreHeader || zeroTrailer payload cursor.offset do
     throw "EXPLORE reply: bytes after its objects"
   pure items
 

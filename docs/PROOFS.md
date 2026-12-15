@@ -223,7 +223,7 @@ table is generated from s7commplus's (`integration/devices_table.py`, checked in
 `decodeCreateObjectReply` now refuses a reply whose ServerSessionVersion is not in canonical
 form: the session echoes the value it re-encodes, and s7commplus echoes the bytes as sent,
 so the two would differ on the wire. EXPLORE replies of a controller must end their objects
-with zero bytes (`exploreItems`); s7commplus scans whatever follows, so a byte that closes
+with zero bytes, or an IntegrityId and zero bytes (`exploreItems`, `zeroTrailer`); s7commplus scans whatever follows, so a byte that closes
 an object early no longer makes the two read different CPU states. The fuzzer kinds
 `sessioninfo` and `createobj` compare both with s7commplus.
 
