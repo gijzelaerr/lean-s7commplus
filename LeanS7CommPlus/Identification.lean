@@ -339,4 +339,122 @@ theorem decodeIm0_encode (header : UInt16 × UInt16) (vendorId : UInt16) (v : Im
   rw [hw]
   simp [bytes, hprefix]
 
+/-! ## Text records and GetVarSubstreamed replies
+
+`decodeImText` keeps a record's fields. `decodeVariableReply` and `decodeClockReply` are
+lossy: they keep the value's datatype and bytes (or the clock), drop a BLOB's root id and
+a flags byte `0x80`, and ignore whatever follows the value. Their theorems characterise
+the payloads they accept. -/
+
+/-- A text record of fields of the right widths reads back as its fields, whatever
+    follows it. -/
+theorem decodeImText_encode (blockType : UInt16) (widths : List Nat) (r : ImRecord)
+    (suffix : ByteArray) (hfit : FieldsFit widths r.fields) :
+    decodeImText blockType widths (r.encode blockType ++ suffix) = .ok r.fields := by
+  have hr := decodeImRecord_encode blockType widths r ByteArray.empty suffix hfit
+  simp only [ByteArray.empty_append, ByteArray.size_empty] at hr
+  simp only [decodeImText, bind, Except.bind]
+  rw [hr]
+  rfl
+
+/-- The fields `decodeImText` returns are those of a record that is exactly the start of
+    the input: its header and the fields at their widths. -/
+theorem decodeImText_canonical (blockType : UInt16) (widths : List Nat) (record : ByteArray)
+    (fields : List ByteArray) (h : decodeImText blockType widths record = .ok fields) :
+    ∃ r stop, r.fields = fields ∧ ImRecord.Form blockType widths r (record.extract 0 stop) := by
+  simp only [decodeImText, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ result hr
+    obtain ⟨r, next⟩ := result
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    obtain ⟨-, -, hform⟩ := decodeImRecord_canonical blockType widths _ _ _ hr
+    exact ⟨r, next.offset, h, hform⟩
+
+/-- The value of an accepted GetVarSubstreamed reply: the payload starts with a zero
+    return value in any 64-bit VLQ form, an optional zero marker, and the value in an
+    accepted PValue form (`decodePValue_canonical`). -/
+theorem variableValue_spec (payload : ByteArray) (afterReturn next : Cursor) (value : PValue)
+    (h1 : Vlq.decodeUInt64 { data := payload } = .ok (0, afterReturn))
+    (h2 : decodePValue (valueStart variableHeader afterReturn) = .ok (value, next)) :
+    ∃ returnBytes marker flags body,
+      payload.extract 0 next.offset = returnBytes ++ marker ++ bytes #[flags, value.datatype] ++ body ∧
+      Vlq.UInt64Form 0 returnBytes ∧ (marker = ByteArray.empty ∨ marker = bytes #[0x00]) ∧
+      (flags = 0x00 ∨ flags = 0x80) ∧ value.BodyForm body := by
+  obtain ⟨hd1, hle1, hf1⟩ := Vlq.decodeUInt64_form _ _ _ h1
+  simp only at hd1 hle1 hf1
+  obtain ⟨hds, hstart⟩ := valueStart_spec variableHeader afterReturn
+  rw [hd1] at hds hstart
+  have hmarker : payload.extract afterReturn.offset (valueStart variableHeader afterReturn).offset =
+        ByteArray.empty ∨
+      payload.extract afterReturn.offset (valueStart variableHeader afterReturn).offset = bytes #[0x00] := by
+    rcases hstart with hsame | ⟨hnext, hzeroByte⟩
+    · exact Or.inl (by rw [hsame]; exact extract_self _ _)
+    · exact Or.inr (by rw [hnext]; exact hzeroByte)
+  have hstartle : afterReturn.offset ≤ (valueStart variableHeader afterReturn).offset := by
+    rcases hstart with hsame | ⟨hnext, -⟩ <;> omega
+  obtain ⟨hd2, hle2, flags, body, hflags, hext, hbody⟩ := decodePValue_canonical _ _ _ h2
+  rw [hds] at hd2 hext
+  refine ⟨_, _, flags, body, ?_, hf1, hmarker, hflags, hbody⟩
+  rw [ByteArray.append_assoc (b := bytes #[flags, value.datatype]), ← hext,
+    ByteArray.extract_append_extract_of_le _ (by omega) hstartle,
+    ByteArray.extract_append_extract_of_le _ (by omega) hle2]
+
+/-- An accepted variable reply is a zero return value, an optional zero marker and an
+    accepted PValue whose datatype and bytes are what the decoder returns; the bytes after
+    `consumed` are not read. -/
+theorem decodeVariableReply_canonical (payload : ByteArray) (datatype : UInt8) (raw : ByteArray)
+    (h : decodeVariableReply payload = .ok (datatype, raw)) :
+    ∃ consumed returnBytes marker flags body, ∃ value : PValue,
+      payload.extract 0 consumed = returnBytes ++ marker ++ bytes #[flags, value.datatype] ++ body ∧
+      Vlq.UInt64Form 0 returnBytes ∧ (marker = ByteArray.empty ∨ marker = bytes #[0x00]) ∧
+      (flags = 0x00 ∨ flags = 0x80) ∧ value.BodyForm body ∧
+      datatype = value.datatype ∧ raw = value.rawBytes := by
+  simp only [decodeVariableReply, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ r1 h1
+    obtain ⟨rv, c1⟩ := r1
+    rcases ite_eq_cases h with ⟨-, h⟩ | ⟨hzero, h⟩
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    · have hzero : rv = 0 := by simpa using hzero
+      subst hzero
+      split at h
+      · contradiction
+      · rename_i _ r2 h2
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        obtain ⟨returnBytes, marker, flags, body, hext, hf, hm, hfl, hb⟩ :=
+          variableValue_spec payload c1 r2.snd r2.fst h1 h2
+        exact ⟨_, returnBytes, marker, flags, body, r2.fst, hext, hf, hm, hfl, hb, rfl, rfl⟩
+
+/-- An accepted clock reply is a zero return value, an optional zero marker and a
+    Timestamp PValue holding the returned nanoseconds; the bytes after `consumed` are not
+    read. -/
+theorem decodeClockReply_canonical (payload : ByteArray) (nanoseconds : UInt64)
+    (h : decodeClockReply payload = .ok nanoseconds) :
+    ∃ consumed returnBytes marker flags body,
+      payload.extract 0 consumed =
+        returnBytes ++ marker ++ bytes #[flags, (PValue.timestamp nanoseconds).datatype] ++ body ∧
+      Vlq.UInt64Form 0 returnBytes ∧ (marker = ByteArray.empty ∨ marker = bytes #[0x00]) ∧
+      (flags = 0x00 ∨ flags = 0x80) ∧ (PValue.timestamp nanoseconds).BodyForm body := by
+  simp only [decodeClockReply, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ r1 h1
+    obtain ⟨rv, c1⟩ := r1
+    rcases ite_eq_cases h with ⟨-, h⟩ | ⟨hzero, h⟩
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+    · have hzero : rv = 0 := by simpa using hzero
+      subst hzero
+      split at h
+      · contradiction
+      · rename_i _ r2 h2
+        obtain ⟨v, c2⟩ := r2
+        cases v <;> simp [throw, throwThe, MonadExceptOf.throw, pure, Except.pure] at h
+        subst h
+        obtain ⟨returnBytes, marker, flags, body, hext, hf, hm, hfl, hb⟩ :=
+          variableValue_spec payload c1 c2 _ h1 h2
+        exact ⟨_, returnBytes, marker, flags, body, hext, hf, hm, hfl, hb⟩
+
 end LeanS7CommPlus

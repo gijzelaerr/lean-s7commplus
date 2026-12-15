@@ -404,6 +404,31 @@ def encodeSubscriptionRequest (request : Request) : ByteArray :=
 def encodeDeleteSubscription (subscriptionId : UInt32) (form : QualifierForm) : ByteArray :=
   uint32BE subscriptionId ++ bytes #[0x00] ++ encodeObjectQualifier form 0 ++ uint32BE 0
 
+/-- The DeleteObject payload is nine bytes around the object qualifier: the object id and
+    a zero byte before it, four zero bytes after it. -/
+theorem encodeDeleteSubscription_size (subscriptionId : UInt32) (form : QualifierForm) :
+    (encodeDeleteSubscription subscriptionId form).size = 9 + (encodeObjectQualifier form 0).size := by
+  simp only [encodeDeleteSubscription, ByteArray.size_append, uint32BE_size, bytes_size,
+    List.size_toArray, List.length_cons, List.length_nil]
+  omega
+
+/-- The object qualifier of a DeleteObject payload starts at byte 5 and reads back as
+    KeyQualifier 0, ending four bytes before the end of the payload. -/
+theorem decodeObjectQualifier_encodeDeleteSubscription (subscriptionId : UInt32) (form : QualifierForm) :
+    decodeObjectQualifier form { data := encodeDeleteSubscription subscriptionId form, offset := 5 } =
+      .ok (0, { data := encodeDeleteSubscription subscriptionId form,
+                offset := (encodeDeleteSubscription subscriptionId form).size - 4 }) := by
+  have hpre : (uint32BE subscriptionId ++ bytes #[0x00]).size = 5 := by
+    simp [ByteArray.size_append, uint32BE_size, bytes_size]
+  have hdata : encodeDeleteSubscription subscriptionId form =
+      (uint32BE subscriptionId ++ bytes #[0x00]) ++ (encodeObjectQualifier form 0 ++ uint32BE 0) := by
+    simp only [encodeDeleteSubscription, ByteArray.append_assoc]
+  have h := decodeObjectQualifier_encode form 0 (uint32BE subscriptionId ++ bytes #[0x00]) (uint32BE 0)
+  rw [hpre] at h
+  rw [hdata, h]
+  simp only [ByteArray.size_append, uint32BE_size, hpre]
+  congr 3
+
 /-- The reference list sits where `decodeReferenceList` reads it back. -/
 theorem decodeReferenceList_encodeSubscriptionRequest (request : Request)
     (hfit : ∀ item ∈ request.items, item.Fits)
