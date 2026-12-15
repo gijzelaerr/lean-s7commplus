@@ -126,7 +126,8 @@ def commandUsage : String :=
     "browse | program-objects | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
-    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
+    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | " ++
+    "reconnect | subscribe-reconnect COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT) [; COMMAND...]"
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)
@@ -153,6 +154,8 @@ inductive Command where
   | setClock (nanoseconds : UInt64)
   | setOperatingState (request : OperatingStateRequest)
   | subscribe (count : Nat) (variables : List (UInt32 × List UInt32))
+  | reconnect
+  | subscribeReconnect (count : Nat) (variables : List (UInt32 × List UInt32))
   | alarms
   | subscribeAlarms (count : Nat)
 
@@ -218,6 +221,11 @@ def parseCommand : List String → Option Command
     let count ← count.toNat?
     if count = 0 then none
     pure (.subscribe count (← variables.mapM parsePath))
+  | ["reconnect"] => some .reconnect
+  | "subscribe-reconnect" :: count :: variables@(_ :: _) => do
+    let count ← count.toNat?
+    if count = 0 then none
+    pure (.subscribeReconnect count (← variables.mapM parsePath))
   | "write-tags" :: values@(_ :: _) =>
     (values.mapM fun (entry : String) =>
       match entry.splitOn "=" with
@@ -307,6 +315,31 @@ def writtenLine (error : Option UInt64) : String :=
   match error with
   | none => "ok"
   | some code => s!"error {showCode code}"
+
+/-- Arguments split at `;` arguments. -/
+def splitCommands : List String → List String → List (List String)
+  | [], current => [current.reverse]
+  | ";" :: rest, current => current.reverse :: splitCommands rest []
+  | arg :: rest, current => splitCommands rest (arg :: current)
+
+/-- Commands separated by `;` arguments, each parsed by `parseCommand`. -/
+def parseCommands (args : List String) : Option (List Command) :=
+  (splitCommands args []).mapM parseCommand
+
+/-- The commands s7commplus runs once more after reconnecting when `auto_reconnect` is on
+    and the connection dropped: the reads it decorates with `_retry_on_dropped_connection`
+    (`db_read`, `db_read_multi`, `read_symbolic`, `read_symbolic_multi`, `read_tag`,
+    `read_tags`, `get_cpu_state`, `read_identification`, `get_plc_time`, `browse`). No write
+    is ever run again. -/
+def Command.retriedOnDrop : Command → Bool
+  | .read .. | .readMulti .. | .readLids .. | .readLidsMulti .. | .readTag .. | .readTags ..
+  | .cpuState | .identify | .clock | .browse => true
+  | _ => false
+
+def notificationLine (notification : Notification) : String :=
+  " ".intercalate (notification.items.map fun
+    | .value reference value | .valueVlq reference value => s!"{reference}={toHex value.rawBytes}"
+    | .error status reference => s!"{reference}=error {status}")
 
 /-- Run a command on an open session and print its output. -/
 def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits) :
@@ -448,6 +481,27 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
         | .error status reference => s!"{reference}=error {status}"))
       (← IO.getStdout).flush
     PlcSession.unsubscribe session id
+  | .reconnect => PlcSession.reconnect session
+  | .subscribeReconnect count variables => do
+    let (session, id) ← PlcSession.subscribe session variables { cycleMs := 20 }
+    let mut session := session
+    for _ in [0:count] do
+      let (next, notification) ← PlcSession.receiveNotification session (some id)
+      session := next
+      IO.println (notificationLine notification)
+    session ← PlcSession.reconnect session
+    let (next, restored, failed) ← PlcSession.resubscribe session
+    session := next
+    for (old, new) in restored do IO.println s!"restored {old} {new.toNat}"
+    for (old, message) in failed do IO.println s!"failed {old} {message}"
+    let some (_, newId) := restored.find? (·.1 == id.toNat)
+      | throw <| IO.userError "the subscription was not restored"
+    for _ in [0:count] do
+      let (next, notification) ← PlcSession.receiveNotification session (some newId)
+      session := next
+      IO.println (notificationLine notification)
+    (← IO.getStdout).flush
+    PlcSession.unsubscribe session newId
   | .alarms => do
     let (session, alarms) ← PlcSession.readAlarms session
     IO.println s!"{alarms.length} alarms"

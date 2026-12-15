@@ -443,6 +443,25 @@ a vartype or varname list, which s7commplus scans for tags instead of skipping.
 `integration/run.py` compares the CLI's `program-objects` with `program_objects()` against
 the emulator in whole and split replies and in SessionKey sessions.
 
+### Reconnecting
+
+Module: `LeanS7CommPlus.Lifecycle`. `Client.reconnect` opens a new session with the
+parameters of the last one, clearing the subscription registry and remembering its live
+subscriptions with their variables and cycle; `Client.resubscribe` creates them again and
+keeps the ones the PLC refuses for another attempt, as s7commplus `reconnect()` and
+`resubscribe()` do. `Lifecycle.recover` is s7commplus `_recover_dropped_connection`: run again
+on a session rebuilt elsewhere (`Lifecycle.recover_moved`), never rebuild silently while
+subscriptions depend on the session (`Lifecycle.recover_dependents`) or within a second of the
+last automatic attempt (`Lifecycle.recover_recent`). `Lifecycle.withAutoReconnect` is the
+wrapper around a read: `Lifecycle.withAutoReconnect_calls`, the operation runs at most twice,
+and `Lifecycle.withAutoReconnect_once`, exactly once without auto-reconnect or for an
+operation that is not a read. The CLI runs commands separated by `;` on one session;
+`integration/run.py` runs them against an emulator that resets the connection after every
+read: a second read fails, succeeds with `--auto-reconnect` (as with s7commplus's
+auto-reconnect) or after `reconnect`, a write after a reset is not run again, a third read
+within a second is not retried, and `subscribe-reconnect` gets the subscription's first
+notification again on the new session.
+
 ### Typed tag writes
 
 Module: `LeanS7CommPlus.TypedWrite`.

@@ -27,6 +27,7 @@ import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects
 import LeanS7CommPlus.ExploreXml
+import LeanS7CommPlus.Lifecycle
 import LeanS7CommPlus.CpuState
 import LeanS7CommPlus.BlockProperties
 import LeanS7CommPlus.Identification

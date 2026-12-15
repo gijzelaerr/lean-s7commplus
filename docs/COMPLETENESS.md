@@ -65,6 +65,11 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   CLI's `explore-xml`);
 - list the program's blocks with their numbers, languages, know-how protection and unlinked
   flags (one EXPLORE of the program, `programObjects`; the CLI's `program-objects`);
+- reconnect with the parameters of the session (`Client.reconnect`), recreate the data
+  subscriptions of the lost session (`Client.resubscribe`), and with auto-reconnect run a read
+  that found the connection dropped once more, never a write (`Lifecycle.withAutoReconnect`,
+  `Lifecycle.withAutoReconnect_once`; tested against an emulator that resets the connection
+  after every read);
 - renew the SessionKey;
 - close.
 
