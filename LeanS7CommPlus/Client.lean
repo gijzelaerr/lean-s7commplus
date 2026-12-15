@@ -392,18 +392,64 @@ def Client.step (client : Client) (request : Request) (sessionId : ByteArray →
 /-- Decode a CreateObject reply; when it opened no session, say why if its return value
     does (`createObjectRefusal`), such as a PLC that accepts only TLS sessions. Otherwise
     the decoder's reason, with a non-zero return value in hex. -/
-def createObjectReply (payload : ByteArray) : IO CreateObjectReply :=
+def createObjectReplyText (payload : ByteArray) : Except String CreateObjectReply :=
   match decodeCreateObjectReply payload with
-  | .ok reply => pure reply
+  | .ok reply => .ok reply
   | .error error =>
     match decodeReturnValue payload with
     | .ok returnValue =>
       match createObjectRefusal returnValue with
-      | some message => throw <| IO.userError message
+      | some message => .error message
       | none =>
         let value := if returnValue == 0 then "" else s!" (return value {showCode returnValue})"
-        throw <| IO.userError s!"CreateObject reply: {reprStr error}{value}"
-    | .error _ => throw <| IO.userError s!"CreateObject reply: {reprStr error}"
+        .error s!"CreateObject reply: {reprStr error}{value}"
+    | .error _ => .error s!"CreateObject reply: {reprStr error}"
+
+/-- `createObjectReplyText` in `IO`. -/
+def createObjectReply (payload : ByteArray) : IO CreateObjectReply :=
+  orFailTextW (createObjectReplyText payload)
+
+/-- A CreateObject reply that opened a session. Only the sign bit of the low 16 bits of its
+    return value marks a refusal, as for SetVariable (`setVariableAccepted`): a CPU 1512SP
+    F-1 PN FW V2.6 answers a usable CreateObject with 0x4000800000000011, and s7commplus
+    logs it and goes on. -/
+def acceptCreateObject (payload : ByteArray) : Except String CreateObjectReply := do
+  let reply ← createObjectReplyText payload
+  if reply.returnValue &&& 0x8000 != 0 then
+    throw s!"CreateObject failed with return value {showCode reply.returnValue}"
+  pure reply
+
+/-- The SetupSession reply's return value is zero. -/
+def setupReplyAccepted (setupReply : ByteArray) : Except String Unit := do
+  let returnValue ← (decodeReturnValue setupReply).mapError fun error => s!"SetupSession reply: {reprStr error}"
+  if returnValue != 0 then
+    throw s!"SetupSession failed with return value {showCode returnValue}"
+
+/-- The CreateObject request's session id, read from its reply. -/
+def createObjectSessionId (payload : ByteArray) : Option UInt32 :=
+  match decodeCreateObjectReply payload with
+  | .ok reply => some reply.sessionId
+  | .error _ => none
+
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- CreateObject over `wire` on a fresh connection: the client with the session it opened,
+    and the reply (`acceptCreateObject`). -/
+def Client.createW (wire : Wire m) (client : Client) : m (Client × CreateObjectReply) := do
+  let (client, payload) ← client.stepW wire .createObject createObjectSessionId
+  let reply ← orFailTextW (acceptCreateObject payload)
+  pure ({ client with createReply := some reply }, reply)
+
+/-- A plain V1 session over `wire` on a fresh connection: CreateObject, then SetupSession
+    with the ServerSessionVersion the controller sent (`setupReplyAccepted`). -/
+def Client.openPlainW (wire : Wire m) (client : Client) : m Client := do
+  let (client, reply) ← client.createW wire
+  let (client, setupReply) ← client.stepW wire (.setupSession reply.serverSessionVersion)
+  orFailTextW (setupReplyAccepted setupReply)
+  pure client
+
+end Wire
 
 /-- Connect, then CreateObject: the client and the CreateObject reply. No InitSSL: it
     announces TLS, and a CPU 1511-1 PN FW V2.9.9 ends a session that sent it without
@@ -412,17 +458,7 @@ def Client.create (host : String) (port : UInt16) (timeoutMs : Option Nat)
     (peer : PeerProfile := .controller) : IO (Client × CreateObjectReply) := do
   let connection ← connectTransport host port timeoutMs
   let client : Client := { connection, session := Session.initial, timeoutMs, peer }
-  let (client, payload) ← client.step .createObject fun payload =>
-    match decodeCreateObjectReply payload with
-    | .ok reply => some reply.sessionId
-    | .error _ => none
-  let reply ← createObjectReply payload
-  -- Only the sign bit of the low 16 bits marks a refusal, as for SetVariable
-  -- (`setVariableAccepted`). A CPU 1512SP F-1 PN FW V2.6 answers a usable
-  -- CreateObject with 0x4000800000000011; s7commplus logs it and goes on.
-  if reply.returnValue &&& 0x8000 != 0 then
-    throw <| IO.userError s!"CreateObject failed with return value {showCode reply.returnValue}"
-  pure ({ client with createReply := some reply }, reply)
+  client.createW client.ioWire
 
 /-- ServerSession.Roles (attribute 305) of the CreateObject reply (s7commplus
     `server_session_roles`); `none` when the PLC did not send it. -/
@@ -443,16 +479,14 @@ def Client.sessionOmsVersion (client : Client) : Option (UInt32 × Option UInt32
 def Client.deviceInfo (client : Client) : Option DeviceInfo :=
   client.createReply.bind (LeanS7CommPlus.deviceInfo ·.serverSessionVersion)
 
-def Client.checkSetupReply (setupReply : ByteArray) : IO Unit := do
-  let returnValue ← orFail "SetupSession reply" (decodeReturnValue setupReply)
-  if returnValue != 0 then
-    throw <| IO.userError s!"SetupSession failed with return value {showCode returnValue}"
+def Client.checkSetupReply (setupReply : ByteArray) : IO Unit :=
+  orFailTextW (setupReplyAccepted setupReply)
 
 /-- Connect and open a plain V1 session: CreateObject, SetupSession. -/
 def Client.connect (host : String) (port : UInt16) (timeoutMs : Option Nat := some 5000) : IO Client := do
-  let (client, reply) ← Client.create host port timeoutMs
-  let (client, setupReply) ← client.step (.setupSession reply.serverSessionVersion)
-  Client.checkSetupReply setupReply
+  let connection ← connectTransport host port timeoutMs
+  let client : Client := { connection, session := Session.initial, timeoutMs }
+  let client ← client.openPlainW client.ioWire
   pure { client with parameters := some { host, port, timeoutMs, mode := .plain } }
 
 /-- What the client makes of the reply to its RenewSessionKey request, sent sealed under the
