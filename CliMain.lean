@@ -57,14 +57,16 @@ def runWithAutoReconnect (client : Client) (limits : BatchLimits) (command : Com
       pure (.ok (), client)
     catch error =>
       pure (if connectionLost error then .dropped (toString error) else .failed (toString error), client)
-  let onDrop (_ : String) : StateT Client IO Lifecycle.Recovery := fun client => do
+  let onDrop (message : String) : StateT Client IO Lifecycle.Recovery := fun client => do
     let now ← IO.monoMsNow
     let context : Lifecycle.DropContext :=
       { sameSession := true, hasParameters := client.parameters.isSome,
         dependents := !client.registry.states.isEmpty || !client.registry.restorable.isEmpty ||
           !client.alarmIds.isEmpty,
         sinceLastAttemptMs := client.lastAutoReconnectMs.map (now - ·) }
-    match Lifecycle.recover context with
+    let decision := Lifecycle.recover context
+    IO.eprintln s!"auto-reconnect: {reprStr decision} after: {message}"
+    match decision with
     | .rebuild =>
       let client ← try ({ client with lastAutoReconnectMs := some now } : Client).reconnect
         catch error => throw <| IO.userError s!"auto-reconnect failed: {error}"
@@ -114,6 +116,7 @@ def run (args : List String) : IO UInt32 := do
     let mut client := client
     for command in commands do
       client ← runWithAutoReconnect client limits command
+      (← IO.getStdout).flush
     -- A PLC that resets the connection after a read leaves nothing to close.
     try client.close catch _ => pure ()
     return 0
