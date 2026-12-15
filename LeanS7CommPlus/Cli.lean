@@ -2,6 +2,7 @@ import LeanS7CommPlus.Multi
 import LeanS7CommPlus.ProgramComments
 import LeanS7CommPlus.IdentEs
 import LeanS7CommPlus.ProgramObjects
+import LeanS7CommPlus.ExploreXml
 
 /-!
 # The commands both command-line clients run
@@ -17,6 +18,7 @@ transport:
     browse                             "number name" per data block
     cpu-state                          RUN, STOP or UNKNOWN
     block-properties RID               one "field value" line per property sent
+    explore-xml RID ZLIB_DICTS_DIR     the first zlib document of the object's EXPLORE reply
     identify                           one "field value" line per identification field read
     clock                              the PLC clock in nanoseconds since 1970 UTC
     read-lids AREA LID...              the datatype and the value's bytes
@@ -121,7 +123,7 @@ def parseLimits (args : List String) : Option (BatchLimits × List String) :=
 /-- The limit options and the commands, for the usage lines. -/
 def commandUsage : String :=
   "[--max-items N] [--max-request-bytes N] HOST PORT (read DB START SIZE | write DB START HEX | " ++
-    "browse | program-objects | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
+    "browse | program-objects | cpu-state | block-properties RID [ZLIB_DICTS_DIR] | explore-xml RID ZLIB_DICTS_DIR | comments ZLIB_DICTS_DIR | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
     "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
@@ -134,6 +136,7 @@ inductive Command where
   | cpuState
   | blockProperties (relationId : UInt32) (dictionaries : Option String)
   | comments (dictionaries : String)
+  | exploreXml (relationId : UInt32) (dictionaries : String)
   | identify
   | clock
   | readLids (area : UInt32) (lids : List UInt32)
@@ -182,6 +185,7 @@ def parseCommand : List String → Option Command
   | ["block-properties", rid] => do pure (.blockProperties (← parseId rid) none)
   | ["block-properties", rid, dictionaries] => do pure (.blockProperties (← parseId rid) (some dictionaries))
   | ["comments", dictionaries] => some (.comments dictionaries)
+  | ["explore-xml", rid, dictionaries] => do pure (.exploreXml (← parseId rid) dictionaries)
   | ["identify"] => some .identify
   | ["clock"] => some .clock
   | "read-lids" :: area :: lids@(_ :: _) => do pure (.readLids (← parseId area) (← lids.mapM parseId))
@@ -353,6 +357,15 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
       for (name, texts) in resolved.entries do
         for (language, text) in texts do
           IO.println s!"{escapeField name}\t{escapeField language}\t{escapeField text}"
+    pure session
+  | .exploreXml relationId directory => do
+    let dictionaries ← readDictionaries directory
+    if dictionaries.isEmpty then throw <| IO.userError s!"no preset dictionaries in {directory}"
+    let (session, payload) ← PlcSession.exploreRaw session relationId []
+    match ExploreXml.findAndDecompress dictionaries payload with
+    | .error message => throw <| IO.userError s!"explore-xml: {message}"
+    | .ok none => IO.println "none"
+    | .ok (some text) => IO.println (escapeField text)
     pure session
   | .identify => do
     let (session, identification) ← PlcSession.readIdentification session

@@ -60,6 +60,9 @@ Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
   s7commplus `get_comments()` resolves them, with the LGPL preset dictionaries passed in at run
   time (one EXPLORE of the program, `Comments.collect`; the CLI's `comments`); also in
   SessionKey sessions, which s7commplus does not explore for comments;
+- read the first zlib document of an object's EXPLORE reply as s7commplus `explore_xml()`
+  does, with the preset dictionaries passed in at run time (`ExploreXml.findAndDecompress`; the
+  CLI's `explore-xml`);
 - list the program's blocks with their numbers, languages, know-how protection and unlinked
   flags (one EXPLORE of the program, `programObjects`; the CLI's `program-objects`);
 - renew the SessionKey;

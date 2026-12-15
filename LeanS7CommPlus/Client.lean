@@ -1012,6 +1012,10 @@ class PlcSession (σ : Type) where
   writeExchange : σ → WriteRequest → IO (σ × WriteReply)
   /-- One EXPLORE of an object with an attribute list: the items of the reply's trees. -/
   explore : σ → UInt32 → List UInt32 → IO (σ × List Item)
+  /-- One EXPLORE of an object with an attribute list: the reply payload, its return value
+      zero, for readers that scan it as s7commplus does (`ExploreXml.findAndDecompress`). -/
+  exploreRaw : σ → UInt32 → List UInt32 → IO (σ × ByteArray) :=
+    fun _ _ _ => throw <| IO.userError "raw EXPLORE replies are not supported in this session"
   /-- The object-qualifier form of this session's read and write requests. -/
   qualifierForm : σ → QualifierForm
   /-- Bytes this session's request frames add to a payload (`requestFrameOverhead`). -/
@@ -1051,8 +1055,18 @@ def Client.exploreTrees (client : Client) (exploreId : UInt32) (attributes : Lis
   | .ok items => pure (client, items)
   | .error message => throw <| IO.userError message
 
+/-- EXPLORE, the reply payload as it came, once its return value is zero. -/
+def Client.exploreRaw (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    IO (Client × ByteArray) := do
+  let (client, payload) ← client.step (.explore exploreId attributes)
+  match decodeReturnValue payload with
+  | .ok 0 => pure (client, payload)
+  | .ok code => throw <| IO.userError s!"EXPLORE failed with return value {showCode code}"
+  | .error error => throw <| IO.userError s!"EXPLORE reply: {reprStr error}"
+
 instance : PlcSession Client where
   readExchange := Client.readExchange
+  exploreRaw := Client.exploreRaw
   writeExchange := Client.writeExchange
   explore := Client.exploreTrees
   qualifierForm := Client.qualifierForm

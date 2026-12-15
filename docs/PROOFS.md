@@ -313,7 +313,27 @@ forward. `Inflate.adler32_empty` and `Inflate.adler32_wikipedia` fix the checksu
 `inflate` compares the decoder with Python's `zlib.decompressobj()` on streams from every
 zlib level and strategy, with and without a made-up dictionary; `integration/fuzz.py` also
 inflates the five block-property streams of a CPU 1512SP F-1 PN with the dictionaries
-s7commplus ships and compares them with Python's output.
+s7commplus ships and compares them with Python's output. The bytes a finished stream took
+include its end-of-block code, so a zlib trailer is read from the byte after it
+(`ExploreXml.findAndDecompress_fixed`).
+
+### The XML document of an EXPLORE reply
+
+Module: `LeanS7CommPlus.ExploreXml`. `ExploreXml.findAndDecompress` is s7commplus
+`find_and_decompress()`, which `explore_xml()` applies to an EXPLORE reply: the first
+occurrence of each of five magics, the preset-dictionary `78 7D` first, then the standard
+`78 01`, `78 5E`, `78 9C` and `78 DA`, and the first stream there that inflates (with the
+dictionary its header names, or checked against its Adler-32) to UTF-8. Where s7commplus
+returns the part of a preset-dictionary stream it inflated before the reply ended, the Lean
+reader refuses the reply. `ExploreXml.findAndDecompress_noMagic`: no magic, no document;
+`ExploreXml.attempt_unknownDictionary`: a header naming no dictionary passed in gives no
+document there; `ExploreXml.findAndDecompress_preset`: a document at the preset magic is the
+answer; `ExploreXml.findAndDecompress_stored` and `ExploreXml.findAndDecompress_fixed` read a
+stored and a fixed-Huffman standard stream. The fuzz and corpus kind `explorexml` puts
+streams of both kinds, cut short, changed or named for another dictionary, between random
+bytes and compares the result with s7commplus; `integration/run.py` compares the CLI's
+`explore-xml RID ZLIB_DICTS_DIR` with `explore_xml()` against the emulator for data blocks,
+an FB, a UDT and the program.
 
 ### XML documents and comments
 

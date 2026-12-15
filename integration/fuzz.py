@@ -154,6 +154,7 @@ PYTHON = {
     "xml": lambda data, offset: (xml_text(ET.fromstring(data.decode("utf-8"))), 0),
     "linecomments": lambda data, offset: (line_comments(data), 0),
     "presets": lambda data, offset: (presets(data), 0),
+    "explorexml": lambda data, offset: (explore_xml(data), 0),
     "interface": lambda data, offset: (block_interface(data), 0),
     "resolve": lambda data, offset: (resolve_comments(data), 0),
     "commentobjects": lambda data, offset: (comment_objects(data), 0),
@@ -337,6 +338,54 @@ def inflate(data: bytes) -> tuple[str, int]:
         return "truncated", 0
     # How many bytes zlib reads past the stream's last bit depends on its buffering: not compared.
     return output.hex(), 0
+
+
+def explore_xml(data: bytes) -> str:
+    """A dictionary length, the dictionary and an EXPLORE reply, read by s7commplus find_and_decompress."""
+    from s7commplus import blob_decompressor
+
+    (size,) = struct.unpack_from(">H", data)
+    if 2 + size > len(data):
+        raise ValueError("dictionary length")
+    dictionary, reply = data[2 : 2 + size], data[2 + size :]
+    saved = blob_decompressor.ZLIB_DICTIONARIES
+    blob_decompressor.ZLIB_DICTIONARIES = {zlib.adler32(dictionary): dictionary} if dictionary else {}
+    try:
+        text = blob_decompressor.find_and_decompress(reply)
+    finally:
+        blob_decompressor.ZLIB_DICTIONARIES = saved
+    return "none" if text is None else "t" + text.encode().hex()
+
+
+def _zlib_stream(text: bytes, dictionary: bytes | None, level: int = 6) -> bytes:
+    """A zlib stream as a PLC sends it: with a preset dictionary the 78 7D header, its Adler-32,
+    the raw DEFLATE stream and the text's Adler-32; without one a standard stream."""
+    trailer = zlib.adler32(text).to_bytes(4, "big")
+    if dictionary is None:
+        return zlib.compress(text, level)
+    c = zlib.compressobj(level, zlib.DEFLATED, -15, zdict=dictionary)
+    return b"\x78\x7d" + zlib.adler32(dictionary).to_bytes(4, "big") + c.compress(text) + c.flush() + trailer
+
+
+def random_explore_xml(rng: random.Random) -> bytes:
+    """A reply with object bytes around zero to three zlib streams, some cut short, broken or
+    named for another dictionary, and the dictionary (or none) to read it with."""
+    dictionary = rng.choice([INFLATE_DICTIONARY, INFLATE_DICTIONARY[:40], b""])
+    parts = [bytes(rng.randrange(256) for _ in range(rng.randrange(12)))]
+    for _ in range(rng.randrange(4)):
+        text = rng.choice(INFLATE_TEXTS[:4] + [b"<a/>", "<\u00e4/>".encode(), b"\xff\xfe"])
+        stream = _zlib_stream(text, rng.choice([dictionary or None, None, INFLATE_DICTIONARY[:20]]), rng.choice([0, 1, 6, 9]))
+        if stream[:2] == b"\x78\x9c" and rng.randrange(2):
+            stream = stream[:1] + rng.choice([b"\x01", b"\x5e", b"\xda"]) + stream[2:]
+        cut = rng.randrange(6)
+        if cut == 0:
+            stream = stream[: rng.randrange(len(stream) + 1)]
+        elif cut == 1:
+            position = rng.randrange(len(stream))
+            stream = stream[:position] + bytes([rng.randrange(256)]) + stream[position + 1 :]
+        parts.append(stream)
+        parts.append(bytes(rng.randrange(256) for _ in range(rng.randrange(6))))
+    return struct.pack(">H", len(dictionary)) + dictionary + b"".join(parts)
 
 
 # Made-up preset dictionaries and documents in the style of the Siemens ones (which are
@@ -1638,6 +1687,7 @@ def seeds() -> list[tuple[str, bytes]]:
         out.append(("commentobjects", random_comment_objects(random.Random(k))))
         out.append(("identes", random_ident_es(random.Random(k))))
         out.append(("programobjects", random_program_objects(random.Random(k))))
+        out.append(("explorexml", random_explore_xml(random.Random(k))))
     # Preset-dictionary headers: LineComm 0x98000001 and IntfDescTag, one with a bad FCHECK, an unknown dictionary.
     out.append(("presets", bytes.fromhex("0001787d3c55436a00787dce9b821bff787e3c55436a787d12345678787d")))
     out.append(("presets", bytes.fromhex("787d5814b03b") * 3))
@@ -1770,6 +1820,7 @@ def main() -> None:
     inputs += [("commentobjects", random_comment_objects(rng)) for _ in range(800)]
     inputs += [("identes", random_ident_es(rng)) for _ in range(800)]
     inputs += [("programobjects", random_program_objects(rng)) for _ in range(800)]
+    inputs += [("explorexml", random_explore_xml(rng)) for _ in range(1500)]
     lean = subprocess.run(
         [str(ORACLE)], input="".join(f"{kind} {data.hex()}\n" for kind, data in inputs),
         capture_output=True, text=True, check=True, timeout=300,

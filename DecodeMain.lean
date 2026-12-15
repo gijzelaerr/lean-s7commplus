@@ -142,6 +142,10 @@ in the Python reference's representation:
   hex of the output when its final block ends, or `truncated` when the input ends first;
   CONSUMED is always 0 (zlib may read a byte past the end of the stream) (`Inflate.inflate`, Python's
   `zlib.decompressobj(wbits=-15, zdict=...)`).
+- `explorexml`: a dictionary length (UInt16), the dictionary (none when the length is 0) and
+  an EXPLORE reply, as `t` and the hex of the first document s7commplus `find_and_decompress`
+  returns, or `none`; a reply whose preset-dictionary stream is cut short is refused
+  (`ExploreXml.findAndDecompress`); CONSUMED is always 0.
 - `alarmsub`: not a decoder but the encoder check of alarm subscriptions: the container id
   (UInt32), the credit limit bits (UInt16), a byte that is 1 for the domain filter and text
   attributes, a domain count (a byte) and the domains (UInt16), a language count (a byte) and
@@ -681,6 +685,14 @@ def decodeLine (kind : String) (data : ByteArray) : String :=
       | .done output _ => pure (toHex output, 0)
       | .truncated => pure ("truncated", 0)
       | .invalid _ => throw (.invalidField c.offset "invalid deflate stream")
+    | "explorexml" => do
+      let (n, _) ← cursor.readUInt16BE
+      if 2 + n.toNat > data.size then throw (.invalidField 0 "dictionary length")
+      let dictionaries := if n == 0 then [] else [data.extract 2 (2 + n.toNat)]
+      match ExploreXml.findAndDecompress dictionaries (data.extract (2 + n.toNat) data.size) with
+      | .ok none => pure ("none", 0)
+      | .ok (some text) => pure ("t" ++ toHex text.toUTF8, 0)
+      | .error message => throw (.invalidField 0 message)
     | "alarmsub" => (readAlarmSpec cursor).map fun spec => (toHex (encodeAlarmSubscription spec), 0)
     | "alarmexplore" => do
       cursor.finish
