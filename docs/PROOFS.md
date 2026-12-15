@@ -645,7 +645,12 @@ the session and keys `Client.prepare` gave. `ClientIO.step_sends` and `ClientIO.
 step (`Client.stepW`, which every operation runs once per request) sends the same, and a
 successful one moves the session by `Session.receive`, so only with a reply that answers
 the request. `ClientIO.sendOnly_sends`: a credit update sends the prepared frame once, or
-nothing. `ClientIO.receiveMessage_complete`: a
+nothing. `ClientIO.renewal_sends`, `ClientIO.renewal_ok` and `ClientIO.acceptRenewal_ok`: a
+SessionKey renewal sends the RenewSessionKey request sealed under the current keys once, and
+the client switches to the new key only when the reply opened under the old key, answered
+the request and passed `Keyed.finishRenewal`; otherwise the connection is closed.
+`ClientIO.silent_awaitNotification`: waiting for a notification sends nothing.
+`ClientIO.receiveMessage_complete`: a
 received message is complete. The loops are bounded by fuel (`maxFragments` data units,
 `maxSystemEventsPerReply` SystemEvents, notifications and stale replies up to their
 limits).
