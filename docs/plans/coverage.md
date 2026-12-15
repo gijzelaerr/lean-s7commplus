@@ -106,7 +106,7 @@ lock and reconnect in `AsyncClient`, renewal in `Renewal`, subscriptions in `Res
 the lifecycle in `Lifecycle`, the wrap in `SequenceWrap`). `Renewal` and `Resubscribe` each
 found an s7commplus bug (gijzelaerr/s7commplus-python#317). Credit ticks are not modelled:
 s7commplus sends an update whenever the tick reaches the limit, a rule the Lean registry's
-proofs already cover. Trace validation is not done yet.
+proofs already cover. Trace validation ties `Resubscribe` to s7commplus's registry (`tla/trace/resubscribe.py`, in CI) and found two more bugs (gijzelaerr/s7commplus-python#318); the other models' events are not observable from outside the clients and are not trace-validated.
 
 A spec checks a design, not code: trace validation ties it to the implementations, with
 s7commplus-python's tests logging their session events and TLC checking each log is a
