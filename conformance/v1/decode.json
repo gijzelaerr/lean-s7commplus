@@ -37893,6 +37893,1602 @@
     "result": "refused",
     "consumed": 0
    }
+  },
+  {
+   "id": "reassemble-000",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000102030472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:3200000001020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-0",
+   "kind": "reassemble",
+   "input_hex": "",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-1",
+   "kind": "reassemble",
+   "input_hex": "72",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-2",
+   "kind": "reassemble",
+   "input_hex": "7201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-3",
+   "kind": "reassemble",
+   "input_hex": "720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-4",
+   "kind": "reassemble",
+   "input_hex": "72010008",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-5",
+   "kind": "reassemble",
+   "input_hex": "7201000832",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-6",
+   "kind": "reassemble",
+   "input_hex": "720100083200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-7",
+   "kind": "reassemble",
+   "input_hex": "72010008320000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-8",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-9",
+   "kind": "reassemble",
+   "input_hex": "720100083200000001",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-10",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000102",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-11",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-12",
+   "kind": "reassemble",
+   "input_hex": "720100083200000001020304",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-13",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000102030472",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-14",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-truncated-15",
+   "kind": "reassemble",
+   "input_hex": "720100083200000001020304720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-extended-00",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-extended-ff",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000102030472010000ff",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-00",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201000022",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-03",
+   "kind": "reassemble",
+   "input_hex": "7a010008320000000102030472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-04",
+   "kind": "reassemble",
+   "input_hex": "72010008320000fa0102030472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:320000fa01020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-05",
+   "kind": "reassemble",
+   "input_hex": "72010008810000000102030472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:8100000001020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-06",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047253010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-07",
+   "kind": "reassemble",
+   "input_hex": "7201000880320000000102030472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-10",
+   "kind": "reassemble",
+   "input_hex": "72010058320000000102030472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-12",
+   "kind": "reassemble",
+   "input_hex": "7201004e320000000102030472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-14",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201003200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-15",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201ef00",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-16",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000502030472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:3200000005020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-17",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000102030472210000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-18",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201000016",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-19",
+   "kind": "reassemble",
+   "input_hex": "7201000832000000010203047201000073",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-20",
+   "kind": "reassemble",
+   "input_hex": "720100083200000001023c030472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-21",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000102030472000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-22",
+   "kind": "reassemble",
+   "input_hex": "7201a10008320000000102030472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-000-mutated-23",
+   "kind": "reassemble",
+   "input_hex": "72010008320000000112030472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:3200000001120304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-001",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572020000",
+   "expected": {
+    "status": "accept",
+    "result": "2:3200000005",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-2",
+   "kind": "reassemble",
+   "input_hex": "7202",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-3",
+   "kind": "reassemble",
+   "input_hex": "720200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-4",
+   "kind": "reassemble",
+   "input_hex": "72020005",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-5",
+   "kind": "reassemble",
+   "input_hex": "7202000532",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-6",
+   "kind": "reassemble",
+   "input_hex": "720200053200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-7",
+   "kind": "reassemble",
+   "input_hex": "72020005320000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-8",
+   "kind": "reassemble",
+   "input_hex": "7202000532000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-9",
+   "kind": "reassemble",
+   "input_hex": "720200053200000005",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-10",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-11",
+   "kind": "reassemble",
+   "input_hex": "7202000532000000057202",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-truncated-12",
+   "kind": "reassemble",
+   "input_hex": "720200053200000005720200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-extended-00",
+   "kind": "reassemble",
+   "input_hex": "7202000532000000057202000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-extended-ff",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572020000ff",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-00",
+   "kind": "reassemble",
+   "input_hex": "72020005320010000572020000",
+   "expected": {
+    "status": "accept",
+    "result": "2:3200100005",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-04",
+   "kind": "reassemble",
+   "input_hex": "720200053200000005f8020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-06",
+   "kind": "reassemble",
+   "input_hex": "720200053200000005f2020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-07",
+   "kind": "reassemble",
+   "input_hex": "720200053200002d000572020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-10",
+   "kind": "reassemble",
+   "input_hex": "72020005320000040572020000",
+   "expected": {
+    "status": "accept",
+    "result": "2:3200000405",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-11",
+   "kind": "reassemble",
+   "input_hex": "72120005320000000572020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-12",
+   "kind": "reassemble",
+   "input_hex": "72820005320000000572020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-13",
+   "kind": "reassemble",
+   "input_hex": "72020005320000800572020000",
+   "expected": {
+    "status": "accept",
+    "result": "2:3200008005",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-14",
+   "kind": "reassemble",
+   "input_hex": "72020045320000000572020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-16",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-17",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572ce0000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-18",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572027b0000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-19",
+   "kind": "reassemble",
+   "input_hex": "7202000532003400000572020000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-20",
+   "kind": "reassemble",
+   "input_hex": "72020005320000001572020000",
+   "expected": {
+    "status": "accept",
+    "result": "2:3200000015",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-22",
+   "kind": "reassemble",
+   "input_hex": "72020005320000000572020087",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-001-mutated-23",
+   "kind": "reassemble",
+   "input_hex": "7202000532000000057202660000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100010472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:320001020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-4",
+   "kind": "reassemble",
+   "input_hex": "72010002",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-5",
+   "kind": "reassemble",
+   "input_hex": "7201000232",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-6",
+   "kind": "reassemble",
+   "input_hex": "720100023200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-7",
+   "kind": "reassemble",
+   "input_hex": "72010002320072",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-8",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-9",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-10",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-11",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-12",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100030102",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-13",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-14",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-15",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100030102037201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-16",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-17",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372010001",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-18",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100030102037201000104",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-19",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100010472",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-20",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372010001047201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-truncated-21",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100030102037201000104720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-extended-00",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372010001047201000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-extended-ff",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100010472010000ff",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-00",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203320100010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-02",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100030102037201007a010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-04",
+   "kind": "reassemble",
+   "input_hex": "720100023200720100030102037201003f010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-05",
+   "kind": "reassemble",
+   "input_hex": "72010002324a0072010003010203720100010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-06",
+   "kind": "reassemble",
+   "input_hex": "72010002325e72010003010203720100010472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:325e01020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-07",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372017c010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-09",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100210472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-10",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020b720100010472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:320001020b04",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-11",
+   "kind": "reassemble",
+   "input_hex": "72700002320072010003010203720100010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-12",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100010472010200",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-13",
+   "kind": "reassemble",
+   "input_hex": "72010042320072010003010203720100010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-14",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372019b00010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-15",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100270472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-16",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100010672010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:320001020306",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-17",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000301020372010001047201210000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-18",
+   "kind": "reassemble",
+   "input_hex": "7201000232007201000371010203720100010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-19",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003030203720100010472010000",
+   "expected": {
+    "status": "accept",
+    "result": "1:320003020304",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-21",
+   "kind": "reassemble",
+   "input_hex": "726f0002320072010003010203720100010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-22",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720100010472a3010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-002-mutated-23",
+   "kind": "reassemble",
+   "input_hex": "72010002320072010003010203720104010472010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-2",
+   "kind": "reassemble",
+   "input_hex": "7203",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-4",
+   "kind": "reassemble",
+   "input_hex": "72030028",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-6",
+   "kind": "reassemble",
+   "input_hex": "720300280000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-8",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-10",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-12",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-14",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-16",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-18",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-20",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-22",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-24",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-26",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-28",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-30",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-32",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-34",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-36",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-38",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-40",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-42",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-44",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-46",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000000000000000000000000000000000000000000000007203",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-truncated-47",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000000000000000000000000000000000000000000000000000720300",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-extended-00",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000000000000000000000000000000000000000000000007203000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-extended-ff",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000000000000072030000ff",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-00",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000800000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000008000000000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-01",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000a8000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-03",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000001500000000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-04",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000f1000000000000000000000000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-05",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000008000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000000000080000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-06",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-07",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000a60000000000000000000000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-08",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000400000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000000000000000000000000000004000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-09",
+   "kind": "reassemble",
+   "input_hex": "7203002800000000000000000000000000000000000000000000e500000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-10",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000840000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000000000000000000000000000000008400000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-11",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000040000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000400000000000000000000000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-12",
+   "kind": "reassemble",
+   "input_hex": "720300280000000002000000000000000000000000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000020000000000000000000000000000000000000000000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-13",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000780000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000000000000000000000000000000007800000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-14",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000000000000072ef030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-15",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000001000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:00000000000000000000000000000000000000000010000000000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-16",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000dc00000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:000000000000000000000000000000000000dc000000000000000000000000000000000000000000",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-17",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-18",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000000000000072",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-21",
+   "kind": "reassemble",
+   "input_hex": "72030028000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-22",
+   "kind": "reassemble",
+   "input_hex": "720300280000000000000000000000000000000000000000000000000000000000000000000000000000005e72030000",
+   "expected": {
+    "status": "accept",
+    "result": "3:0000000000000000000000000000000000000000000000000000000000000000000000000000005e",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "reassemble-003-mutated-23",
+   "kind": "reassemble",
+   "input_hex": "7a0300280000000000000000000000000000000000000000000000000000000000000000000000000000000072030000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-8",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-9",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-10",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-11",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe000500",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-12",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-13",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-14",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe000500000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-15",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-16",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-17",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe000500000000007201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-18",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-19",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072010001",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-20",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe000500000000007201000105",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-21",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000720100010572",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-22",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072010001057201",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-truncated-23",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe000500000000007201000105720100",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-extended-00",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072010001057201000000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-extended-ff",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000720100010572010000ff",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-00",
+   "kind": "reassemble",
+   "input_hex": "5872010002320072fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-01",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000010000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-02",
+   "kind": "reassemble",
+   "input_hex": "72010002320070fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-04",
+   "kind": "reassemble",
+   "input_hex": "7201004702320072fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-05",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000720171010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-06",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000720102010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-07",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000f20100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-08",
+   "kind": "reassemble",
+   "input_hex": "72018502320072fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-09",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000730100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-10",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe001d0000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-11",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe00050000000000620100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-12",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072de00010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-13",
+   "kind": "reassemble",
+   "input_hex": "72010060320072fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-15",
+   "kind": "reassemble",
+   "input_hex": "72010002329b72fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-16",
+   "kind": "reassemble",
+   "input_hex": "72010702320072fe00050000000000720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-18",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072010074010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-20",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000000072011300010572010000",
+   "expected": {
+    "status": "reject"
+   }
+  },
+  {
+   "id": "reassemble-004-mutated-23",
+   "kind": "reassemble",
+   "input_hex": "72010002320072fe0005000000bf00720100010572010000",
+   "expected": {
+    "status": "reject"
+   }
   }
  ]
 }
