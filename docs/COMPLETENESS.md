@@ -83,8 +83,11 @@ decisions for the owner, not unfinished work:
   interpolation of an alarm text's `@N%fmt@` tokens, which s7commplus does with Python's `%`
   formatting (the Lean records keep the raw texts and the associated values);
 - the I&M records;
-- the rest of s7commplus's legacy S7-1500 option for FW V1.8: the client connects to
-  that firmware (#42), but the option also changes other requests and replies;
+- the classic V1 SessionKey layout that s7commplus uses only with `legacy_s7_1500=False`
+  (no port ships it). Its default V1 SessionKey profile, which s7commplus calls the legacy
+  S7-1500 profile (the V2 object qualifier, the reply IntegrityIds after the body,
+  HMAC-checked fragments), is the one this client implements, and it runs on a CPU 1512SP
+  F-1 PN FW V1.8.4;
 - a server or emulator in Lean.
 
 Proofs are about bytes and state machines. What a controller does is evidence, recorded
