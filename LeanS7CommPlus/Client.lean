@@ -632,10 +632,9 @@ namespace PlcSession
 
 variable {σ : Type} [PlcSession σ]
 
-/-- Read `size` bytes at `start` of data block `db`. -/
-def readDb (session : σ) (db : UInt16) (start size : UInt32) : IO (σ × ByteArray) := do
-  let request : ReadRequest :=
-    { addresses := [ItemAddress.db db start size], form := qualifierForm session, keyQualifier := 0 }
+/-- Read the bytes one ClassicBlob address names (`ItemAddress.db`, `ItemAddress.area`). -/
+def readBlob (session : σ) (address : ItemAddress) : IO (σ × ByteArray) := do
+  let request : ReadRequest := { addresses := [address], form := qualifierForm session, keyQualifier := 0 }
   let (session, reply) ← readExchange session request
   let results ← orFail "read results" (reply.results 1)
   match results with
@@ -644,17 +643,34 @@ def readDb (session : σ) (db : UInt16) (start size : UInt32) : IO (σ × ByteAr
   | [.error code] => throw <| IO.userError s!"read failed with PLC error {showCode code}"
   | _ => throw <| IO.userError "read returned no result"
 
-/-- Write bytes at `start` of data block `db`. -/
-def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : IO σ := do
+/-- Write bytes to one ClassicBlob address, as a BLOB: s7commplus writes raw byte ranges
+    untyped, since controllers refuse a scalar PValue there. -/
+def writeBlob (session : σ) (address : ItemAddress) (data : ByteArray) : IO σ := do
   let request : WriteRequest :=
-    { addresses := [ItemAddress.db db start (UInt32.ofNat data.size)],
-      values := [.scalar (.blob 0 data)], form := qualifierForm session, keyQualifier := 0 }
+    { addresses := [address], values := [.scalar (.blob 0 data)], form := qualifierForm session, keyQualifier := 0 }
   let (session, reply) ← writeExchange session request
   if reply.returnValue != 0 then
     throw <| IO.userError s!"write failed with return value {showCode reply.returnValue}"
   if let some (_, code) := reply.errors.head? then
     throw <| IO.userError s!"write failed with PLC error {showCode code}"
   pure session
+
+/-- Read `size` bytes at `start` of data block `db`. -/
+def readDb (session : σ) (db : UInt16) (start size : UInt32) : IO (σ × ByteArray) :=
+  readBlob session (ItemAddress.db db start size)
+
+/-- Write bytes at `start` of data block `db`. -/
+def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : IO σ :=
+  writeBlob session (ItemAddress.db db start (UInt32.ofNat data.size)) data
+
+/-- Read `size` bytes at `start` of a controller area (s7commplus `read_area`). -/
+def readArea (session : σ) (area : ControllerArea) (start size : UInt32) : IO (σ × ByteArray) :=
+  readBlob session (ItemAddress.area area.rid start size)
+
+/-- Write bytes at `start` of a controller area (s7commplus `write_area` with its default
+    BLOB datatype). -/
+def writeArea (session : σ) (area : ControllerArea) (start : UInt32) (data : ByteArray) : IO σ :=
+  writeBlob session (ItemAddress.area area.rid start (UInt32.ofNat data.size)) data
 
 /-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
     way to reach the members of an optimized data block, which refuse absolute reads.
