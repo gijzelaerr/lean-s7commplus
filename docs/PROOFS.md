@@ -459,8 +459,11 @@ round count: `Aes.decryptRounds_encryptRounds`, hence `Aes.decryptBlock_encryptB
 Step by step: `Aes.invSub_sub` (the inverse S-box), `Aes.invSubShift_subShift`,
 `Aes.invMixColumns_mixColumns` (from `Aes.xtime_xor`, multiplication by x is linear,
 and `Aes.invMixRow_mixRow` on one column) and `Aes.addRoundKey_addRoundKey`. PKCS#7:
-`Aes.pkcs7Unpad_pkcs7Pad`. That the tables and rounds are FIPS-197's stays a
-known-answer boundary.
+`Aes.pkcs7Unpad_pkcs7Pad`. CBC: `Aes.cbcEncrypt256_eq` reads the client's loop as a
+chain over the data's 16-byte blocks, and `Aes.cbcDecrypt256_cbcEncrypt256` undoes it for
+data of whole blocks under any key and IV; `Aes.pkcs7Unpad_cbcDecrypt256` is the
+legitimation's padding and encryption undone. That the tables and rounds are FIPS-197's
+stays a known-answer boundary.
 
 ### Key renewal
 

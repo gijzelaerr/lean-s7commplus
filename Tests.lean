@@ -1342,6 +1342,7 @@ def blobVectors : List (String × String × String × String × String × String
 def testBlob : IO Unit := do
   for (key, plaintext, ciphertext) in aesVectors do
     check (toHex (Aes.encryptBlock (hexBytes key) (hexBytes plaintext)) == ciphertext) s!"AES-128 under {key}"
+    check (toHex (Aes.decryptBlock (hexBytes key) (hexBytes ciphertext)) == plaintext) s!"AES-128 inverse under {key}"
   for (block, key, expected) in presentVectors do
     check (Present.encrypt block key == expected) s!"PRESENT {block} under {key}"
   for (scalar, x, expected) in curveVectors do
@@ -2077,6 +2078,13 @@ def testTlsLegitimation : IO Unit := do
   check (toHex (Aes.cbcEncrypt256 cbcKey (seqBytes 16 1 0) cbcPlain) ==
     "f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d" ++
     "39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b") "AES-256-CBC SP 800-38A F.2.5"
+  -- SP 800-38A F.2.6 (CBC-AES256.Decrypt) and FIPS-197 C.3 inverse cipher
+  check (Aes.cbcDecrypt256 cbcKey (seqBytes 16 1 0) (hexBytes ("f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d" ++
+    "39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b")) == cbcPlain) "AES-256-CBC SP 800-38A F.2.6"
+  check (toHex (Aes.decryptBlock256 (seqBytes 32 1 0) (hexBytes "8ea2b7ca516745bfeafc49904b496089")) ==
+    "00112233445566778899aabbccddeeff") "AES-256 FIPS-197 C.3 inverse cipher"
+  check (Aes.pkcs7Unpad (hexBytes ("0102" ++ String.join (List.replicate 14 "0e"))) == some (hexBytes "0102")) "PKCS#7 unpad"
+  check (Aes.pkcs7Unpad (hexBytes ("0102" ++ String.join (List.replicate 13 "0e") ++ "0d")) == none) "PKCS#7 unpad refuses a bad pad"
   check (toHex (Aes.pkcs7Pad (hexBytes "0102")) == "0102" ++ String.join (List.replicate 14 "0e")) "PKCS#7 of 2 bytes"
   check ((Aes.pkcs7Pad (seqBytes 16 1 0)).size == 32) "PKCS#7 of a whole block adds one"
   -- the payloads and responses
