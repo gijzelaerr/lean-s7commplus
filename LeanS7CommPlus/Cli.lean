@@ -31,8 +31,11 @@ transport:
     set-operating-state STOP|RUN --allow-control   change the operating state and wait for it
     subscribe COUNT AREA:LID:LID...    COUNT notifications, "REF=HEX" or "REF=error STATUS"
                                        per item, then unsubscribe (plain and SessionKey sessions)
+    alarms                             the active alarms: a count, then one line per alarm
+    subscribe-alarms COUNT             COUNT alarm notifications, then unsubscribe
 
-The last two change the controller and run only with `--allow-control` after them.
+`set-clock` and `set-operating-state` change the controller and run only with
+`--allow-control` after them.
 
 The multi-item commands read or write every item in as few requests as the limits allow
 and print, per item in order, the bytes as hex (`read-multi`), the datatype and bytes
@@ -71,6 +74,17 @@ def toHex (data : ByteArray) : String :=
     let digits := Nat.toDigits 16 byte.toNat
     String.ofList (if digits.length == 1 then '0' :: digits else digits))
 
+/-- An alarm record as the CLI and the decoder oracle print it:
+    `ID|ALLSTATES|DOMAIN|TYPE|SEQUENCE|NAME|STATE|TIMESTAMP|ACK|HMI|VALUES|TEXTS`. -/
+def alarmRecordText (r : AlarmRecord) : String :=
+  let opt (v : Option Int) : String := v.elim "-" toString
+  let texts := ",".intercalate (r.texts.map fun t =>
+    s!"{t.languageId}=" ++ "/".intercalate ((t.infoText :: t.alarmText :: t.additionalTexts).map toHex))
+  "|".intercalate [toString r.cpuAlarmId, toString r.allStatesInfo, toString r.domain,
+    toString r.messageType, toString r.sequenceCounter, r.name.elim "?" toHex, r.state,
+    opt r.timestamp, opt r.acknowledgeTimestamp, toHex r.hmiInfo,
+    ",".intercalate (r.associatedValues.map toHex), texts]
+
 /-- A decimal or `0x`-prefixed hexadecimal number. -/
 def parseNumber (text : String) : Option Nat :=
   if text.startsWith "0x" || text.startsWith "0X" then
@@ -107,7 +121,7 @@ def commandUsage : String :=
     "browse | cpu-state | block-properties RID | identify | clock | read-lids AREA LID... | type-of AREA | type-info | symbols | read-tag BLOCK.TAG | " ++
     "read-multi DB:START:SIZE... | write-multi DB:START:HEX... | read-lids-multi AREA:LID:LID... | " ++
     "write-lids-multi AREA:LID:LID=HEX... | read-tags BLOCK.TAG... | write-tags BLOCK.TAG=HEX... | " ++
-    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID...)"
+    "set-clock NS --allow-control | set-operating-state STOP|RUN --allow-control | subscribe COUNT AREA:LID:LID... | alarms | subscribe-alarms COUNT)"
 
 inductive Command where
   | read (db : UInt16) (start size : UInt32)
@@ -131,6 +145,8 @@ inductive Command where
   | setClock (nanoseconds : UInt64)
   | setOperatingState (request : OperatingStateRequest)
   | subscribe (count : Nat) (variables : List (UInt32 × List UInt32))
+  | alarms
+  | subscribeAlarms (count : Nat)
 
 /-- A number below `bound`. -/
 def parseBelow (bound : Nat) (parse : String → Option Nat) (text : String) : Option Nat :=
@@ -181,6 +197,11 @@ def parseCommand : List String → Option Command
     if value < 2 ^ 64 then some (.setClock (UInt64.ofNat value)) else none
   | ["set-operating-state", "STOP", "--allow-control"] => some (.setOperatingState .stop)
   | ["set-operating-state", "RUN", "--allow-control"] => some (.setOperatingState .run)
+  | ["alarms"] => some .alarms
+  | ["subscribe-alarms", count] => do
+    let count ← count.toNat?
+    if count = 0 then none
+    pure (.subscribeAlarms count)
   | "subscribe" :: count :: variables@(_ :: _) => do
     let count ← count.toNat?
     if count = 0 then none
@@ -351,5 +372,20 @@ def runCommand {σ : Type} [PlcSession σ] (session : σ) (limits : BatchLimits)
         | .error status reference => s!"{reference}=error {status}"))
       (← IO.getStdout).flush
     PlcSession.unsubscribe session id
+  | .alarms => do
+    let (session, alarms) ← PlcSession.readAlarms session
+    IO.println s!"{alarms.length} alarms"
+    for alarm in alarms do IO.println (alarmRecordText alarm)
+    pure session
+  | .subscribeAlarms count => do
+    let (session, id) ← PlcSession.subscribeAlarms session {}
+    let mut session := session
+    for _ in [0:count] do
+      let (next, event) ← PlcSession.receiveAlarmNotification session
+      session := next
+      IO.println (s!"{event.subscriptionId}:{event.sequenceNumber}:" ++
+        ";".intercalate (event.alarms.map alarmRecordText))
+      (← IO.getStdout).flush
+    PlcSession.unsubscribeAlarms session id
 
 end LeanS7CommPlus.Cli

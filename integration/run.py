@@ -66,6 +66,18 @@ def expect(condition: bool, message: str) -> None:
 NOTIFICATIONS = 15
 
 
+def alarm_checks(port: int) -> None:
+    """Read the active alarms (the emulator has none) and see the emulator refuse an alarm
+    subscription with CLASS_NOT_SUPPORTED, as it refuses the Python client's."""
+    alarms = cli(port, "alarms")
+    expect(alarms.returncode == 0 and alarms.stdout.strip() == "0 alarms", f"alarms: {alarms.stdout!r} {alarms.stderr!r}")
+    refused = cli(port, "subscribe-alarms", "1")
+    expect(refused.returncode != 0 and "0x800000000000fff1" in refused.stderr.lower(),
+           f"the emulator refuses an alarm subscription: {refused.stderr.strip()!r}")
+    after = cli(port, "read", "7", "0", "4")
+    expect(after.stdout.strip() == "01020304", f"the session works after the refusal: {after.stdout!r}")
+
+
 def subscription_checks(port: int, sessionkey: bool) -> None:
     """Subscribe with the Lean client, change a value with the Python client, see only that item again.
 
@@ -257,6 +269,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
         expect(mine.stdout.strip() == "01020304", f"Lean client reads the Python client's write: {mine.stdout!r}")
         expect(python_multi == lean_multi, f"Python db_read_multi agrees with read-multi: {python_multi!r}")
         subscription_checks(port, sessionkey)
+        alarm_checks(port)
     finally:
         if emulator.stdin is not None:
             emulator.stdin.close()

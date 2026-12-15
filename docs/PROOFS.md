@@ -272,6 +272,24 @@ deletes the subscription object. The fuzzer kind `incoming` compares the frame s
 s7commplus, and `integration/run.py` subscribes with the CLI to the emulator in plain and
 SessionKey sessions for more notifications than the credit limit.
 
+### Alarms
+
+Module: `LeanS7CommPlus.Alarms`.
+
+`encodeAlarmSubscription` builds s7commplus `build_alarm_subscription_request()`, with and
+without the domain filter and text attributes an S7-1200 refuses, and `alarmExplorePayload`
+`build_alarm_explore_request()`; both are fuzzed byte for byte (`alarmsub`, `alarmexplore`). The
+11-byte request set comes first, so a V3 session's IntegrityId goes after it
+(`alarmRequestSet_size`, `encodeAlarmSubscription_split`). `alarmRecords` reads the alarm
+objects of an EXPLORE reply or a notification as `_alarm_from_object` does: the integer
+fields as `int()` reads them, the name, the state and the timestamps and associated values of
+the state struct, the HMI info and the texts grouped by language with Python `dict` semantics
+(`alarmRecord_empty`; fuzz and corpus kind `alarmrecords`). Names and texts stay raw UTF-8 and
+the `@N%fmt@` tokens are not interpolated. `Client.subscribeAlarms`, `receiveAlarmNotification`,
+`unsubscribeAlarms` and `readAlarms` are the client operations; `integration/run.py` reads the
+emulator's (empty) alarm list and sees it refuse an alarm subscription, as it refuses the
+Python client's.
+
 SystemEvents of 16 to 19 bytes are now skipped as s7commplus skips them
 (`systemEventSkippable_spec`); before, only 16-byte ones were.
 

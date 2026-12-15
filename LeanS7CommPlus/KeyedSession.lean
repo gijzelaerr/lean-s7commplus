@@ -32,6 +32,8 @@ def Request.integrityTail : Request → Nat
   | .getVarSubstreamedV1 _ => 3
   | .explore _ _ => 5
   | .createSubscription request => (Subscription.encodeSubscriptionRequest request).size - request.requestSet.size
+  | .createAlarmSubscription s => (encodeAlarmSubscription s).size - 11
+  | .exploreAlarms => 5
   | _ => 4
 
 /-- The session key and the IntegrityId counters of a keyed session. -/
