@@ -134,7 +134,7 @@ def check(jar: str, states: list[dict[str, object]], work: pathlib.Path) -> tupl
         "INIT TraceInit\nNEXT TraceNext\nINVARIANTS TraceAccepted NoneForgotten NoStrayRestore\n"
     )
     result = subprocess.run(
-        ["java", "-cp", jar, "tlc2.TLC", "-deadlock", "-cleanup", "-noGenerateSpecTE", "-metadir", str(work / "states"),
+        ["java", "-cp", jar, "tlc2.TLC", "-deadlock", "-cleanup", "-metadir", str(work / "states"),
          "-config", "TraceResubscribe.cfg", "TraceResubscribe"],
         cwd=work, capture_output=True, text=True, check=False,
     )

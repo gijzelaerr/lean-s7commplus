@@ -28,7 +28,7 @@ MODELS = {
 
 def run(jar: str, config: str, module: str) -> str:
     result = subprocess.run(
-        ["java", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "auto", "-cleanup", "-noGenerateSpecTE",
+        ["java", "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "auto", "-cleanup",
          "-metadir", str(HERE / "states"), "-config", config, module],
         cwd=HERE, capture_output=True, text=True, check=False,
     )
