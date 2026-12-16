@@ -4,7 +4,7 @@ This is the finite list of what has to hold before the s7commplus-lean client an
 codecs are called complete. It separates what is implemented, what is proved, what is
 tested against the Python reference and what has been seen on a real controller. It is
 not a percentage estimate, and it is not a claim that every S7CommPlus service is
-specified. It follows lean-s7's [contract](https://github.com/gijzelaerr/lean-s7/blob/main/docs/COMPLETENESS.md).
+specified. It follows s7-lean's [contract](https://github.com/gijzelaerr/s7-lean/blob/main/docs/COMPLETENESS.md).
 
 Baseline: 2026-12-06, `main` at `d8179e0`. Version 0.1.0 was released on 2026-11-30; see
 [the 0.1.0 notes](releases/0.1.0.md). Version 0.2.0 was released on 2026-12-09; see
@@ -17,7 +17,7 @@ are in [the implementation plan](plans/implementation.md).
 The target is the public operations of [Client.lean](../LeanS7CommPlus/Client.lean) and
 the optional TLS client ([tls/LeanS7CommPlusTls/Client.lean](../tls/LeanS7CommPlusTls/Client.lean)),
 the pure codecs and state machines they use, and the conformance checks against the
-Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package:
+Python [s7commplus](https://github.com/gijzelaerr/s7commplus-python) package:
 
 - connect in a plain V1 session, a V1 SessionKey session (key families 00 and 01) or a
   TLS 1.3 session;

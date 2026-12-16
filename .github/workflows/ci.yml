@@ -11,8 +11,8 @@ jobs:
   build-and-test:
     name: Build and test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Windows is informational, as in lean-s7: the hosted runner has an intermittent
-    # libuv crash in Lean's runtime (gijzelaerr/lean-s7#58).
+    # Windows is informational, as in s7-lean: the hosted runner has an intermittent
+    # libuv crash in Lean's runtime (gijzelaerr/s7-lean#58).
     continue-on-error: ${{ matrix.experimental == true }}
     timeout-minutes: 30
     defaults:
@@ -49,17 +49,17 @@ jobs:
         with:
           python-version: "3.13"
       # The emulator sends a real PLC's reply IntegrityIds (the request's id plus its sequence
-      # number) from gijzelaerr/s7commplus#288 and ends its family-00 keyed replies like an
-      # S7-1500's from gijzelaerr/s7commplus#292; its clients read keyed GetVarSubstreamed
+      # number) from gijzelaerr/s7commplus-python#288 and ends its family-00 keyed replies like an
+      # S7-1500's from gijzelaerr/s7commplus-python#292; its clients read keyed GetVarSubstreamed
       # replies return value first from #293, and it serves subscriptions, with keyed
       # CreateObject replies carrying the IntegrityId after the body, from #294. Pinned here
       # to the merge commit of #307 on master, which fixes three decoding bugs this
       # fuzzer found: re-pin to a release once out.
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@baa061b38417afe14076d6d5681054155218a38f"
       - name: Lean client against the Python emulator
         run: python integration/run.py
       - name: Differential fuzzer against the Python decoders
-        # Several seeds: seeds 5 to 7 found the bugs gijzelaerr/s7commplus#307 fixes.
+        # Several seeds: seeds 5 to 7 found the bugs gijzelaerr/s7commplus-python#307 fixes.
         shell: bash
         run: for seed in 1 2 3 4 5 6 7 8; do python integration/fuzz.py "$seed"; done
       - name: The conformance corpus equals the generator's output
@@ -87,10 +87,10 @@ jobs:
         with:
           python-version: "3.13"
       # The emulator ends its TLS read and write replies with four zero bytes, as a real PLC
-      # does, from gijzelaerr/s7commplus#284 (merged, unreleased), and sends a real PLC's reply
-      # IntegrityIds from gijzelaerr/s7commplus#288; pinned to the merge
-      # commit of gijzelaerr/s7commplus#307 like the job above (re-pin to a release once out).
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f" cryptography
+      # does, from gijzelaerr/s7commplus-python#284 (merged, unreleased), and sends a real PLC's reply
+      # IntegrityIds from gijzelaerr/s7commplus-python#288; pinned to the merge
+      # commit of gijzelaerr/s7commplus-python#307 like the job above (re-pin to a release once out).
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@baa061b38417afe14076d6d5681054155218a38f" cryptography
       - name: TLS CLI against the Python emulator with TLS
         working-directory: tls
         run: python integration.py
@@ -102,17 +102,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # TLC from the pinned tlaplus release, checked against its SHA-256; the runner's Java runs it.
-      - name: Fetch TLC 1.8.0
+      # v1.7.4 is the latest fixed release: tlaplus rebuilds the v1.8.0 pre-release's jar every
+      # night, so a checksum pinned to it breaks with the next build.
+      - name: Fetch TLC 1.7.4
         run: |
-          curl -sSLf -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
-          echo "23fd7a13617b05a86f2ed3de0d86776968fa1f4096bbff2f5db98190728d091d  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
+          curl -sSLf -o "$RUNNER_TEMP/tla2tools.jar" https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $RUNNER_TEMP/tla2tools.jar" | sha256sum -c -
       - run: java -version
       - name: Check every model
         run: python3 tla/check.py "$RUNNER_TEMP/tla2tools.jar"
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f"
+      - run: python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@baa061b38417afe14076d6d5681054155218a38f"
       # Trace validation: random runs of s7commplus's SubscriptionRegistry checked against Resubscribe.tla.
       - name: Trace validation
         run: python tla/trace/resubscribe.py "$RUNNER_TEMP/tla2tools.jar" 40 60

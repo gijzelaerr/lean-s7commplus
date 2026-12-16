@@ -16,12 +16,12 @@ Layouts from the Python reference (`client._build_write_payload`,
 
 A GetMultiVariables reply lists values and item errors separately. `ReadReply.results`
 gives one result per requested item: its value, or its error. A PLC answers an item
-for a missing DB with a NULL value *and* an error (gijzelaerr/s7commplus#130), so a
+for a missing DB with a NULL value *and* an error (gijzelaerr/s7commplus-python#130), so a
 NULL value next to an error counts as that error. Any other reply that names an item
 twice, names an item outside the request, leaves an item unanswered or carries both
 a value and an error for an item is refused. The overall return value is not
 consulted: an S7-1500 sets it when some items fail and still sends the good values
-(gijzelaerr/s7commplus#129).
+(gijzelaerr/s7commplus-python#129).
 -/
 
 namespace LeanS7CommPlus

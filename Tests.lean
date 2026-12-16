@@ -171,7 +171,7 @@ def partialFailureReplies : List (String × String) := [
   ("failing first", "9089f0808082b480130100000200140002000a0001c08895b080e6a5fff4001000000000")
 ]
 
-/-- The lean-s7 dependency is usable: its cursor reads an S7CommPlus frame header. -/
+/-- The s7-lean dependency is usable: its cursor reads an S7CommPlus frame header. -/
 def testFrameHeaderBytes : IO Unit := do
   let header := bytes #[protocolId, FrameVersion.v1.toByte, 0x00, 0x12]
   match Cursor.readUInt8 { data := header } with
@@ -752,7 +752,7 @@ def testFixtureRead : IO Unit := do
     exactly the bytes read. -/
 def testPartialFailureReplies : IO Unit := do
   -- (value item numbers, error item numbers) per reply, in fixture order. A missing DB
-  -- is answered twice, with a NULL value and an error (gijzelaerr/s7commplus#130).
+  -- is answered twice, with a NULL value and an error (gijzelaerr/s7commplus-python#130).
   let expected : List (List UInt32 × List UInt32) :=
     [([1, 2, 3], [2]), ([1, 3], [2]), ([1], [1, 2]), ([1, 2], [1])]
   for ((label, hex), (valueItems, errorItems)) in partialFailureReplies.zip expected do
@@ -1630,7 +1630,7 @@ def testReplyIntegrityIds : IO Unit := do
     check (message.startsWith "reply does not end with IntegrityId 4") s!"a clear error: {message}"
   check (keyed.openReplyTo read none reply).toBool "with nothing expected the id is not read"
   check (keyed.openReplyTo read (some 5) (flipByte reply 40)).toBool.not "a changed byte is refused first"
-  -- The s7commplus emulator (gijzelaerr/s7commplus#288) sends the same
+  -- The s7commplus emulator (gijzelaerr/s7commplus-python#288) sends the same
   -- values in its own places (`emulatorReplyIdFill`): family-01 replies of its keyed run.
   let emulatorAccepts (function : UInt16) (expected : UInt32) (hex : String) : Bool :=
     (checkPeerReplyIntegrityId .emulator .s71200 function expected (hexBytes hex)).toBool
@@ -2166,7 +2166,7 @@ def testTlsLegitimation : IO Unit := do
 
 /-! ## VLQ vectors from `vlq.py`
 
-Vectors from lean-s7's S7CommPlus VLQ module (lean-s7 PR 93), checked here against this
+Vectors from s7-lean's S7CommPlus VLQ module (s7-lean PR 93), checked here against this
 library's own codec. The values come from s7commplus's `tests/test_s7_vlq.py` (and VLQ
 values used in `tests/test_s7_codec.py`), plus the boundary of every encoded length and
 a fixed-seed sample of each bit width; the decode tables hold rejections, over-long
@@ -2914,7 +2914,7 @@ def testMultiItem : IO Unit := do
 
 /-- Return values print in upper-case hex, and a CreateObject reply without an object id
     says why when its return value does: SERVICE_TLS_ONLY from a PLC that accepts only
-    TLS sessions (s7commplus tests/test_s7_v2.py, gijzelaerr/s7commplus#34). -/
+    TLS sessions (s7commplus tests/test_s7_v2.py, gijzelaerr/s7commplus-python#34). -/
 def testReturnValues : IO Unit := do
   -- the access-denied value a real PLC returned on 2026-12-12, printed in decimal before
   check (showCode 12678902887027113884 == "0xAFF4830002ECFF9C") "a return value prints in hex"

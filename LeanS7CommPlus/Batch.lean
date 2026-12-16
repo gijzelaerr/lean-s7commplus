@@ -270,7 +270,7 @@ theorem mergeParts_length {γ β : Type} (part : γ → Except DecodeError (List
 
 /-- A reply with a non-zero return value and no failed item: the request was refused as
     a whole, as s7commplus `_parse_read_response` reads it, even when values follow. With
-    failed items the return value only says that some failed (gijzelaerr/s7commplus#129). -/
+    failed items the return value only says that some failed (gijzelaerr/s7commplus-python#129). -/
 def ReadReply.refused (reply : ReadReply) : Bool :=
   reply.returnValue != 0 && reply.errors.isEmpty
 

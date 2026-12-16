@@ -16,7 +16,7 @@ An attribute or struct member holds a scalar PValue, a fixed-size array or a str
   BYTE, SINT (1 byte), UINT, WORD, INT (2), REAL, RID (4), LREAL, TIMESTAMP (8). The
   CreateObject reply of a CPU 1214C carries its session challenge as a USINT array.
   Arrays of VLQ element types are not accepted yet: the Python reference reads them
-  inconsistently (gijzelaerr/s7commplus#147).
+  inconsistently (gijzelaerr/s7commplus-python#147).
 - An **array of BLOBs** is flags `0x10` (or `0x90`), datatype BLOB, a VLQ count and that
   many BLOB bodies (`decodeBlobBody`, so plain and type-safe ones); an alarm's associated
   values are one. s7commplus `decode_pvalue_to_bytes` returns their data joined.
@@ -26,7 +26,7 @@ An attribute or struct member holds a scalar PValue, a fixed-size array or a str
   `decode_pvalue_to_bytes` rejects them.
 - A **struct** is flags `0x00`, datatype `0x17`, a big-endian struct id, members as
   a nonzero VLQ key followed by a value, and a `0x00` terminator. Packed structs are
-  not accepted yet (gijzelaerr/s7commplus#150).
+  not accepted yet (gijzelaerr/s7commplus-python#150).
 
 The object tree is read as a flat sequence of items with a stack of open objects
 and structs, so nesting needs no recursive datatype:

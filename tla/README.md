@@ -55,7 +55,7 @@ key switches) are not visible from the registry-like objects a driver can step.
 ## Running
 
 ```console
-curl -sSLfO https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+curl -sSLfO https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
 python3 tla/check.py tla2tools.jar
 python3 tla/trace/resubscribe.py tla2tools.jar 40 60   # needs the pinned s7commplus installed
 ```

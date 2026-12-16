@@ -8,8 +8,8 @@ answer as the Lean oracle on every case.
 
 Pin to a corpus release (`corpus_version` in [MANIFEST.json](MANIFEST.json)) and
 check each file's SHA-256 against the manifest, computed over the file's bytes with
-line endings normalized to LF. The versioning rules are those of lean-s7's corpus
-([VERSIONING.md](https://github.com/gijzelaerr/lean-s7/blob/main/conformance/v1/VERSIONING.md)):
+line endings normalized to LF. The versioning rules are those of s7-lean's corpus
+([VERSIONING.md](https://github.com/gijzelaerr/s7-lean/blob/main/conformance/v1/VERSIONING.md)):
 adding cases, kinds or files is a minor release, and removing or renaming a case id,
 a field or a kind, or changing a field's meaning, starts `conformance/v2/`. Ignore
 unknown fields.

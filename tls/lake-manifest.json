@@ -19,7 +19,7 @@
    "dir": "..",
    "copy": false,
    "configFile": "lakefile.toml"},
-  {"url": "https://github.com/gijzelaerr/lean-s7",
+  {"url": "https://github.com/gijzelaerr/s7-lean",
    "type": "git",
    "subDir": null,
    "scope": "",

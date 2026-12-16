@@ -19,9 +19,9 @@ owner's decisions.
   `tls/TlsCliMain.lean`) live in `LeanS7CommPlus/Cli.lean`, on the `PlcSession` operations.
 - `fixtures/`: frames and replies from real controllers, each file with the
   device, firmware, source URL and who captured it.
-- Dependency: [lean-s7](https://github.com/gijzelaerr/lean-s7) for the byte cursor,
+- Dependency: [s7-lean](https://github.com/gijzelaerr/s7-lean) for the byte cursor,
   big-endian codecs, TPKT/COTP and the reverse-read lemmas. The toolchain must stay
-  identical to lean-s7's.
+  identical to s7-lean's.
 
 ## Required checks
 
@@ -29,7 +29,7 @@ owner's decisions.
 lake build LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
 lake exe s7commplus-lean-tests
 lake exe s7commplus-lean-axioms
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@<the commit .github/workflows/ci.yml pins>"
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@<the commit .github/workflows/ci.yml pins>"
 python integration/run.py     # the Lean client against the Python emulator
 python integration/fuzz.py    # differential fuzzer; accept-different must be 0
 ```
@@ -42,8 +42,8 @@ cd tls && lake build
 python integration.py   # the TLS CLI against the Python emulator with TLS (needs cryptography)
 ```
 
-`integration/run.py` needs the s7commplus emulator from gijzelaerr/s7commplus#292 or later (its
-family-00 pass) and `tls/integration.py` one from gijzelaerr/s7commplus#288 or later
+`integration/run.py` needs the s7commplus emulator from gijzelaerr/s7commplus-python#292 or later (its
+family-00 pass) and `tls/integration.py` one from gijzelaerr/s7commplus-python#288 or later
 (the version `.github/workflows/ci.yml` installs for the TLS job).
 
 ## Conventions
@@ -55,8 +55,8 @@ family-00 pass) and `tls/integration.py` one from gijzelaerr/s7commplus#288 or l
   PR that adds it.
 - Controller behaviour is evidence, not a theorem: model it as a named parameter
   and cite the capture or hardware run that fixes it.
-- The Python [s7commplus](https://github.com/gijzelaerr/s7commplus) package is the
+- The Python [s7commplus](https://github.com/gijzelaerr/s7commplus-python) package is the
   behavioural reference. Do not translate code from thomas-v2/S7CommPlusDriver
   (LGPL-3.0); constants may be used with a citation. Code derived from
   bonk-dev/HarpoS7 (MIT) must keep its licence notice and attribution.
-- Commit messages and PR descriptions follow lean-s7's conventions.
+- Commit messages and PR descriptions follow s7-lean's conventions.

@@ -10,7 +10,7 @@ for the decoders that predate that rule, is done (8a–8f, 2026-11-11): every
 decoder in its classification table has a canonical-form, proved-leniency or lossy
 characterisation theorem, or an explicit out-of-scope line. Phase 9, the controller
 bytes the client still parses inline, is done (9a and 9b, 2026-11-11). Decision 1 is
-decided (lean-s7 pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
+decided (s7-lean pinned to its 0.4.0 release, on Lean v4.37.0-rc1). The other decisions are open.
 Phase 10, the first run against a real controller, is done (2026-11-29).
 
 ## One command set for both CLIs (2026-12-12)
@@ -39,7 +39,7 @@ value in the tests is s7commplus's (tests/test_s7_v2.py), not a capture.
 
 CI ran the integration scripts against s7commplus 0.3.0. `integration/run.py` and
 `integration/fuzz.py` now run against 0.9.0 (accept-different still 0). The TLS job runs
-against gijzelaerr/s7commplus#284 (merged, unreleased), pinned by commit; it moves to the next
+against gijzelaerr/s7commplus-python#284 (merged, unreleased), pinned by commit; it moves to the next
 release once that is out. Against the newer emulator:
 
 - **Keyed writes.** With a key of family 01 the emulator now ends its SetMultiVariables
@@ -66,7 +66,7 @@ release once that is out. Against the newer emulator:
 - **Not checked by the emulator.** It wrote its own counter as the reply's IntegrityId,
   while a PLC's is the request's id plus the sequence number (captures of 2026-12-06). A
   client that checks the id's value refused the emulator's replies. Since
-  gijzelaerr/s7commplus#288 it sends the PLC's values; see "The
+  gijzelaerr/s7commplus-python#288 it sends the PLC's values; see "The
   emulator's reply IntegrityId values" below.
 
 ## Several items per request (2026-12-12)
@@ -118,7 +118,7 @@ operations of s7commplus (`db_read_multi`, `db_write_multi`, `read_symbolic_mult
 The s7commplus emulator now answers with a controller's reply IntegrityId: it reads each
 request's id (before the last four bytes, five for EXPLORE; the legitimation write
 forwards from its BLOB) and adds the sequence number, with the activation answered with
-twice the sequence number (gijzelaerr/s7commplus#288). It keeps
+twice the sequence number (gijzelaerr/s7commplus-python#288). It keeps
 its reply layouts, so the value check reads the id where the emulator puts it
 (`emulatorReplyIdFill`, `checkPeerReplyIntegrityId`): at the end of GetMultiVariables,
 GetVarSubstreamed and EXPLORE replies, before four zero bytes in the legitimation reply
@@ -130,7 +130,7 @@ its EXPLORE replies without an ExploreId. The TLS CLI's `--emulator` is gone: ov
 the emulator's read replies end with the id and four zero bytes, as a controller's do,
 so nothing else told the peers apart. CI pins the emulator by commit, in both jobs.
 
-**Family 00** (gijzelaerr/s7commplus#292, which fixes s7commplus#289). With a key of
+**Family 00** (gijzelaerr/s7commplus-python#292, which fixes s7commplus#289). With a key of
 family 00 the emulator led its SetMultiVariables and SetVariable replies with the id, so
 s7commplus's own client, which reads an S7-1500's write reply return value first, took
 the id for the return value and `db_write` failed; Lean's `.emulator` rows followed that
@@ -148,7 +148,7 @@ now has a family-00 pass: read, write, `read-multi`, `write-multi` and `browse` 
 `--emulator`, the same reads and writes with the controller profile, which refuses only
 the EXPLORE reply, and the Python client on the same session.
 
-**Subscriptions and GetVarSubstreamed** (gijzelaerr/s7commplus#293 and #294, 2026-12-14).
+**Subscriptions and GetVarSubstreamed** (gijzelaerr/s7commplus-python#293 and #294, 2026-12-14).
 s7commplus's clients now read a keyed GetVarSubstreamed reply return value first on both
 key families (#293). The emulator serves data subscriptions (#294): a keyed CreateObject
 (a subscription) on families 00 and 01 is answered with the return value, the object
@@ -219,7 +219,7 @@ position. **This changes what the client accepts.**
 
 ## VLQ lengths, minimality and exact acceptance (2026-12-04)
 
-lean-s7 briefly had its own S7CommPlus VLQ module (lean-s7 PR 93). What it proved beyond
+s7-lean briefly had its own S7CommPlus VLQ module (s7-lean PR 93). What it proved beyond
 this repository is now stated here about this repository's own encoders and decoders, in
 `LeanS7CommPlus.VlqAssurance`; no codec changed.
 
@@ -233,7 +233,7 @@ this repository is now stated here about this repository's own encoders and deco
   -64·128ᵏ, because `vlq.py` compared the absolute value with `0x40 << 7k`: -64 was
   `ff 40` and -2⁵⁵ took the nine-byte form. A CPU 1512SP F-1 PN, FW V1.8.4, accepted
   both forms but itself sent `40`, `c0 00` for -8192 and eight groups for -2⁵⁵, so
-  gijzelaerr/s7commplus#272 made the Python encoders shortest and the model follows
+  gijzelaerr/s7commplus-python#272 made the Python encoders shortest and the model follows
   (`signedMagnitude`, which is `-value - 1` for a negative value, picks the length).
 - **Exact accepted sets**: `decode*_eq_ok_iff`. Every group form whose groups hold the
   value is accepted, over-long ones included (`80 00` is 0), and for 64 bits the
@@ -810,10 +810,10 @@ The phases are done as far as the decisions allow. What is left, and what it wai
 S7-1500, PLCSIM and the S7-1200 functions not listed come from s7commplus's rules, not
 from Lean-side captures; a capture of each would confirm them.
 
-**lean-s7 pin:** done. `lakefile.toml` pins lean-s7 `v0.4.0` (released 2026-11-30).
-It moved from `v0.3.0` (2026-11-11) with the toolchain: lean-s7 0.4.0 is on Lean
+**s7-lean pin:** done. `lakefile.toml` pins s7-lean `v0.4.0` (released 2026-11-30).
+It moved from `v0.3.0` (2026-11-11) with the toolchain: s7-lean 0.4.0 is on Lean
 v4.37.0-rc1, the first Lean release whose Windows build has the libuv fix for
-lean-s7#58, and tls13-lean, which the TLS client is to use, is on the same toolchain.
+s7-lean#58, and tls13-lean, which the TLS client is to use, is on the same toolchain.
 
 **Optional (phase 7f):** PLCSIM's key family 03 (a 216-byte blob, an AES-GCM
 legitimation answer, and its own request layouts), only if wanted. Phase 7 (7a–7e) is
@@ -848,7 +848,7 @@ browse, renewal, and on the CPU 1211C a legitimation):
   the id, then exactly four zero bytes. Reads of an optimized DB (DB9, DB90), which the
   three CPUs refuse with an error for the item, end the same way. The other after-body
   rows are not tightened to the fill. s7commplus stripped a leading value from
-  GetVarSubstreamed replies until gijzelaerr/s7commplus#293, which reads them return
+  GetVarSubstreamed replies until gijzelaerr/s7commplus-python#293, which reads them return
   value first on both key families.
 - **Fragment sizes.** The largest V3 frame of a multi-fragment EXPLORE reply (length
   field, the 33-byte digest envelope included): 976 on the CPU 1211C, 1009 on the CPU
@@ -964,7 +964,7 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   `Session.ready_only_after_setup`.
 - **Client and CLI** (`LeanS7CommPlus.Client`, `s7commplus-lean-cli`): COTP with the
   S7CommPlus TSAPs (the called TSAP `SIMATIC-ROOT-HMI` needs a connection request
-  that lean-s7's 2-byte TSAP encoder cannot express), then lean-s7's TPKT and COTP
+  that s7-lean's 2-byte TSAP encoder cannot express), then s7-lean's TPKT and COTP
   data transport. Connect, read, write and browse data blocks.
 - **Integration** (`integration/run.py`, in CI against s7commplus 0.3.0 from PyPI):
   reads, writes, browsing and a missing-DB read against the Python emulator, and a
@@ -989,13 +989,13 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
 - **Per-item read results.** `ReadReply.results` maps a GetMultiVariables reply to one
   `ItemResult` (value or PLC error) per requested item. It ignores the overall return
   value, counts a NULL value next to an error as that error (the missing-DB answer of
-  gijzelaerr/s7commplus#130), and refuses duplicate, out-of-range or unanswered items
+  gijzelaerr/s7commplus-python#130), and refuses duplicate, out-of-range or unanswered items
   and items with both a non-NULL value and an error. `ReadReply.results_spec` proves it
   sound: exactly one result per item, a value result is that item's value with no error
   for it, an error result is that item's error.
 - **Evidence.** The CPU 1214C write request (one byte, value 42, to DB1, which the PLC
   rejected) decodes with IntegrityId 2 and re-encodes byte for byte. The four S7-1500
-  partial-failure replies give the per-item results gijzelaerr/s7commplus#129 asks for:
+  partial-failure replies give the per-item results gijzelaerr/s7commplus-python#129 asks for:
   the good items keep their values despite the nonzero return value.
 
 ## Phase 3b results (GetMultiVariables)
@@ -1014,7 +1014,7 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   paths. Its reply decodes to the value 42 (a BLOB), followed by the PLC's
   IntegrityId and fill. The four S7-1500 partial-failure replies decode with their
   nonzero return value and re-encode exactly; a missing DB is answered with both a
-  NULL value and an error for the same item (gijzelaerr/s7commplus#130).
+  NULL value and an error for the same item (gijzelaerr/s7commplus-python#130).
 - **Next:** SetMultiVariables, the per-item result semantics of #129 and #130 as
   theorems, and the response IntegrityId position as a per-family parameter.
 
@@ -1030,7 +1030,7 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   that applies. Canonical forms: the header decoders ignore exactly the two reserved
   words (`decodeRequestHeader_canonical`, `decodeResponseHeader_canonical`), and the
   envelope decoder is strict (`decodeIntegrityEnvelope_canonical`). A reverse lemma
-  for big-endian u32 reads (`readUInt32BE_value`) was needed and is not in lean-s7.
+  for big-endian u32 reads (`readUInt32BE_value`) was needed and is not in s7-lean.
 - **Evidence.** All 13 frames of the CPU 1214C session decode to the function code
   and sequence number of the capture; the V3 envelopes split and re-encode exactly.
   The PLC answers InitSSL with the ERROR2 function `0x05a9`, as expected on a
@@ -1060,7 +1060,7 @@ a 51-item read on an S7-1200, and an S7-1500's item cap.
   tree are left unread.
 - **Still rejected:** arrays of VLQ element types, packed structs, and the EXPLORE
   elements (`A5`–`AC`). The Python findings from phases 1 and 2a are filed as
-  gijzelaerr/s7commplus#146 to #150.
+  gijzelaerr/s7commplus-python#146 to #150.
 
 ## Phase 2a results (scalar PValues)
 
@@ -1097,7 +1097,7 @@ Phase 1 is done: all four VLQ widths and complete frames.
   groups is the `7n`-bit two's-complement value of its groups (the 64-bit nine-byte
   form is a 64-bit two's-complement value). The encoders reproduce Python byte for
   byte. (At the time Python sized the encoding from the absolute value, so -64 became
-  `ff 40` although `40` decodes to -64 too; since gijzelaerr/s7commplus#272 both write
+  `ff 40` although `40` decodes to -64 too; since gijzelaerr/s7commplus-python#272 both write
   the shortest form.) Theorems:
   round trips for both widths inside arbitrary surrounding bytes, and the int32
   canonical form: the accepted bytes are exactly the two's-complement pattern of
@@ -1124,18 +1124,18 @@ Phase 1 is done: all four VLQ widths and complete frames.
     the fifth: `80 80 80 80 80` gives 0. The Lean decoder rejects it.
   - `decode_int32_vlq` returns values outside the int32 range: `8f ff ff ff 7f`
     gives 4294967295. The Lean decoder rejects it.
-- **Effort.** The proof style from lean-s7 carried over unchanged: the cursor
+- **Effort.** The proof style from s7-lean carried over unchanged: the cursor
   append lemmas give the round trips by induction over the group list, and the
   reverse-read lemmas give the canonical forms. Each codec took a few build
   iterations, mostly offset arithmetic.
 
 ## Phase 0 results
 
-- **Skeleton.** A Lake project on Lean 4.33.1 with lean-s7 as a dependency, pinned
-  to lean-s7 `main` at `69dbcb8` until lean-s7 0.3.0 is released. `LeanS7CommPlus.Protocol`
+- **Skeleton.** A Lake project on Lean 4.33.1 with s7-lean as a dependency, pinned
+  to s7-lean `main` at `69dbcb8` until s7-lean 0.3.0 is released. `LeanS7CommPlus.Protocol`
   holds the protocol id, frame versions, opcodes and the function codes the
   Python client sends. CI builds and runs the tests and the axiom audit on Linux
-  and macOS; Windows is informational, as in lean-s7.
+  and macOS; Windows is informational, as in s7-lean.
 - **Fixtures.** `fixtures/` holds two captures from real controllers, each with
   device, firmware, source and capturer:
   - a complete V1 SessionKey session on a CPU 1214C FW V4.2.2 (s7commplus#136):
@@ -1158,9 +1158,9 @@ Phase 1 is done: all four VLQ widths and complete frames.
 | `client._parse_read_response` | lenient | bytes after the error list (IntegrityId, fill) are unread; a special one-byte S7-1200 scalar shape is accepted |
 | `subscription.parse_subscription_notification` | lenient | an item list without its `0x00` terminator; two items with one reference (the last wins); the three reserved words are skipped unchecked |
 | `codec.decode_blob` | strict | root id ≥ 2 reads the type-safe header (8 bytes, VLQ flags `0x02`, `0x03` or `0x83`); other flags are rejected |
-| `alarm.parse_alarm_notification` | lenient, lossy | a value list cut off at the frame's end; scalars with any flags byte, arrays with flags `0x20`, sparse arrays of any datatype; an object's attribute flags are not read; only alarm-class objects and named attributes are kept (before gijzelaerr/s7commplus#306 it also reported a change counter of 0 after a timestamp) |
-| `client._parse_cpu_state` | scanner | finds attribute tags anywhere in the bytes, also inside opaque data; never rejects a reply (before gijzelaerr/s7commplus#307 it took the state values only with flags 0x00) |
-| `block_properties.parse_block_properties` | scanner, lossy | finds the block by searching the bytes for `0xA1` and its relation id; steps over unknown elements byte by byte; stops at a value it cannot read and keeps what came before; values of another form are dropped (before gijzelaerr/s7commplus#307 it also read a relation's target bytes as elements) |
+| `alarm.parse_alarm_notification` | lenient, lossy | a value list cut off at the frame's end; scalars with any flags byte, arrays with flags `0x20`, sparse arrays of any datatype; an object's attribute flags are not read; only alarm-class objects and named attributes are kept (before gijzelaerr/s7commplus-python#306 it also reported a change counter of 0 after a timestamp) |
+| `client._parse_cpu_state` | scanner | finds attribute tags anywhere in the bytes, also inside opaque data; never rejects a reply (before gijzelaerr/s7commplus-python#307 it took the state values only with flags 0x00) |
+| `block_properties.parse_block_properties` | scanner, lossy | finds the block by searching the bytes for `0xA1` and its relation id; steps over unknown elements byte by byte; stops at a value it cannot read and keeps what came before; values of another form are dropped (before gijzelaerr/s7commplus-python#307 it also read a relation's target bytes as elements) |
 | `identification.parse_variable_reply` | lenient | the zero byte before the PValue is optional; bytes after the PValue are unread; the value is read by `decode_pvalue_to_bytes` (above) |
 | `identification.parse_im0`, `parse_im1`, `parse_im2`, `parse_im3` | lossy | bytes after the record's fields are unread and the block length and version are not checked; text fields are decoded as ASCII (other bytes become U+FFFD) and stripped of spaces and zero bytes; I&M0's vendor id and the reserved fields after the firmware are dropped |
 | `identification.clock_from_reply` | lossy | nanoseconds are cut to microseconds |
@@ -1175,8 +1175,8 @@ Phase 1 is done: all four VLQ widths and complete frames.
 
 An executable specification of S7CommPlus in Lean 4, with machine-checked
 properties at the protocol boundaries, tested differentially against the Python
-[s7commplus](https://github.com/gijzelaerr/s7commplus) package. This is the same
-role [lean-s7](https://github.com/gijzelaerr/lean-s7) plays for classic S7 and
+[s7commplus](https://github.com/gijzelaerr/s7commplus-python) package. This is the same
+role [s7-lean](https://github.com/gijzelaerr/s7-lean) plays for classic S7 and
 python-snap7: an independent implementation whose disagreements with the Python
 code expose ambiguous assumptions, and whose proofs pin down what the codecs
 accept.
@@ -1192,9 +1192,9 @@ Concretely, the end state is:
 
 ## Non-goals
 
-- A production driver. Like lean-s7, this is exploratory and must not be
+- A production driver. Like s7-lean, this is exploratory and must not be
   connected to production equipment.
-- Classic S7comm. That is lean-s7.
+- Classic S7comm. That is s7-lean.
 - Proving anything about what a PLC *does*. Proofs are about bytes and state
   machines. Controller behaviour comes from captures and hardware runs and is
   recorded as evidence, not as theorems.
@@ -1250,7 +1250,7 @@ behaviour and test vectors, not code to translate.
 
 | Layer | Python source | Encode / decode entry points | Proof target |
 | --- | --- | --- | --- |
-| TPKT / COTP | `transport.py` | connect, data TPDUs | Reuse lean-s7 (open decision 1) |
+| TPKT / COTP | `transport.py` | connect, data TPDUs | Reuse s7-lean (open decision 1) |
 | Frame and fragments | `codec.py` `encode_header`/`decode_header`, `connection.py` reassembly | frame, trailer, fragment split/join | round trip, exact length, fragment reassembly order and bound |
 | VLQ | `vlq.py` (4 encoders, 4 decoders) | `encode_/decode_{uint,int}{32,64}_vlq` | round trip, encoded size, **lenient** canonical form (overlong prefixes) |
 | Fixed-width scalars, floats, WString | `codec.py` | `encode_/decode_uint8…float64`, `encode_/decode_wstring` | round trip; floats through bits |
@@ -1264,15 +1264,15 @@ behaviour and test vectors, not code to translate.
 | Data access | `client.py` | GetMultiVariables, SetMultiVariables builders/parsers | item correlation and per-item errors (cf. s7commplus#129, #130) |
 | Browse and typeinfo | `typeinfo.py`, `tag_browser.py`, `catalog.py` | EXPLORE parsing, symbol tree | extent and tree well-formedness |
 | Subscriptions and alarms | `subscription.py`, `alarm.py` | CreateObject subscription, notifications | encoding round trip, notification extent |
-| Session state machine | `connection.py` | InitSSL → CreateObject → SetupSession → activation → legitimation | legal transitions, as lean-s7's `Lifecycle` |
+| Session state machine | `connection.py` | InitSSL → CreateObject → SetupSession → activation → legitimation | legal transitions, as s7-lean's `Lifecycle` |
 
 ## Phase 0: skeleton and classification
 
-1. Lake project on the lean-s7 toolchain (Lean 4.33.1), with the same required
+1. Lake project on the s7-lean toolchain (Lean 4.33.1), with the same required
    checks: build, tests, an axiom audit that resolves every theorem cited in the
-   docs, and Linux/macOS CI (Windows informational, as in lean-s7).
+   docs, and Linux/macOS CI (Windows informational, as in s7-lean).
 2. Classify every decoder in the inventory as **strict**, **lenient** or
-   **lossy** before proving anything about it, as the lean-s7 canonical-decoding
+   **lossy** before proving anything about it, as the s7-lean canonical-decoding
    plan did. Known so far: VLQ is lenient (overlong encodings); request and
    response headers are lenient (reserved words); `decode_pvalue_to_bytes` is
    lossy by design (it returns raw bytes regardless of type).
@@ -1317,7 +1317,7 @@ SessionKey (V3/HMAC frames), and V2 over TLS. The first live milestone is the
 only one that needs no crypto: **plain V1**.
 
 - Connect, CreateObject, SetupSession, read, write and browse against
-  `python -m s7commplus.server`, driven from a Python harness as lean-s7 does with
+  `python -m s7commplus.server`, driven from a Python harness as s7-lean does with
   python-snap7.
 - A session state machine with proved legal transitions.
 - A differential fuzzer: mutate valid replies and compare the Lean decoders with
@@ -1473,8 +1473,8 @@ monoliths or from `thomas-v2/S7CommPlusDriver` (LGPL).
 The repository's rule is now that a decoder comes with its round-trip theorem and its
 canonical-form theorem (or proved leniency) in the same PR (`CLAUDE.md`). Most decoders
 predate that rule: they have round trips, which say the decoder accepts what the encoder
-writes, but nothing says what else they accept. Phase 8 closes that gap, as lean-s7's
-[canonical-decoding plan](https://github.com/gijzelaerr/lean-s7/blob/main/docs/plans/canonical-decoding.md)
+writes, but nothing says what else they accept. Phase 8 closes that gap, as s7-lean's
+[canonical-decoding plan](https://github.com/gijzelaerr/s7-lean/blob/main/docs/plans/canonical-decoding.md)
 did for classic S7. It needs no hardware and changes no decoder unless a proof finds
 something wrong (see "Findings" below).
 
@@ -1537,12 +1537,12 @@ retry loops over random draws, not decoders. They stay out of scope.
 - **8b. PValues**, including `decodeBytes` and the BLOB and WSTRING lengths.
 - **8c. Object trees.** The largest step. `decodeItems` is fuel-bounded over a stack
   of open frames, so the proof needs an invariant over the items decoded so far and the
-  stack, by induction on the fuel, in the style of lean-s7's phase 9 loop invariant.
+  stack, by induction on the fuel, in the style of s7-lean's phase 9 loop invariant.
   The theorem: an accepted tree is the padded encoding of its item sequence, and that
   sequence is well nested.
 - **8d. Session payloads**, the first bytes a controller controls in a SessionKey
   session: `decodeSecurityKey`, `decodeCreateObjectReply` and
-  `decodeLegitimationChallenge`. The last two get an encoder first (as lean-s7's
+  `decodeLegitimationChallenge`. The last two get an encoder first (as s7-lean's
   phase 7 added one for USER_DATA responses), then a round trip and the canonical or
   lossy theorem; the CPU 1214C fixtures must re-encode byte for byte through the new
   encoders. `parseFingerprint` gets its characterisation. Known finding:
@@ -1679,11 +1679,11 @@ model, with the evidence that fixes its value:
   (`BatchLimits`);
 - frame and fragment sizes per firmware.
 
-A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.
+A capture qualifies only the conversation it shows, as in s7-lean's H1 gate.
 
 ## Provenance and licensing
 
-- This repository is MIT, like lean-s7 and s7commplus.
+- This repository is MIT, like s7-lean and s7commplus.
 - `thomas-v2/S7CommPlusDriver` is LGPL-3.0. Do not translate its code. Constants
   and ids may be used with a citation (file and line), as the s7commplus pull
   request template requires.
@@ -1696,14 +1696,14 @@ A capture qualifies only the conversation it shows, as in lean-s7's H1 gate.
 
 ## Open decisions for the owner
 
-1. **Depend on lean-s7?** *Decided: yes, pinned to lean-s7 `v0.4.0` (2026-11-30; `v0.3.0` from 2026-11-11).* A Lake
+1. **Depend on s7-lean?** *Decided: yes, pinned to s7-lean `v0.4.0` (2026-11-30; `v0.3.0` from 2026-11-11).* A Lake
    dependency reuses `Binary`/`Cursor`, TPKT, COTP and the reverse-read and
    `ByteArray.extract` lemmas from the canonical-decoding work, and ties this repo
-   to lean-s7's toolchain. Those lemmas landed after lean-s7 0.2.0, so phase 0
-   pins lean-s7 `main` at `69dbcb8`; the pin moves to the 0.3.0 tag once that is
+   to s7-lean's toolchain. Those lemmas landed after s7-lean 0.2.0, so phase 0
+   pins s7-lean `main` at `69dbcb8`; the pin moves to the 0.3.0 tag once that is
    released. The alternative is copying the few modules needed.
 2. **Proof standard.** Require a canonical-form theorem (or proved leniency) for
-   every decoder in the same PR that adds it, as lean-s7's plan now asks? That
+   every decoder in the same PR that adds it, as s7-lean's plan now asks? That
    keeps the proofs current but slows the first live milestone.
 3. **Crypto and TLS.** *Decided 2026-10-29: plain V1 first; then option (a) for
    SHA-256 and HMAC-SHA256 (phase 5d). TLS stays out of scope; the SessionKey handshake,

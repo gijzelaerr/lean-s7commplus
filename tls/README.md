@@ -67,7 +67,7 @@ per item: the value or `ok`, or `error 0xCODE`. Return values and PLC error code
 in hex.
 A read reply must carry the request's IntegrityId plus its sequence number, as a CPU
 1511-1 PN FW V2.9.9 sends. The s7commplus emulator sends the same value since
-gijzelaerr/s7commplus#288, so `integration.py` checks it too.
+gijzelaerr/s7commplus-python#288, so `integration.py` checks it too.
 
 `--password` legitimates the session after it opens, as s7commplus `authenticate()` does,
 and the CLI reports the exchange and the protection level before and after. The firmware
@@ -82,7 +82,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@baa061b38417afe14076d6d5681054155218a38f" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@baa061b38417afe14076d6d5681054155218a38f" cryptography
 python integration.py
 ```
 
@@ -99,9 +99,9 @@ IntegrityId and four zero bytes, as a real PLC's over TLS do, so the client's de
 of them, one item or several, is checked here as well as on hardware. That layout needs
 the emulator from s7commplus#284 (merged, unreleased): up to 0.9.0 the V2 emulator sent
 the IntegrityId last, and the client refuses such a reply. The read replies' IntegrityId
-values are checked too, which needs the emulator from gijzelaerr/s7commplus#288
+values are checked too, which needs the emulator from gijzelaerr/s7commplus-python#288
 (merged): before it, the emulator sent its own counter. The install line pins the merge
-commit of gijzelaerr/s7commplus#294 (with #293, merged, unreleased), as CI does; re-pin
+commit of gijzelaerr/s7commplus-python#294 (with #293, merged, unreleased), as CI does; re-pin
 it to a release once out.
 
 The emulator cannot legitimate over TLS: its ServerSessionVersion has no device string,
