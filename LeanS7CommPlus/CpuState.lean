@@ -21,7 +21,7 @@ decision is the one these rules describe: `cpuState_run_iff` and `cpuState_stop_
 
 The reference scans the bytes for the attribute tags, so it reads them anywhere, also inside
 opaque data, and it takes a UINT or the DINT with flags 0x00 or 0x80 (only 0x00 before
-gijzelaerr/s7commplus#307). Here they are read from the
+gijzelaerr/s7commplus-python#307). Here they are read from the
 decoded tree: at any depth, as attributes, and with either scalar flags byte `decodeValue`
 accepts, 0x00 or the 0x80 a CPU 1512SP F-1 PN FW V1.8.4 sets on every value (`decodePValue`),
 and a reply without the execution unit object is refused (`readCpuState`).

@@ -65,7 +65,7 @@ is shorter. `Vlq.int32Length_minimal`, `Vlq.int64Length_minimal`,
 `Vlq.decodeInt32_minimal` and `Vlq.decodeInt64_minimal`: the same for the signed
 encoders, which write the shortest form as a PLC does (`Vlq.encodeInt32_neg64`: -64
 is `40`; `Vlq.encodeInt64_neg2pow55_size`: -2⁵⁵ takes eight groups). The longer forms
-s7commplus sent before gijzelaerr/s7commplus#272 still decode
+s7commplus sent before gijzelaerr/s7commplus-python#272 still decode
 (`Vlq.decodeInt32_neg64_long`: `ff 40` is -64; `Vlq.decodeInt64_neg2pow55_long`). `Vlq.decodeUInt32_eq_ok_iff`, `Vlq.decodeUInt64_eq_ok_iff`,
 `Vlq.decodeInt32_eq_ok_iff` and `Vlq.decodeInt64_eq_ok_iff`: the exact accepted sets,
 every group form whose groups hold the value (up to five or eight groups, including
@@ -633,7 +633,7 @@ Python emulator and reads, writes and browses data blocks.
 ### The client's reply parsing
 
 `encodeS7CommPlusConnectionRequest_parameters`: the COTP connection request is a CR
-header and the calling TSAP, called TSAP and TPDU size in lean-s7's canonical TLV form
+header and the calling TSAP, called TSAP and TPDU size in s7-lean's canonical TLV form
 (`encodeS7CommPlusConnectionRequest_size`: 16 bytes and the called TSAP).
 `decodeName_latin1`: a block name of characters 1 to 255 sent one byte per character, as an
 S7-1500 does, reads back as itself; `decodeName_of_zero_mem` and `decodeName.pairs_length`:
@@ -729,7 +729,7 @@ refuses a reply that carries another. `checkReplyIntegrityId_ends`: an accepted 
 other than EXPLORE ends with exactly that id, in its shortest form, and four zero
 bytes; `checkReplyIntegrityId_explore` places it after an EXPLORE reply's return value
 and ExploreId; `Keyed.openReplyTo_spec` ties the check to opening a keyed reply. The
-s7commplus emulator sends the same values (gijzelaerr/s7commplus#288)
+s7commplus emulator sends the same values (gijzelaerr/s7commplus-python#288)
 in its own places (`emulatorReplyIdFill`), so
 `integration/run.py` and `tls/integration.py` check them too.
 

@@ -25,7 +25,7 @@ import LeanS7CommPlus.Alarm
 
 Connects over ISO-on-TCP with the S7CommPlus TSAPs (calling `0x0600`, called
 `SIMATIC-ROOT-HMI`), opens a plain V1 session and reads, writes and browses data
-blocks. The socket, TPKT and COTP data handling come from lean-s7; this module adds
+blocks. The socket, TPKT and COTP data handling come from s7-lean; this module adds
 the S7CommPlus connection request, whose called TSAP is a 16-byte name.
 
 Replies split over several fragments are reassembled.
@@ -47,7 +47,7 @@ def encodeS7CommPlusConnectionRequest (callingTsap : UInt16) (calledTsap : ByteA
   bytes #[UInt8.ofNat (6 + parameters.size), 0xe0, 0, 0, 0, 1, 0] ++ parameters
 
 /-- The S7CommPlus connection request is a class-0 COTP CR header (length byte, `0xe0`,
-    references 0 and 1, class 0) and three TLV parameters in lean-s7's canonical form:
+    references 0 and 1, class 0) and three TLV parameters in s7-lean's canonical form:
     calling TSAP (`0xc1`), called TSAP (`0xc2`) and TPDU size (`0xc0`). -/
 theorem encodeS7CommPlusConnectionRequest_parameters (callingTsap : UInt16) (calledTsap : ByteArray)
     (tpduSizeExponent : UInt8) :
@@ -290,7 +290,7 @@ end Wire
 /-- The IntegrityId this session expects in the reply to `request`, sent with sequence
     number `sequence` while the counters were those of `keyed` (`replyIntegrityId`), from a
     controller and from the s7commplus emulator alike: the emulator sends the same values
-    since gijzelaerr/s7commplus#288, only some in other places
+    since gijzelaerr/s7commplus-python#288, only some in other places
     (`checkPeerReplyIntegrityId`). `none` outside a SessionKey session. -/
 def Client.expectedReplyId (client : Client) (keyed : Keyed) (request : Request) (sequence : UInt16) :
     Option UInt32 :=
@@ -668,7 +668,7 @@ def Client.openKeyed (host : String) (port : UInt16) (testKey2 : Option ByteArra
   | none =>
     -- A CPU 1512SP F-1 PN on FW V1.8.4 advertises no key. TIA Portal then uses the
     -- S7-1500 key 00:181B7B0847D11694, which the controller accepts (s7commplus
-    -- `_unadvertised_key_family`, gijzelaerr/s7commplus#258). Try the bundled S7-1500
+    -- `_unadvertised_key_family`, gijzelaerr/s7commplus-python#258). Try the bundled S7-1500
     -- keys on fresh sessions, as s7commplus does.
     if namesS71500 reply.serverSessionVersion then
       Client.openWithCandidates host port timeoutMs testKey2 password peer client reply

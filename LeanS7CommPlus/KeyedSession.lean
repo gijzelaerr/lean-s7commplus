@@ -284,7 +284,7 @@ def tlsReplyIntegrityId (request : Request) (requestId : UInt32) (sequence : UIn
 /-- Where the s7commplus emulator puts the IntegrityId of a keyed reply, for checking its
     value: `some fill` when the payload ends with the id in its shortest form and `fill`
     zero bytes, `none` when the id leads the payload. The emulator's V1 SessionKey branch
-    (`server.py`, `_keyed_response`, from gijzelaerr/s7commplus#288)
+    (`server.py`, `_keyed_response`, from gijzelaerr/s7commplus-python#288)
     ends GetMultiVariables, GetVarSubstreamed and EXPLORE replies with the id, the
     legitimation reply with the id and four zero bytes, and with a key of family 01 its
     SetMultiVariables and SetVariable replies with the id and four zero bytes. With a key

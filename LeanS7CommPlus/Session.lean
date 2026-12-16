@@ -164,7 +164,7 @@ def getVarSubstreamedV1Payload (objectId address : UInt32) (sequence : UInt16) :
 /-- SetVarSubstreamed of the legitimation answer to address 1846: the item intro
     without an item-number byte, the object qualifier with key qualifier 1, the answer as
     a BLOB and four fill bytes, which the IntegrityId goes before. Every key family takes
-    this layout (s7commplus `_build_v1_legitimation_payload`, gijzelaerr/s7commplus#34): a
+    this layout (s7commplus `_build_v1_legitimation_payload`, gijzelaerr/s7commplus-python#34): a
     CPU 1512C-1 PN FW V2.9 and a CPU 1511-1 PN FW V2.9.9 (key family 00) and a CPU 1211C
     FW V4.5.2 configured as V4.2 (key family 01) accept a password with it. All three
     refused the layout sent before, with the sequence number as key qualifier, an
@@ -634,7 +634,7 @@ def omsFailure (value code : UInt64) : Bool :=
     when its return value says so (s7commplus `_create_object_without_session_message`
     and `_refused_session_message`). An S7-1500 (CPU 1512C-1 PN, FW V2.9) set to allow
     only secure PG/PC and HMI communication answers a non-TLS CreateObject with
-    SERVICE_TLS_ONLY and no object id (gijzelaerr/s7commplus#34). -/
+    SERVICE_TLS_ONLY and no object id (gijzelaerr/s7commplus-python#34). -/
 def createObjectRefusal (returnValue : UInt64) : Option String :=
   let base := s!"the PLC opened no session: CreateObject returned {showCode returnValue}"
   if omsFailure returnValue serviceTlsOnly then

@@ -1,12 +1,16 @@
 # s7commplus-lean
 
+[![CI](https://github.com/gijzelaerr/s7commplus-lean/actions/workflows/ci.yml/badge.svg)](https://github.com/gijzelaerr/s7commplus-lean/actions/workflows/ci.yml)
+
 An exploratory Lean 4 implementation of Siemens S7CommPlus, the protocol S7-1200 and
 S7-1500 controllers use for optimized and symbolic access. Its codecs and session state
 machines carry machine-checked properties (round trips, exact lengths, the exact set of
 bytes each decoder accepts), and a client built on them reads, writes and browses real
 controllers.
 
-**Experimental. Do not connect this software to production equipment.**
+> [!WARNING]
+> Experimental, unofficial and not a Siemens product. Do not connect this software to
+> production equipment.
 
 ## Status
 
@@ -82,9 +86,9 @@ Besides the proofs, every change runs:
 ## Build and use
 
 The toolchain is pinned in `lean-toolchain` and must match
-[lean-s7](https://github.com/gijzelaerr/lean-s7)'s, which this package depends on.
+[s7-lean](https://github.com/gijzelaerr/s7-lean)'s, which this package depends on.
 
-[`conformance/v1/`](conformance/v1/README.md) is a corpus of 2822 decoder cases with
+[`conformance/v1/`](conformance/v1/README.md) is a corpus of decoder cases (10,946 today) with
 the Lean decoders' answers, for implementations in other languages: each one provides
 a decoder oracle with the line protocol of `DecodeMain.lean`, and
 `python integration/conformance.py check-oracle ORACLE` must report every case passing.
@@ -94,60 +98,28 @@ a decoder oracle with the line protocol of `DecodeMain.lean`, and
 lake build LeanS7CommPlus s7commplus-lean-tests s7commplus-lean-axioms s7commplus-lean-cli s7commplus-lean-decode
 lake exe s7commplus-lean-tests
 lake exe s7commplus-lean-axioms
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus@<commit pinned in .github/workflows/ci.yml>"
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@<commit pinned in .github/workflows/ci.yml>"
 python integration/run.py
 python integration/fuzz.py
 ```
 
-The command-line client:
+The command-line client reads, writes and browses a controller:
 
 ```console
-lake exe s7commplus-lean-cli 127.0.0.1 PORT read 1 0 4
-lake exe s7commplus-lean-cli 127.0.0.1 PORT read-multi 1:0:4 7:0:4 99:0:1
-lake exe s7commplus-lean-cli --sessionkey HOST 102 read-lids 0x8A0E005A 11
+lake exe s7commplus-lean-cli --sessionkey HOST 102 browse
 lake exe s7commplus-lean-cli --sessionkey HOST 102 read-tag GT_Scratch_Opt.Counter
-lake exe s7commplus-lean-cli --sessionkey HOST 102 read-tags GT_Scratch_Opt.Counter GT_Scratch_Opt.Total
-lake exe s7commplus-lean-cli --sessionkey HOST 102 type-info
+lake exe s7commplus-lean-cli 127.0.0.1 PORT read 1 0 4
 ```
 
-Connection options, before the host:
-
-- `--sessionkey` opens a V1 SessionKey session (key families 00 and 01);
-  `--password PW` legitimates it.
-- `--test-key2 HEX` uses a given key2 instead of a random one; it exists for the
-  emulator, which holds a configured session key.
-- `--renew` renews the SessionKey before running the command.
-- `--emulator` selects the emulator's reply IntegrityId layout instead of a controller's.
-
-Commands:
-
-| Command | What it does |
-| --- | --- |
-| `read DB START SIZE`, `write DB START HEX` | Absolute data-block access (standard-access blocks only) |
-| `read-lids AREA LID...` | Read one variable by access area and LID path; a data block's area is `0x8A0E0000` plus its number. Reaches optimized blocks |
-| `read-tag BLOCK.TAG` | Read by name, such as `Motor.Speeds[3]` or `Grid[1,0]`, resolved through the type information |
-| `read-multi DB:START:SIZE...`, `write-multi DB:START:HEX...`, `read-lids-multi AREA:LID:LID...`, `write-lids-multi AREA:LID:LID=HEX...`, `read-tags BLOCK.TAG...` | Several items in as few requests as the limits allow, one line per item: the value, `ok` or `error 0xCODE`. `--max-items N` and `--max-request-bytes N` change the limits (0 turns one off) |
-| `browse` | The data blocks, by number and name |
-| `program-objects` | Every object of the program, children before their parent: `RID CLASS NUMBER LANGUAGE KNOWHOW UNLINKED NAME` (`-` for an absent number or language), as s7commplus `program_objects()` lists them |
-| `explore-xml RID ZLIB_DICTS_DIR` | The first zlib document (block interface, IdentES and so on) in the object's EXPLORE reply, as s7commplus `explore_xml()` finds it, or `none` |
-| `symbols` | Every tag of every data block, with its access sequence and datatype, as s7commplus's browse() prints it |
-| `type-info`, `type-of AREA` | The type-information objects, and the type-info id of an access area |
-| `cpu-state`, `block-properties RID [ZLIB_DICTS_DIR]`, `identify`, `clock` | The CPU's operating state, a block's properties (with the preset dictionaries also its IdentES author, family, user-defined ID, version and data block kind), the I&M records and module name, the PLC clock |
-| `comments ZLIB_DICTS_DIR` | The comments typed in TIA Portal on every data block member and process-area tag, one `NAME<TAB>LANGUAGE<TAB>TEXT` line each (tabs, line ends and backslashes escaped), as s7commplus `get_comments()` resolves them. The preset dictionaries are LGPL-3.0 and not shipped: pass the zlib_dicts directory of the s7commplus package |
-| `subscribe COUNT AREA:LID:LID...` | Subscribe to the variables, print COUNT notifications (`REF=HEX` or `REF=error STATUS` per item) and unsubscribe. Plain and SessionKey sessions |
-| `reconnect` | Close the session and open another with the same parameters, as s7commplus `reconnect()` |
-| `subscribe-reconnect COUNT AREA:LID:LID...` | Subscribe, print COUNT notifications, reconnect, recreate the subscription as s7commplus `resubscribe()` does (`restored OLD NEW`), print COUNT more and unsubscribe |
-| `alarms`, `subscribe-alarms COUNT` | The active alarms, one line per alarm after a count, or subscribe to alarms, print COUNT alarm notifications and unsubscribe. Plain and SessionKey sessions |
-| `set-clock NS --allow-control`, `set-operating-state STOP\|RUN --allow-control` | Set the PLC clock (nanoseconds since 1970, UTC) or switch the CPU to STOP or RUN and wait until it gets there. Refused without `--allow-control` |
-
-`s7commplus-lean-tls-cli` in [`tls/`](tls/README.md) runs the same commands over TLS 1.3,
-using [tls13-lean](https://github.com/gijzelaerr/tls13-lean) (pure Lean over HACL*; needs
-a C compiler, Linux). Most current S7-1500s and S7-1200s from FW V4.3 accept only TLS
-sessions; the plain CLI reports their SERVICE_TLS_ONLY refusal.
+[docs/CLI.md](docs/CLI.md) lists its options and commands; `s7commplus-lean-tls-cli` in
+[`tls/`](tls/README.md) runs the same commands over TLS 1.3.
 
 ## Documentation
 
 - [docs/PROOFS.md](docs/PROOFS.md): the theorem catalogue, module by module.
+- [docs/CLI.md](docs/CLI.md): the command-line client's options and commands.
+- [conformance/v1/](conformance/v1/README.md): the conformance corpus for other implementations.
+- [tla/](tla/README.md) and [tls/](tls/README.md): the TLA+ models and the TLS 1.3 client.
 - [docs/COVERAGE.md](docs/COVERAGE.md): the proof gaps and trust boundaries, checked in CI.
 - [docs/COMPLETENESS.md](docs/COMPLETENESS.md): the completeness contract, a feature and
   assurance matrix and its gates.
@@ -163,23 +135,24 @@ This project is one of a family of open-source Siemens S7 libraries and tools:
 
 **Classic S7 (S7-300/400, and PUT/GET on S7-1200/1500)**
 
-- [python-snap7](https://github.com/gijzelaerr/python-snap7): pure Python client, server emulator and tools.
-- [lean-s7](https://github.com/gijzelaerr/lean-s7): Lean 4 implementation with machine-checked codec properties and a language-neutral conformance corpus.
+- [python-snap7](https://github.com/gijzelaerr/python-snap7): Python client, server emulator and tools (`pip install python-snap7`).
+- [s7-lean](https://github.com/gijzelaerr/s7-lean): Lean 4 implementation with machine-checked codec properties; its conformance corpus checks python-snap7.
 
 **S7CommPlus (S7-1200/1500)**
 
-- [s7commplus](https://github.com/gijzelaerr/s7commplus-python): Python client and server emulator (`pip install s7commplus`); the behavioural reference for the other implementations.
+- [s7commplus-python](https://github.com/gijzelaerr/s7commplus-python): Python client and server emulator (`pip install s7commplus`); the behavioural reference for the other implementations.
 - [s7commplus-c](https://github.com/gijzelaerr/s7commplus-c): C11 client with a header-only C++17 wrapper.
 - [s7commplus-go](https://github.com/gijzelaerr/s7commplus-go): Go client.
 - [s7commplus-rust](https://github.com/gijzelaerr/s7commplus-rust): Rust client.
 - [s7commplus-java](https://github.com/gijzelaerr/s7commplus-java): Java client.
 
-**Applications and test material**
+**Applications, research and test material**
 
-- [ha-s7](https://github.com/gijzelaerr/ha-s7): Home Assistant integration built on python-snap7 and s7commplus.
+- [ha-s7](https://github.com/gijzelaerr/ha-s7): Home Assistant integration built on python-snap7 and s7commplus-python.
 - [s7-ground-truth](https://github.com/gijzelaerr/s7-ground-truth): TIA Portal test project with expected values, for checking S7 client libraries against real PLCs.
+- [s7commplus-research](https://github.com/gijzelaerr/s7commplus-research): Research behind the V1 SessionKey implementation of s7commplus-python.
 
-## Licence
+## License
 
 MIT; see [LICENSE](LICENSE). The SessionKey public-key table and key ids derive from
 HarpoS7 (MIT, [LICENSE-HarpoS7](LICENSE-HarpoS7)). Siemens, S7, SIMATIC and TIA Portal are

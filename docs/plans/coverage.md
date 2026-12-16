@@ -19,7 +19,7 @@ Decision 1 accepts this definition. Coverage is complete when all four hold:
    on `sorry`, and the axiom audit allows only `propext`, `Classical.choice` and
    `Quot.sound`.
 3. **Implementation.** The Lean client's IO is proved to send exactly the planned request
-   sequence through the proved state machines (lean-s7's `IOPlan` pattern). Every other
+   sequence through the proved state machines (s7-lean's `IOPlan` pattern). Every other
    implementation (s7commplus-python and the C, Go, Rust and Java ports) runs the
    Lean-generated conformance corpus and the differential fuzzer for every decoder kind in
    CI.
@@ -68,7 +68,7 @@ and block upload and download (not implemented in Python either).
 
 ## Gaps: implementations
 
-**The Lean client.** Write the client operations once over any monad, as lean-s7's
+**The Lean client.** Write the client operations once over any monad, as s7-lean's
 `IOPlan` and this repository's `Multi` do, and prove per public operation that the frames
 sent are the pure encoders' output in order (through `Session.send_spec` and
 `Session.sendKeyed_spec`), that every reply byte goes through a proved decoder and an

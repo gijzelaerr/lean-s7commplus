@@ -10,7 +10,7 @@ Further properties of the encoders and decoders in `LeanS7CommPlus.Vlq` and
   value;
 - all four encoders are shortest, and no accepted input is shorter than the
   encoder's output. For the signed encoders this holds since
-  gijzelaerr/s7commplus#272; before, the Python reference compared the absolute value
+  gijzelaerr/s7commplus-python#272; before, the Python reference compared the absolute value
   with `0x40 << 7k` and spent one group more on `-64 * 128 ^ k` (`ff 40` for -64).
   A PLC sends and accepts the shortest form (CPU 1512SP F-1 PN, FW V1.8.4: -64 as
   `40`, -8192 as `c0 00`, -2^55 in eight groups);
@@ -839,7 +839,7 @@ theorem decodeInt64_le_size (cursor next : Cursor) (value : Int64)
 
 What the PLC sends: -64 in one byte and -2^55 in eight groups (CPU 1512SP F-1 PN,
 FW V1.8.4). The encoders now do the same; the longer forms that s7commplus sent before
-gijzelaerr/s7commplus#272 still decode. -/
+gijzelaerr/s7commplus-python#272 still decode. -/
 
 /-- -64 is one byte, `40`, ... -/
 theorem encodeInt32_neg64 : encodeInt32 (-64) = ⟨#[0x40]⟩ := by decide

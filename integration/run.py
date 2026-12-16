@@ -36,9 +36,9 @@ def cli(port: int, *args: str, flags: tuple[str, ...] = ()) -> subprocess.Comple
     # --emulator: the emulator places keyed replies' IntegrityIds differently from a real
     # controller of the same key family (LeanS7CommPlus.responseIntegrity and
     # emulatorReplyIdFill; on family 00 only for EXPLORE and DeleteObject since
-    # gijzelaerr/s7commplus#292 and #294), and its EXPLORE reply has no ExploreId before the objects,
+    # gijzelaerr/s7commplus-python#292 and #294), and its EXPLORE reply has no ExploreId before the objects,
     # plain or keyed. The ids' values are checked as a controller's: the request's id plus its
-    # sequence number (gijzelaerr/s7commplus#288).
+    # sequence number (gijzelaerr/s7commplus-python#288).
     prefix = ["--emulator", "--test-key2", KEY2.hex(), "--password", PASSWORD] if KEYED else ["--emulator"]
     return subprocess.run(
         [str(CLI), *prefix, *flags, "127.0.0.1", str(port), *args],
@@ -434,7 +434,7 @@ def run_checks(max_response_pdu: int | None, sessionkey: bool = False) -> None:
 def run_family00_checks() -> None:
     """A SessionKey session with a key of family 00 (S7-1500), split replies.
 
-    Since gijzelaerr/s7commplus#292 the emulator ends its family-00 read, write and
+    Since gijzelaerr/s7commplus-python#292 the emulator ends its family-00 read, write and
     SetVariable replies with the IntegrityId and four zero bytes, as a CPU 1512SP F-1 PN
     FW V1.8.4 does, so the controller profile reads and writes too; only its EXPLORE
     reply, without an ExploreId, still needs --emulator.

@@ -2,7 +2,7 @@
 # S7CommPlus protocol constants
 
 The values are those of the Python reference implementation,
-`s7commplus/protocol.py` in https://github.com/gijzelaerr/s7commplus, which cites
+`s7commplus/protocol.py` in https://github.com/gijzelaerr/s7commplus-python, which cites
 the Wireshark S7CommPlus dissector and thomas-v2/S7CommPlusDriver for them.
 -/
 

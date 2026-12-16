@@ -11,7 +11,7 @@ two's-complement value.
 The encoders reproduce the Python reference (`s7commplus/vlq.py`) byte for byte.
 They write the shortest form, as a PLC does: the number of groups follows from
 `signedMagnitude`, which is `-value - 1` for a negative value, so -64 is `40`. Before
-gijzelaerr/s7commplus#272 the Python encoder used the absolute value and wrote -64 as
+gijzelaerr/s7commplus-python#272 the Python encoder used the absolute value and wrote -64 as
 `ff 40`; the decoders accept both.
 
 The decoders reject values outside the type's range, which the Python decoders
