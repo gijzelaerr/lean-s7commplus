@@ -78,7 +78,9 @@ error stops the operation without a further send, and that a batch's results are
 Status: the request path is done ([ClientIO](../../LeanS7CommPlus/ClientIO.lean)): every
 request goes through `Client.exchangeW`, which is proved to send the prepared frame once
 and to return only what `Client.acceptReply` makes of the reply to that request's
-sequence number. The operations on top of it and the connection setup are next.
+sequence number. The single-request operations ([OperationsIO](../../LeanS7CommPlus/OperationsIO.lean))
+and the SessionKey setup ([SessionKeyIO](../../LeanS7CommPlus/SessionKeyIO.lean)) are done too.
+Left: the multi-request operations, key probing across connections and the TLS setup.
 
 **Python and the ports.** Run `conformance.py check-python` in s7commplus-python's CI and
 pin the ports to the merged corpus; fuzz every decoder kind (frames, fragments, headers
