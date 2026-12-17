@@ -203,6 +203,7 @@ def pythonRaw : PValue → ByteArray
   | .lint value | .timespan value => uint64BE value.toUInt64
   | .blob _ data => data
   | .typedBlob _ _ _ data => data
+  | .typedBlobMembers _ _ members => members
   | .wstring utf8 => utf8
   | value => value.encodeBody
 

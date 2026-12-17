@@ -372,6 +372,27 @@ def testTypedBlobs : IO Unit := do
     "type-safe BLOB with flags 0x04"
   check (decodePValue { data := hexBytes "00140200000000" } matches .error _)
     "truncated type-safe BLOB header"
+  -- Flags 0: members up to the key 0. Attribute 7921 (root id 1848) of a CPU 1511-1 PN
+  -- FW V2.9.9, with its 84-byte member 1850 cut to 4 bytes: members 1849 (empty BLOB) and 1850.
+  let members := "8e3900140000" ++ "8e3a00140004deadbeef"
+  let flags0 := "00148e38" ++ "0000000000000000" ++ "00" ++ members ++ "00"
+  match decodePValue { data := hexBytes (flags0 ++ "ff") } with
+  | .ok (decoded, next) =>
+    check (decoded == .typedBlobMembers 1848 0 (hexBytes members) && next.offset == (hexBytes flags0).size)
+      "type-safe BLOB with flags 0 decodes"
+    check (toHex decoded.encode == flags0) "type-safe BLOB with flags 0 re-encodes"
+  | .error _ => throw <| IO.userError "type-safe BLOB with flags 0 failed"
+  match decodePValue { data := hexBytes "00148e38000000000000000000" ++ hexBytes "00" } with
+  | .ok (decoded, _) => check (decoded == .typedBlobMembers 1848 0 ByteArray.empty) "no members"
+  | .error _ => throw <| IO.userError "type-safe BLOB with no members failed"
+  for (bad, what) in [
+      ("00148e3800000000000000000" ++ "0" ++ members, "no ending key"),
+      ("00148e3800000000000000000" ++ "0" ++ "8e39", "a key without a value"),
+      ("00148e3800000000000000000" ++ "0" ++ "8e39800000" ++ "00", "member flags 0x80"),
+      ("00148e3800000000000000000" ++ "0" ++ "8e3900040000" ++ "00", "a UDINT member"),
+      ("00148e3800000000000000000" ++ "0" ++ "8e390014020000" ++ "00", "a type-safe member"),
+      ("00148e3800000000000000000" ++ "0" ++ "8e3a00140004dead" ++ "00", "a member cut short")] do
+    check (decodePValue { data := hexBytes bad } matches .error _) s!"type-safe BLOB with flags 0: {what}"
 
 /-- An alarm object (class 2681) as s7commplus's `tests/test_s7_alarm.py` builds it, with
     an array of plain and type-safe BLOBs (its associated values) and a sparse BLOB array
@@ -3251,6 +3272,10 @@ def testProgramObjects : IO Unit := do
   let num := (o.apply ProgramAttribute.number false DataType.udint ⟨#[0, 0, 0, 7]⟩).number
   check (num == some 7) "UDInt number"
   check ((o.apply ProgramAttribute.knowhowProtected false 0x17 ByteArray.empty).knowhowProtected) "know-how present"
+  check (!(o.apply ProgramAttribute.knowhowProtected false DataType.word ⟨#[0, 0]⟩).knowhowProtected) "know-how Word 0"
+  check ((o.apply ProgramAttribute.knowhowProtected false DataType.word ⟨#[0, 1]⟩).knowhowProtected) "know-how Word 1"
+  check ((o.apply ProgramAttribute.knowhowProtected true DataType.word ⟨#[0, 0]⟩).knowhowProtected) "know-how array"
+  check ({ o with relationId := 0x8A0E014D, classId := 4600 }.isDataBlock) "a technology object's DB"
   let items := [Item.objectStart 3 2520 0 0 0, .objectStart 0x8A0E0001 2574 0 0 0, .objectEnd, .objectEnd]
   check ((programObjects items).map (·.relationId) == [0x8A0E0001, 3]) "children close first"
   check (!(Item.relation 1 2).programScanned && (Item.objectEnd).programScanned) "relations are not scanned like Python"

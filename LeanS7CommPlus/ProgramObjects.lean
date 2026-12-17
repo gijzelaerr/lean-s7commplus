@@ -10,7 +10,10 @@ in s7commplus/client.py). For each object it reads:
 - the name (233), as `CommentCollector.add` reads it (`Comments.objectName`);
 - the block language (2523): a scalar USInt's first byte, or a scalar UInt's or Word's first
   two bytes, big-endian;
-- whether the block is know-how protected: the attribute 2524 is present, whatever its value;
+- whether the block is know-how protected (2524): a scalar integer (USInt, UInt, UDInt, Byte,
+  Word or DWord) that is not zero, or any other value. CPUs send the attribute for every block
+  of a full EXPLORE, as Word 0 when the block is not protected (a CPU 1211C FW V4.7, CPUs
+  1512SP F-1 PN FW V1.8.4 and V4.1.6, a CPU 1511-1 PN FW V2.9.9; lab, 2026-12-17);
 - whether it is unlinked (2527): the first byte of its value is not zero;
 - the block number (2521): a scalar UInt's or UDInt's bytes, big-endian.
 
@@ -45,6 +48,10 @@ end ProgramAttribute
 /-- The attributes `program_objects()` asks for. -/
 def programObjectAttributes : List UInt32 := [ProgramAttribute.name, ProgramAttribute.number]
 
+/-- The datatypes whose know-how value counts by being zero or not. -/
+def knowhowIntegers : List UInt8 :=
+  [DataType.usint, DataType.uint, DataType.udint, DataType.byte, DataType.word, DataType.dword]
+
 def bigEndian (bytes : List UInt8) : Nat := bytes.foldl (fun acc b => acc * 256 + b.toNat) 0
 
 /-- One attribute of an object: its id, whether its flags mark an array, its datatype and
@@ -59,7 +66,9 @@ def ProgramObject.apply (o : ProgramObject) (id : UInt32) (array : Bool) (dataty
     else if !array && (datatype == DataType.uint || datatype == DataType.word) && bytes.length ≥ 2 then
       { o with language := some (bigEndian (bytes.take 2)) }
     else o
-  else if id == ProgramAttribute.knowhowProtected then { o with knowhowProtected := true }
+  else if id == ProgramAttribute.knowhowProtected then
+    if !array && knowhowIntegers.contains datatype then { o with knowhowProtected := bytes.any (· != 0) }
+    else { o with knowhowProtected := true }
   else if id == ProgramAttribute.unlinked then
     match bytes with
     | b :: _ => { o with unlinked := b != 0 }
@@ -125,9 +134,10 @@ def Item.programScanned : Item → Bool
 def programObjects (items : List Item) : List ProgramObject :=
   (items.foldl ProgramWalk.step {}).closed.reverse
 
-/-- Data blocks, as `ProgramObject.is_datablock` tells them: class 2574 in the DB area. -/
+/-- Data blocks, as `ProgramObject.is_datablock` tells them: class 2574, or 4600 for a
+    technology object's DB (a SpeedAxis on a CPU 1512SP F-1 PN FW V4.1.6), in the DB area. -/
 def ProgramObject.isDataBlock (o : ProgramObject) : Bool :=
-  o.classId == 2574 && o.relationId &&& 0xFFFF0000 == 0x8A0E0000
+  (o.classId == 2574 || o.classId == 4600) && o.relationId &&& 0xFFFF0000 == 0x8A0E0000
 
 /-! ## Properties -/
 
@@ -136,11 +146,21 @@ theorem programObjects_child_first (parent child : UInt32) (pc cc : UInt32) :
     (programObjects [.objectStart parent pc 0 0 0, .objectStart child cc 0 0 0, .objectEnd, .objectEnd]).map
       (·.relationId) = [child, parent] := rfl
 
-/-- The know-how attribute counts by its presence alone. -/
-theorem apply_knowhow (o : ProgramObject) (array : Bool) (datatype : UInt8) (value : ByteArray) :
+/-- A know-how attribute that is not a scalar integer marks the block, whatever its value. -/
+theorem apply_knowhow (o : ProgramObject) (array : Bool) (datatype : UInt8) (value : ByteArray)
+    (h : array = true ∨ datatype ∉ knowhowIntegers) :
     (o.apply ProgramAttribute.knowhowProtected array datatype value).knowhowProtected = true := by
+  rcases h with h | h <;>
+    simp [ProgramObject.apply, ProgramAttribute.knowhowProtected, ProgramAttribute.name,
+      ProgramAttribute.language, h]
+
+/-- A scalar Word know-how value marks the block exactly when it is not zero. -/
+theorem apply_knowhow_word (o : ProgramObject) (hi lo : UInt8) :
+    (o.apply ProgramAttribute.knowhowProtected false DataType.word (ByteArray.mk #[hi, lo])).knowhowProtected =
+      (hi != 0 || lo != 0) := by
   simp [ProgramObject.apply, ProgramAttribute.knowhowProtected, ProgramAttribute.name,
-    ProgramAttribute.language]
+    ProgramAttribute.language, knowhowIntegers, LeanS7.byteArray_toList_data, DataType.word,
+    DataType.usint, DataType.uint, DataType.udint, DataType.byte]
 
 /-- A scalar UInt block number is its two bytes, big-endian. -/
 theorem apply_number_uint (o : ProgramObject) (hi lo : UInt8) :

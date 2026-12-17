@@ -87,13 +87,15 @@ Module: `LeanS7CommPlus.PValue`.
 
 All 22 scalar datatypes, BLOB (plain,
 root id 0 or 1, and type-safe, root id 2 or more with its eight-byte header and flags
-`0x02`, `0x03` or `0x83`, as s7commplus's codec reads it) and
+`0x02`, `0x03` or `0x83`, as s7commplus's codec reads it, or flags 0 with members up to
+the key 0, each a plain BLOB, as attribute 7921 of a CPU object sends them) and
 WSTRING. `decodePValue_encode`: decoding the encoding of any value, inside
 arbitrary surrounding bytes, returns it and consumes exactly its encoding.
 `decodePValue_canonical`: an accepted PValue is a zero flags byte, the datatype of
 the decoded value and its value bytes in `PValue.BodyForm`: the encoder's bytes,
 except that each VLQ field (the VLQ integers, the BLOB root, the BLOB and WSTRING
-lengths) may take any form the VLQ theorems allow. Fixed-width fields, REAL and
+lengths, and the member keys, roots and lengths of a flags-0 BLOB in `MembersForm`) may take
+any form the VLQ theorems allow. Fixed-width fields, REAL and
 LREAL included, are kept as raw bits. `PValue.bodyForm_encodeBody`: the encoder's
 own bytes are one of those forms.
 
@@ -447,8 +449,8 @@ Module: `LeanS7CommPlus.ProgramObjects`. `programObjects` is s7commplus
 child before its parent (`programObjects_child_first`), with its name, number, language,
 know-how protection and unlinked flag. The number is read from a scalar UInt or UDInt
 (`apply_number_uint`), the language from a scalar USInt's byte or a UInt's or
-Word's two bytes, and a know-how protection attribute marks the block whatever its value
-(`apply_knowhow`). The CLI's `program-objects` prints them.
+Word's two bytes. A scalar integer know-how attribute marks the block when it is not zero
+(`apply_knowhow_word`), and any other know-how value marks it whatever it is (`apply_knowhow`). The CLI's `program-objects` prints them.
 
 The fuzz kind `programobjects` builds replies of nested blocks with these attributes (struct
 values included), mutates them, and compares the object list with s7commplus. s7commplus

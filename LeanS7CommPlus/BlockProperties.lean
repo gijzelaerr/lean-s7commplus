@@ -160,6 +160,7 @@ def wstringOf : Option Value → Option ByteArray
 def isBlob : Option Value → Bool
   | some (.scalar (.blob ..)) => true
   | some (.scalar (.typedBlob ..)) => true
+  | some (.scalar (.typedBlobMembers ..)) => true
   | _ => false
 
 /-- The non-empty texts of a sparse WString array, by LCID (the key minus one). -/

@@ -22,8 +22,9 @@ Value encodings, from `s7commplus/codec.py` (`encode_pvalue_typed`,
 - BLOB: a VLQ root id, a VLQ length and the bytes. A root id of 2 or more is a type-safe
   BLOB (`codec.decode_blob_element`): an eight-byte header and VLQ flags come between the
   root id and the length. The flags are `0x02` (S7-1500 FW V2.9), `0x83` (a CPU 1512SP
-  F-1 PN FW V1.8.4, sent as `81 03`) or `0x03` (accepted by the reference, unverified);
-  the reference refuses any other;
+  F-1 PN FW V1.8.4, sent as `81 03`) or `0x03` (accepted by the reference, unverified).
+  With flags `0` no length follows: members, a key and a plain BLOB each, up to the key 0
+  (see "Type-safe BLOBs with flags 0" below). Other flags are refused;
 - WSTRING: a VLQ length and the UTF-8 bytes. They are kept as bytes; checking that
   they are valid UTF-8 is a separate concern.
 
@@ -83,6 +84,9 @@ inductive PValue where
   | blob (root : UInt32) (data : ByteArray)
   /-- A type-safe BLOB: root id 2 or more, the eight-byte header and the flags. -/
   | typedBlob (root : UInt32) (header : UInt64) (flags : UInt32) (data : ByteArray)
+  /-- A type-safe BLOB with flags 0: root id 2 or more, the eight-byte header, then members
+      (a key and a value each) up to the key 0, kept as the bytes sent. -/
+  | typedBlobMembers (root : UInt32) (header : UInt64) (members : ByteArray)
   | wstring (utf8 : ByteArray)
   deriving BEq
 
@@ -110,6 +114,7 @@ def PValue.datatype : PValue → UInt8
   | .aid _ => DataType.aid
   | .blob _ _ => DataType.blob
   | .typedBlob _ _ _ _ => DataType.blob
+  | .typedBlobMembers _ _ _ => DataType.blob
   | .wstring _ => DataType.wstring
 
 /-- A VLQ length followed by the bytes. -/
@@ -145,6 +150,8 @@ def PValue.encodeBody : PValue → ByteArray
   | .blob root data => Vlq.encodeUInt32 root ++ encodeBytes data
   | .typedBlob root header flags data =>
     Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 flags ++ encodeBytes data
+  | .typedBlobMembers root header members =>
+    Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 0 ++ members ++ Vlq.encodeUInt32 0
   | .wstring utf8 => encodeBytes utf8
 
 /-- A scalar PValue: flags `0x00`, the datatype byte and the value bytes. BLOB and
@@ -158,8 +165,68 @@ def TypedBlobFlags (flags : UInt32) : Prop := flags = 0x02 ∨ flags = 0x03 ∨ 
 instance (flags : UInt32) : Decidable (TypedBlobFlags flags) := by
   unfold TypedBlobFlags; infer_instance
 
+/-! ## Type-safe BLOBs with flags 0
+
+Attribute 7921 (root id 1848) of the CPU object of a CPU 1211C FW V4.7, a CPU 1511-1 PN
+FW V2.9.9 and a CPU 1512SP F-1 PN FW V4.1.6 (lab, 2026-12-17) is a type-safe BLOB with flags
+0: no length follows the flags, but members, each a VLQ key and a value, up to the key 0.
+The members seen were 1849 (an empty BLOB) and 1850 (an 84-byte BLOB). The reference
+(`codec._type_safe_blob_members`) reads any PValue as a member's value and returns the member
+bytes without the ending key. This decoder is stricter: a member's value must be a plain
+BLOB (flags byte `0x00`, root id 0 or 1), the only kind seen. -/
+
+/-- One member of a type-safe BLOB with flags 0: a non-zero key and a plain BLOB. -/
+structure BlobMember where
+  key : UInt32
+  root : UInt32
+  data : ByteArray
+
+/-- A member's value: flags `0x00`, the BLOB datatype byte, the root id, the length and the bytes. -/
+def BlobMember.encodeValue (member : BlobMember) : ByteArray :=
+  bytes #[0x00, DataType.blob] ++ (Vlq.encodeUInt32 member.root ++ encodeBytes member.data)
+
+def BlobMember.encode (member : BlobMember) : ByteArray :=
+  Vlq.encodeUInt32 member.key ++ member.encodeValue
+
+def encodeMembers : List BlobMember → ByteArray
+  | [] => ByteArray.empty
+  | member :: rest => member.encode ++ encodeMembers rest
+
+/-- A member the decoder reads back: a non-zero key, a plain BLOB root id and a length that fits. -/
+def BlobMember.Fits (member : BlobMember) : Prop :=
+  member.key ≠ 0 ∧ member.root ≤ 1 ∧ member.data.size < 2 ^ 32
+
+/-- Member bytes that are the encoding of members that fit. -/
+def MembersFit (members : ByteArray) : Prop :=
+  ∃ list : List BlobMember, members = encodeMembers list ∧ ∀ member ∈ list, member.Fits
+
+/-- A member's value; returns the cursor after it. -/
+def decodeMemberValue (cursor : Cursor) : Except DecodeError Cursor := do
+  let (flags, cursor) ← cursor.readUInt8
+  if flags = 0x00 then
+    let (datatype, cursor) ← cursor.readUInt8
+    if datatype = DataType.blob then
+      let (root, cursor) ← Vlq.decodeUInt32 cursor
+      if root ≤ 1 then
+        let (_, cursor) ← decodeBytes cursor
+        pure cursor
+      else throw (.invalidField cursor.offset s!"unsupported member root id {root}")
+    else throw (.invalidField cursor.offset s!"unsupported member datatype {datatype}")
+  else throw (.invalidField cursor.offset s!"unsupported member flags {flags}")
+
+/-- Members up to the key 0: the cursor at that key and the cursor after it. Each member
+    takes at least one byte, so the length of the input is enough fuel. -/
+def scanMembers : Nat → Cursor → Except DecodeError (Cursor × Cursor)
+  | 0, cursor => throw (.invalidField cursor.offset "type-safe BLOB members never end")
+  | fuel + 1, cursor => do
+    let (key, next) ← Vlq.decodeUInt32 cursor
+    if key = 0 then pure (cursor, next)
+    else
+      let next ← decodeMemberValue next
+      scanMembers fuel next
+
 /-- A BLOB after its datatype byte: the root id and, for a type-safe BLOB, its header and
-    flags, then the length and the bytes. -/
+    flags, then the length and the bytes, or, for flags 0, the members up to the key 0. -/
 def decodeBlobBody (cursor : Cursor) : Except DecodeError (PValue × Cursor) := do
   let (root, cursor) ← Vlq.decodeUInt32 cursor
   if root ≤ 1 then
@@ -168,7 +235,10 @@ def decodeBlobBody (cursor : Cursor) : Except DecodeError (PValue × Cursor) := 
   else
     let (header, cursor) ← cursor.readUInt64BE
     let (flags, cursor) ← Vlq.decodeUInt32 cursor
-    if TypedBlobFlags flags then
+    if flags = 0 then
+      let (stop, next) ← scanMembers cursor.data.size cursor
+      pure (.typedBlobMembers root header (cursor.data.extract cursor.offset stop.offset), next)
+    else if TypedBlobFlags flags then
       let (data, cursor) ← decodeBytes cursor
       pure (.typedBlob root header flags data, cursor)
     else throw (.invalidField cursor.offset s!"unsupported type-safe BLOB flags {flags}")
@@ -216,6 +286,7 @@ def decodePValue (cursor : Cursor) : Except DecodeError (PValue × Cursor) := do
 def PValue.LengthsFit : PValue → Prop
   | .blob root data => root ≤ 1 ∧ data.size < 2 ^ 32
   | .typedBlob root _ flags data => 2 ≤ root ∧ TypedBlobFlags flags ∧ data.size < 2 ^ 32
+  | .typedBlobMembers root _ members => 2 ≤ root ∧ MembersFit members
   | .wstring utf8 => utf8.size < 2 ^ 32
   | _ => True
 
@@ -236,6 +307,93 @@ theorem decodeBytes_encodeBytes (data pre suffix : ByteArray) (hsize : data.size
   congr 2
   simp only [Cursor.mk.injEq, true_and]
   omega
+
+theorem decodeMemberValue_encodeValue (member : BlobMember) (hroot : member.root ≤ 1)
+    (hsize : member.data.size < 2 ^ 32) (pre suffix : ByteArray) :
+    decodeMemberValue { data := pre ++ (member.encodeValue ++ suffix), offset := pre.size } =
+      .ok { data := pre ++ (member.encodeValue ++ suffix),
+            offset := pre.size + member.encodeValue.size } := by
+  have hshape : member.encodeValue ++ suffix = bytes #[0x00] ++ (bytes #[DataType.blob] ++
+      (Vlq.encodeUInt32 member.root ++ (encodeBytes member.data ++ suffix))) := by
+    simp only [BlobMember.encodeValue, bytes_pair, ByteArray.append_assoc]
+  have r0 := Cursor.readUInt8_append_byte pre
+    (bytes #[DataType.blob] ++ (Vlq.encodeUInt32 member.root ++ (encodeBytes member.data ++ suffix))) 0x00
+  have r1 := Cursor.readUInt8_append_byte (pre ++ bytes #[0x00])
+    (Vlq.encodeUInt32 member.root ++ (encodeBytes member.data ++ suffix)) DataType.blob
+  have r2 := Vlq.decodeUInt32_encodeUInt32 member.root (pre ++ bytes #[0x00] ++ bytes #[DataType.blob])
+    (encodeBytes member.data ++ suffix)
+  have r3 := decodeBytes_encodeBytes member.data
+    (pre ++ bytes #[0x00] ++ bytes #[DataType.blob] ++ Vlq.encodeUInt32 member.root) suffix hsize
+  simp only [ByteArray.append_assoc, ByteArray.size_append, bytes_size, List.size_toArray,
+    List.length_cons, List.length_nil] at r1 r2 r3
+  rw [hshape]
+  unfold decodeMemberValue
+  rw [r0]
+  simp only [bind, Except.bind, ite_true]
+  rw [r1]
+  simp only [ite_true]
+  rw [show pre.size + (0 + 1) + 1 = pre.size + (0 + 1 + (0 + 1)) by omega, r2]
+  simp only [hroot, ite_true]
+  rw [show pre.size + (0 + 1 + (0 + 1)) + (Vlq.encodeUInt32 member.root).size =
+    pre.size + (0 + 1 + (0 + 1 + (Vlq.encodeUInt32 member.root).size)) by omega, r3]
+  simp only [pure, Except.pure, BlobMember.encodeValue, ByteArray.size_append, bytes_size,
+    List.size_toArray, List.length_cons, List.length_nil, Except.ok.injEq, Cursor.mk.injEq, true_and]
+  omega
+
+theorem extract_middle (a b c : ByteArray) :
+    (a ++ (b ++ c)).extract a.size (a.size + b.size) = b := by
+  apply ByteArray.ext
+  simp [ByteArray.extract, ByteArray.data_append, ByteArray.copySlice]
+  have h1 : a.data.extract a.size (a.size + b.size) = #[] :=
+    Array.extract_empty_of_size_le_start (Nat.le_refl _)
+  have h2 : b.data.extract 0 b.size = b.data := Array.extract_size
+  rw [h1, h2, Array.empty_append]
+
+theorem encodeMembers_length_le (list : List BlobMember) :
+    list.length ≤ (encodeMembers list).size := by
+  induction list with
+  | nil => simp
+  | cons member rest ih =>
+    simp only [encodeMembers, BlobMember.encode, BlobMember.encodeValue, ByteArray.size_append,
+      bytes_size, List.size_toArray, List.length_cons, List.length_nil]
+    omega
+
+/-- Scanning encoded members that fit, followed by the key 0, stops at that key. -/
+theorem scanMembers_encode (list : List BlobMember) (hfit : ∀ member ∈ list, member.Fits)
+    (fuel : Nat) (hfuel : list.length < fuel) (pre suffix : ByteArray) :
+    scanMembers fuel
+        { data := pre ++ (encodeMembers list ++ (Vlq.encodeUInt32 0 ++ suffix)), offset := pre.size } =
+      .ok ({ data := pre ++ (encodeMembers list ++ (Vlq.encodeUInt32 0 ++ suffix)),
+             offset := pre.size + (encodeMembers list).size },
+           { data := pre ++ (encodeMembers list ++ (Vlq.encodeUInt32 0 ++ suffix)),
+             offset := pre.size + (encodeMembers list).size + (Vlq.encodeUInt32 0).size }) := by
+  induction list generalizing pre fuel with
+  | nil =>
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by simp at hfuel; omega⟩
+    simp only [encodeMembers, ByteArray.empty_append]
+    unfold scanMembers
+    rw [Vlq.decodeUInt32_encodeUInt32]
+    simp [bind, Except.bind, pure, Except.pure]
+  | cons member rest ih =>
+    obtain ⟨fuel, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by simp at hfuel; omega⟩
+    obtain ⟨hkey, hroot, hsize⟩ := hfit member (List.mem_cons_self ..)
+    have hrest : ∀ m ∈ rest, m.Fits := fun m hm => hfit m (List.mem_cons_of_mem _ hm)
+    have rk := Vlq.decodeUInt32_encodeUInt32 member.key pre
+      (member.encodeValue ++ (encodeMembers rest ++ (Vlq.encodeUInt32 0 ++ suffix)))
+    have rv := decodeMemberValue_encodeValue member hroot hsize (pre ++ Vlq.encodeUInt32 member.key)
+      (encodeMembers rest ++ (Vlq.encodeUInt32 0 ++ suffix))
+    have ri := ih hrest fuel (by simp at hfuel; omega)
+      (pre ++ Vlq.encodeUInt32 member.key ++ member.encodeValue)
+    simp only [ByteArray.append_assoc, ByteArray.size_append] at rv ri
+    simp only [encodeMembers, BlobMember.encode, ByteArray.append_assoc]
+    unfold scanMembers
+    rw [rk]
+    simp only [bind, Except.bind, hkey, ite_false]
+    rw [rv]
+    simp only
+    simp only [Nat.add_assoc] at ri ⊢
+    rw [ri]
+    simp only [ByteArray.size_append, Nat.add_assoc]
 
 theorem decodeBlobBody_encodeBody (value : PValue) (hblob : value.datatype = DataType.blob)
     (hfit : value.LengthsFit) (pre suffix : ByteArray) :
@@ -273,9 +431,39 @@ theorem decodeBlobBody_encodeBody (value : PValue) (hblob : value.datatype = Dat
     rw [r1]
     simp only
     rw [r2]
-    simp only [hflags, ite_true]
+    have hflags0 : ¬ flags = 0 := by
+      rcases hflags with h | h | h <;> (subst h; decide)
+    simp only [hflags0, hflags, ite_true, ite_false]
     rw [r3]
-    simp only [pure, Except.pure, ByteArray.size_append, uint64BE_size, Nat.add_assoc]
+    simp only [pure, Except.pure, ByteArray.size_append, uint64BE_size]
+  case typedBlobMembers root header members =>
+    obtain ⟨hroot, list, rfl, hlist⟩ := hfit
+    have hnot : ¬ root ≤ 1 := by
+      intro h; have := UInt32.le_iff_toNat_le.mp h
+      have := UInt32.le_iff_toNat_le.mp hroot; simp at *; omega
+    have r1 := Cursor.readUInt64BE_append_uint64BE (pre ++ Vlq.encodeUInt32 root)
+      (Vlq.encodeUInt32 0 ++ (encodeMembers list ++ (Vlq.encodeUInt32 0 ++ suffix))) header
+    have r2 := Vlq.decodeUInt32_encodeUInt32 0 (pre ++ Vlq.encodeUInt32 root ++ uint64BE header)
+      (encodeMembers list ++ (Vlq.encodeUInt32 0 ++ suffix))
+    have hlen := encodeMembers_length_le list
+    have r3 := scanMembers_encode list hlist
+      (pre ++ Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 0 ++
+        (encodeMembers list ++ (Vlq.encodeUInt32 0 ++ suffix))).size
+      (by simp only [ByteArray.size_append]; have := (Vlq.encodeUInt32_size 0).1; omega)
+      (pre ++ Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 0) suffix
+    have hx := extract_middle (pre ++ Vlq.encodeUInt32 root ++ uint64BE header ++ Vlq.encodeUInt32 0)
+      (encodeMembers list) (Vlq.encodeUInt32 0 ++ suffix)
+    simp only [ByteArray.append_assoc, ByteArray.size_append, uint64BE_size, Nat.add_assoc] at r1 r2 r3 hx
+    simp only [PValue.encodeBody, ByteArray.append_assoc]
+    unfold decodeBlobBody
+    rw [Vlq.decodeUInt32_encodeUInt32]
+    simp only [bind, Except.bind, hnot, ite_false]
+    rw [r1]
+    simp only
+    rw [r2]
+    simp only [ite_true, ByteArray.size_append, uint64BE_size]
+    rw [r3]
+    simp only [hx, pure, Except.pure]
   all_goals simp [PValue.datatype, DataType.blob, DataType.null, DataType.bool, DataType.usint,
     DataType.uint, DataType.udint, DataType.ulint, DataType.sint, DataType.int, DataType.dint,
     DataType.lint, DataType.byte, DataType.word, DataType.dword, DataType.lword, DataType.real,
@@ -302,6 +490,8 @@ theorem decodePValueBody_encodeBody (value : PValue) (hfit : value.LengthsFit)
     exact decodeBlobBody_encodeBody (.blob root data) rfl hfit pre suffix
   case typedBlob root header flags data =>
     exact decodeBlobBody_encodeBody (.typedBlob root header flags data) rfl hfit pre suffix
+  case typedBlobMembers root header members =>
+    exact decodeBlobBody_encodeBody (.typedBlobMembers root header members) rfl hfit pre suffix
   case wstring utf8 =>
     simp only [PValue.LengthsFit] at hfit
     rw [decodeBytes_encodeBytes _ _ _ hfit]
@@ -357,6 +547,16 @@ REAL and LREAL included, as raw bits. Its only freedom is the VLQ fields: the in
 `udint`, `aid`, `ulint`, `dint`, `lint` and `timespan`, the BLOB root, and the BLOB and
 WSTRING lengths. Each of those may be any form its VLQ canonical theorem allows. -/
 
+/-- The member bytes the decoder accepts: members, each a key other than 0 and a plain BLOB
+    value with flags byte `0x00`, every VLQ field in any accepted form. -/
+inductive MembersForm : ByteArray → Prop
+  | nil (input : ByteArray) : input.size = 0 → MembersForm input
+  | cons (key root : UInt32) (keyBytes rootBytes lengthBytes data rest : ByteArray) :
+      Vlq.UInt32Form key keyBytes → key ≠ 0 → Vlq.UInt32Form root rootBytes → root ≤ 1 →
+      Vlq.UInt32Form (UInt32.ofNat data.size) lengthBytes → data.size < 2 ^ 32 →
+      MembersForm rest →
+      MembersForm (keyBytes ++ (bytes #[0x00, DataType.blob] ++ (rootBytes ++ (lengthBytes ++ data))) ++ rest)
+
 /-- The value bytes the decoder accepts for a value: the encoder's bytes, except that
     each VLQ field may take any accepted VLQ form. -/
 def PValue.BodyForm : PValue → ByteArray → Prop
@@ -375,6 +575,11 @@ def PValue.BodyForm : PValue → ByteArray → Prop
       Vlq.UInt32Form root rootBytes ∧ Vlq.UInt32Form flags flagBytes ∧
       Vlq.UInt32Form (UInt32.ofNat data.size) lengthBytes ∧ data.size < 2 ^ 32 ∧
       2 ≤ root ∧ TypedBlobFlags flags
+  | .typedBlobMembers root header members, input =>
+    ∃ rootBytes flagBytes endBytes,
+      input = rootBytes ++ uint64BE header ++ flagBytes ++ members ++ endBytes ∧
+      Vlq.UInt32Form root rootBytes ∧ Vlq.UInt32Form 0 flagBytes ∧ MembersForm members ∧
+      Vlq.UInt32Form 0 endBytes ∧ 2 ≤ root
   | .wstring utf8, input => ∃ lengthBytes, input = lengthBytes ++ utf8 ∧
       Vlq.UInt32Form (UInt32.ofNat utf8.size) lengthBytes ∧ utf8.size < 2 ^ 32
   | value, input => input = value.encodeBody
@@ -401,6 +606,87 @@ theorem decodeBytes_canonical (cursor next : Cursor) (data : ByteArray)
     rw [hp, hn, hd1]
     simp only
     rw [ByteArray.extract_append_extract_of_le _ hle1 (by omega)]
+
+theorem decodeMemberValue_canonical (cursor next : Cursor) (h : decodeMemberValue cursor = .ok next) :
+    next.data = cursor.data ∧ cursor.offset ≤ next.offset ∧
+      ∃ root rootBytes lengthBytes data,
+        cursor.data.extract cursor.offset next.offset =
+          bytes #[0x00, DataType.blob] ++ (rootBytes ++ (lengthBytes ++ data)) ∧
+        Vlq.UInt32Form root rootBytes ∧ root ≤ 1 ∧
+        Vlq.UInt32Form (UInt32.ofNat data.size) lengthBytes ∧ data.size < 2 ^ 32 := by
+  simp only [decodeMemberValue, bind, Except.bind] at h
+  split at h
+  · contradiction
+  · rename_i _ r1 h1
+    obtain ⟨-, hx1, hn1⟩ := readUInt8_extract _ _ _ h1
+    split at h
+    · rename_i hflags
+      split at h
+      · contradiction
+      · rename_i _ r2 h2
+        rw [hn1] at h2
+        obtain ⟨-, hx2, hn2⟩ := readUInt8_extract _ _ _ h2
+        split at h
+        · rename_i hdt
+          split at h
+          · contradiction
+          · rename_i _ r3 h3
+            rw [hn2] at h3
+            obtain ⟨hd3, hle3, hf3⟩ := Vlq.decodeUInt32_form _ _ _ h3
+            split at h
+            · rename_i hroot
+              split at h
+              · contradiction
+              · rename_i _ r4 h4
+                simp only [pure, Except.pure, Except.ok.injEq] at h
+                subst h
+                obtain ⟨hd4, hle4, lengthBytes, hx4, hf4, hs4⟩ := decodeBytes_canonical _ _ _ h4
+                simp only at hd3 hle3 hf3 hx2
+                rw [hd3] at hx4
+                refine ⟨by rw [hd4, hd3], by omega, r3.fst, _, lengthBytes, r4.fst, ?_, hf3, hroot, hf4, hs4⟩
+                rw [bytes_pair, ← hflags, ← hdt, hx1, hx2, ← hx4,
+                  ByteArray.extract_append_extract_of_le _ hle3 hle4,
+                  ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
+                  ByteArray.extract_append_extract_of_le _ (by omega) (by omega)]
+            · simp [throw, throwThe, MonadExceptOf.throw] at h
+        · simp [throw, throwThe, MonadExceptOf.throw] at h
+    · simp [throw, throwThe, MonadExceptOf.throw] at h
+
+/-- Canonical form of the members of a type-safe BLOB with flags 0: accepted member bytes,
+    then the key 0 in an accepted form. -/
+theorem scanMembers_canonical (fuel : Nat) (cursor stop next : Cursor)
+    (h : scanMembers fuel cursor = .ok (stop, next)) :
+    stop.data = cursor.data ∧ next.data = cursor.data ∧ cursor.offset ≤ stop.offset ∧
+      stop.offset ≤ next.offset ∧
+      MembersForm (cursor.data.extract cursor.offset stop.offset) ∧
+      Vlq.UInt32Form 0 (cursor.data.extract stop.offset next.offset) := by
+  induction fuel generalizing cursor with
+  | zero => simp [scanMembers, throw, throwThe, MonadExceptOf.throw] at h
+  | succ fuel ih =>
+    simp only [scanMembers, bind, Except.bind] at h
+    split at h
+    · contradiction
+    · rename_i _ r1 h1
+      obtain ⟨hd1, hle1, hf1⟩ := Vlq.decodeUInt32_form _ _ _ h1
+      split at h
+      · rename_i hkey
+        simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        refine ⟨rfl, hd1, Nat.le_refl _, hle1, .nil _ (by simp), ?_⟩
+        rw [← hkey]; exact hf1
+      · rename_i hkey
+        split at h
+        · contradiction
+        · rename_i _ r2 h2
+          obtain ⟨hd2, hle2, root, rootBytes, lengthBytes, data, hx2, hfr, hroot, hfl, hs⟩ :=
+            decodeMemberValue_canonical _ _ h2
+          obtain ⟨hd3, hn3, hle3, hle4, hm, hz⟩ := ih _ h
+          rw [hd2, hd1] at hd3 hn3 hm hz
+          rw [hd1] at hx2
+          refine ⟨hd3, hn3, by omega, hle4, ?_, hz⟩
+          rw [← ByteArray.extract_append_extract_of_le _ hle1 (Nat.le_trans hle2 hle3),
+            ← ByteArray.extract_append_extract_of_le _ hle2 hle3, hx2, ← ByteArray.append_assoc]
+          exact .cons _ _ _ _ _ _ _ hf1 hkey hfr hroot hfl hs hm
 
 /-- Canonical form of a BLOB body: a plain BLOB for root ids 0 and 1, a type-safe one with
     accepted flags otherwise. -/
@@ -435,6 +721,30 @@ theorem decodeBlobBody_canonical (cursor next : Cursor) (value : PValue)
         · rename_i _ r3 h3
           rw [hn2] at h3
           obtain ⟨hd3, hle3, hf3⟩ := Vlq.decodeUInt32_form _ _ _ h3
+          have hroot' : 2 ≤ r1.fst := by
+            simp only [UInt32.le_iff_toNat_le, UInt32.toNat_ofNat, Nat.not_le] at hroot ⊢
+            omega
+          split at h
+          · rename_i hzero
+            split at h
+            · contradiction
+            · rename_i _ r4 h4
+              simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨hd4, hn4, hle4, hle5, hm, hz⟩ := scanMembers_canonical _ _ _ _ h4
+              simp only at hd3 hle3 hf3
+              rw [hd3, hd1] at hd4 hn4 hm hz
+              rw [hd1] at hf3 hx2
+              refine ⟨by rw [hn4], by omega, rfl,
+                cursor.data.extract cursor.offset r1.snd.offset,
+                cursor.data.extract (r1.snd.offset + 8) r3.snd.offset,
+                cursor.data.extract r4.fst.offset r4.snd.offset, ?_, hf1, by rw [← hzero]; exact hf3,
+                by rw [hd3, hd1]; exact hm, hz, hroot'⟩
+              rw [hd3, hd1, hx2,
+                ByteArray.extract_append_extract_of_le _ hle1 (by omega),
+                ByteArray.extract_append_extract_of_le _ (by omega) hle3,
+                ByteArray.extract_append_extract_of_le _ (by omega) hle4,
+                ByteArray.extract_append_extract_of_le _ (by omega) hle5]
           split at h
           · rename_i hflags
             split at h
@@ -446,9 +756,6 @@ theorem decodeBlobBody_canonical (cursor next : Cursor) (value : PValue)
               simp only at hd3 hle3 hf3
               rw [hd3, hd1] at hx
               rw [hd1] at hf3 hx2
-              have hroot' : 2 ≤ r1.fst := by
-                simp only [UInt32.le_iff_toNat_le, UInt32.toNat_ofNat, Nat.not_le] at hroot ⊢
-                omega
               refine ⟨by rw [hd4, hd3, hd1], by omega, rfl,
                 cursor.data.extract cursor.offset r1.snd.offset,
                 cursor.data.extract (r1.snd.offset + 8) r3.snd.offset, lengthBytes, ?_,
@@ -549,6 +856,19 @@ theorem decodePValue_canonical (cursor next : Cursor) (value : PValue)
           ByteArray.extract_append_extract_of_le _ (by omega) (by omega),
           ByteArray.extract_append_extract_of_le _ (by omega) hle]
 
+theorem membersForm_encodeMembers (list : List BlobMember) (hfit : ∀ member ∈ list, member.Fits) :
+    MembersForm (encodeMembers list) := by
+  induction list with
+  | nil => exact .nil _ (by simp [encodeMembers])
+  | cons member rest ih =>
+    obtain ⟨hkey, hroot, hsize⟩ := hfit member (List.mem_cons_self ..)
+    have := MembersForm.cons member.key member.root (Vlq.encodeUInt32 member.key)
+      (Vlq.encodeUInt32 member.root) (Vlq.encodeUInt32 (UInt32.ofNat member.data.size)) member.data
+      (encodeMembers rest) (Vlq.uint32Form_encode _) hkey (Vlq.uint32Form_encode _) hroot
+      (Vlq.uint32Form_encode _) hsize (ih fun m hm => hfit m (List.mem_cons_of_mem _ hm))
+    simpa [encodeMembers, BlobMember.encode, BlobMember.encodeValue, encodeBytes,
+      ByteArray.append_assoc] using this
+
 /-- The encoder's own bytes are one of the accepted forms, so `BodyForm` describes
     what the encoder writes as well as what the decoder reads. -/
 theorem PValue.bodyForm_encodeBody (value : PValue) (hfit : value.LengthsFit) :
@@ -569,6 +889,11 @@ theorem PValue.bodyForm_encodeBody (value : PValue) (hfit : value.LengthsFit) :
       by simp [PValue.encodeBody, encodeBytes, ByteArray.append_assoc],
       Vlq.uint32Form_encode root, Vlq.uint32Form_encode flags, Vlq.uint32Form_encode _,
       hfit.2.2, hfit.1, hfit.2.1⟩
+  | typedBlobMembers root header members =>
+    obtain ⟨hroot, list, rfl, hlist⟩ := hfit
+    exact ⟨Vlq.encodeUInt32 root, Vlq.encodeUInt32 0, Vlq.encodeUInt32 0, rfl,
+      Vlq.uint32Form_encode root, Vlq.uint32Form_encode 0, membersForm_encodeMembers list hlist,
+      Vlq.uint32Form_encode 0, hroot⟩
   | wstring utf8 =>
     exact ⟨Vlq.encodeUInt32 (UInt32.ofNat utf8.size), by simp [PValue.encodeBody, encodeBytes],
       Vlq.uint32Form_encode _, hfit⟩

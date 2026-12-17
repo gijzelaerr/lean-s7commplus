@@ -225,6 +225,7 @@ structure AlarmRecord where
 def blobData : PValue → Option ByteArray
   | .blob _ data => some data
   | .typedBlob _ _ _ data => some data
+  | .typedBlobMembers _ _ members => some members
   | _ => none
 
 /-- The value of a member of a struct attribute (the last one with the key), or `none`. -/
