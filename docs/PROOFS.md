@@ -449,8 +449,8 @@ Module: `LeanS7CommPlus.ProgramObjects`. `programObjects` is s7commplus
 child before its parent (`programObjects_child_first`), with its name, number, language,
 know-how protection and unlinked flag. The number is read from a scalar UInt or UDInt
 (`apply_number_uint`), the language from a scalar USInt's byte or a UInt's or
-Word's two bytes, and a know-how protection attribute marks the block whatever its value
-(`apply_knowhow`). The CLI's `program-objects` prints them.
+Word's two bytes. A scalar integer know-how attribute marks the block when it is not zero
+(`apply_knowhow_word`), and any other know-how value marks it whatever it is (`apply_knowhow`). The CLI's `program-objects` prints them.
 
 The fuzz kind `programobjects` builds replies of nested blocks with these attributes (struct
 values included), mutates them, and compares the object list with s7commplus. s7commplus

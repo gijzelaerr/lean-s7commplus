@@ -3272,6 +3272,10 @@ def testProgramObjects : IO Unit := do
   let num := (o.apply ProgramAttribute.number false DataType.udint ⟨#[0, 0, 0, 7]⟩).number
   check (num == some 7) "UDInt number"
   check ((o.apply ProgramAttribute.knowhowProtected false 0x17 ByteArray.empty).knowhowProtected) "know-how present"
+  check (!(o.apply ProgramAttribute.knowhowProtected false DataType.word ⟨#[0, 0]⟩).knowhowProtected) "know-how Word 0"
+  check ((o.apply ProgramAttribute.knowhowProtected false DataType.word ⟨#[0, 1]⟩).knowhowProtected) "know-how Word 1"
+  check ((o.apply ProgramAttribute.knowhowProtected true DataType.word ⟨#[0, 0]⟩).knowhowProtected) "know-how array"
+  check ({ o with relationId := 0x8A0E014D, classId := 4600 }.isDataBlock) "a technology object's DB"
   let items := [Item.objectStart 3 2520 0 0 0, .objectStart 0x8A0E0001 2574 0 0 0, .objectEnd, .objectEnd]
   check ((programObjects items).map (·.relationId) == [0x8A0E0001, 3]) "children close first"
   check (!(Item.relation 1 2).programScanned && (Item.objectEnd).programScanned) "relations are not scanned like Python"
