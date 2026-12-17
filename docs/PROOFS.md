@@ -674,6 +674,36 @@ received message is complete. The loops are bounded by fuel (`maxFragments` data
 `maxSystemEventsPerReply` SystemEvents, notifications and stale replies up to their
 limits).
 
+### The operations and the SessionKey setup on the wire
+
+The single-request operations (`SessionOps.readDb`, `writeDb`, `readArea`, `writeArea`,
+`readSymbolicResult`, `listDataBlocks`, `readCpuState`, `readBlockProperties`,
+`typeInformation`, `readClock`, `setClock`, `requestOperatingState`) are written once for any
+monad; `PlcSession.readDb` and the others run them in `IO` on a session's own exchanges, and
+for the plain client those exchanges are the wire's on its socket (`OperationsIO.readExchange_io`,
+`OperationsIO.readDb_io`, `OperationsIO.writeDb_io`). [OperationsIO](../LeanS7CommPlus/OperationsIO.lean)
+runs them on a trace. `OperationsIO.readBlob_sends`, `OperationsIO.writeBlob_sends`,
+`OperationsIO.readCpuState_sends`, `OperationsIO.setClock_sends` and the other `_sends`
+theorems: each sends exactly the frame `Client.prepare` makes of its one request, or nothing.
+`OperationsIO.readBlob_ok`: a read returns only the bytes of the reply's single BLOB result
+(`blobOfResults`). `OperationsIO.writeBlob_ok` with `OperationsIO.writeReplyAccepted_ok`: a
+write returns only when the reply's return value is zero and it names no item error.
+`OperationsIO.readSymbolicResult_ok`, `OperationsIO.listDataBlocks_ok`,
+`OperationsIO.readCpuState_ok`, `OperationsIO.readBlockProperties_ok`,
+`OperationsIO.readClock_ok`, `OperationsIO.setClock_ok`: the result is what the operation's
+pure reader makes of the reply of its one step.
+
+`Client.openSessionKey` is `Client.openSessionKeyW` with draws from the system's random
+source; [SessionKeyIO](../LeanS7CommPlus/SessionKeyIO.lean) runs it on a trace with any draws
+that send nothing. `SessionKeyIO.setupSessionKey_ok`: the first frame is the input client's
+SessionKey setup of the echo and the drawn blob and session key, and the key installed, only
+after an accepted SetupSession reply, is that draw's session key. `SessionKeyIO.legitimate_ok`:
+a legitimation answers what the draw made of the controller's 20-byte challenge and succeeds
+only on an accepted reply. `SessionKeyIO.openSessionKey_ok`: a successful setup sends exactly
+`sessionKeyRequests` (SessionKey setup, the activation for the families that send one, the
+two legitimation requests exactly when a password is given, the protection-level read), in
+that order, and no other frame.
+
 ### Session payloads, characterised
 
 Plan phase 8d. `decodeSecurityKey_canonical`: an
@@ -890,7 +920,11 @@ for byte, and the VLQ encoders match the Python reference on boundary values.
   is constant-time. Only output sizes are proved.
 - Splitting tag-name text into steps (`parseName`) is tested, not proved (the toolchain has no
   `String.splitOn` lemmas); resolving the steps is proved (`LeanS7CommPlus.leaves_resolve`).
-- The IO code of the clients is proved only for the request path every request takes
-  (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`); the operations built on it, the
-  connection setup, the `tls/` package and the CLI are not, and read controller bytes
-  only through the pure decoders above. The sockets themselves are trusted.
+- The IO code of the clients is proved for the request path every request takes
+  (`ClientIO.exchange_sends`, `ClientIO.exchange_ok`), the single-request operations
+  (`OperationsIO.readBlob_ok`, `OperationsIO.writeBlob_ok`), the plain session setup
+  (`ClientIO.openPlain_ok`) and the SessionKey setup (`SessionKeyIO.openSessionKey_ok`). The
+  multi-request operations (tags, identification, comments, subscriptions, alarms, waiting
+  for an operating state), the key probing across connections, the `tls/` package and the
+  CLI are not, and read controller bytes only through the pure decoders above. The sockets
+  and the random source are trusted.

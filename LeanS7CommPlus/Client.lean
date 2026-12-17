@@ -579,24 +579,110 @@ partial def drawLegitimationAnswer (family : KeyFamily) (publicKey sessionKey : 
   | some answer => pure answer
   | none => drawLegitimationAnswer family publicKey sessionKey password challenge
 
-/-- Legitimate a keyed session with a password: read a fresh challenge from address
-    303, write the answer to address 1846, and fail if the controller refuses it. -/
-def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionKey : ByteArray)
-    (password : String) : IO Client := do
-  let read : Request := if family = .s71200 then .getVarSubstreamedV1 AttributeId.serverSessionRequest
-    else .getVarSubstreamed AttributeId.serverSessionRequest
-  let (client, payload) ← client.step read
-  let challenge ← orFail "legitimation challenge" (decodeLegitimationChallenge payload)
-  if challenge.size ≠ 20 then
-    throw <| IO.userError s!"legitimation challenge of {challenge.size} bytes, expected 20"
-  let answer ← drawLegitimationAnswer family publicKey sessionKey password challenge
-  let (client, reply) ← client.step (.legitimate answer)
+/-- The random draws of a SessionKey setup: the blob with its session key, and the
+    legitimation answer to a challenge. `Client.ioDraws` draws them from the system's
+    random source; `SessionKeyIO` takes any. -/
+structure SessionKeyDraws (m : Type → Type) where
+  /-- The SessionKey blob and the session key it carries, for a family, public key and challenge. -/
+  blob : KeyFamily → ByteArray → ByteArray → m (ByteArray × ByteArray)
+  /-- The legitimation answer for a family, public key, session key, password and challenge. -/
+  legitimation : KeyFamily → ByteArray → ByteArray → String → ByteArray → m ByteArray
+
+/-- The draws `Client.openSessionKey` makes; with `testKey2`, key2 (key1 for PLCSIM) is the
+    given value instead of drawn. -/
+def Client.ioDraws (testKey2 : Option ByteArray) : SessionKeyDraws IO where
+  blob family publicKey challenge :=
+    if family = .plcsim then drawPlcsimBlob publicKey challenge testKey2
+    else drawBlob family publicKey challenge testKey2
+  legitimation := drawLegitimationAnswer
+
+/-- The request that reads the legitimation challenge (address 303): an S7-1200 reads it
+    with the V1 object qualifier. -/
+def legitimationChallengeRequest (family : KeyFamily) : Request :=
+  if family = .s71200 then .getVarSubstreamedV1 AttributeId.serverSessionRequest
+  else .getVarSubstreamed AttributeId.serverSessionRequest
+
+/-- The legitimation challenge in a reply, refused unless it is 20 bytes. -/
+def legitimationChallengeOf (payload : ByteArray) : Except String ByteArray :=
+  match decodeLegitimationChallenge payload with
+  | .ok challenge =>
+    if challenge.size ≠ 20 then .error s!"legitimation challenge of {challenge.size} bytes, expected 20"
+    else .ok challenge
+  | .error error => .error s!"legitimation challenge: {reprStr error}"
+
+/-- Whether the controller accepted the legitimation answer. -/
+def legitimationAccepted (reply : ByteArray) : Except String Unit :=
   if legitimationRefused reply then
     let code := match decodeReturnValue reply with
       | .ok value => s!": return_value={showCode value}"
       | .error _ => ""
-    throw <| IO.userError s!"the controller refused the legitimation (wrong password?){code}"
+    .error s!"the controller refused the legitimation (wrong password?){code}"
+  else .ok ()
+
+/-- The ServerSessionVersion a SessionKey setup echoes: PLCSIM refuses the legitimation
+    unless the echo carries the S7-1500's elements 315-318. -/
+def sessionKeyEcho (family : KeyFamily) (serverSessionVersion : ByteArray) : ByteArray :=
+  if family = .plcsim then Plcsim.patchServerSessionVersion serverSessionVersion else serverSessionVersion
+
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- Legitimate a keyed session with a password over `wire`: read a fresh challenge from
+    address 303, write the answer to address 1846, and fail if the controller refuses it. -/
+def Client.legitimateW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client) (family : KeyFamily)
+    (publicKey sessionKey : ByteArray) (password : String) : m Client := do
+  let (client, payload) ← client.stepW wire (legitimationChallengeRequest family)
+  let challenge ← orFailTextW (legitimationChallengeOf payload)
+  let answer ← draws.legitimation family publicKey sessionKey password challenge
+  let (client, reply) ← client.stepW wire (.legitimate answer)
+  orFailTextW (legitimationAccepted reply)
   pure client
+
+/-- The SessionKey setup proper, over `wire`: draw the blob and session key, send the
+    SessionKey setup with the echo, and on an accepted reply install the key. -/
+def Client.setupSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client) (family : KeyFamily)
+    (publicKey challenge echo : ByteArray) : m (Client × ByteArray) := do
+  let (blob, sessionKey) ← draws.blob family publicKey challenge
+  let securityKey := SecurityKey.ofKeys family publicKey sessionKey blob
+  let (client, setupReply) ← client.stepW wire (.setupSessionKey echo securityKey.encode)
+  orFailTextW (setupReplyAccepted setupReply)
+  pure ({ client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }, sessionKey)
+
+/-- The activation request after the SessionKey setup, for the families that send one. -/
+def Client.activateW (wire : Wire m) (client : Client) (family : KeyFamily) : m Client :=
+  if sendsActivation family then do
+    let (client, _) ← client.stepW wire .activate
+    pure client
+  else pure client
+
+/-- `Client.openSessionKey` over `wire`, with the draws given. -/
+def Client.openSessionKeyW (wire : Wire m) (draws : SessionKeyDraws m) (client : Client) (reply : CreateObjectReply)
+    (challenge : ByteArray) (fingerprint : String) (password : Option String) : m Client := do
+  let some (family, _) := parseFingerprint fingerprint
+    | failW s!"unsupported fingerprint {fingerprint}"
+  let some publicKey := publicKey? fingerprint
+    | failW s!"no bundled public key for {fingerprint}"
+  let (client, sessionKey) ← client.setupSessionKeyW wire draws family publicKey challenge
+    (sessionKeyEcho family reply.serverSessionVersion)
+  let client ← client.activateW wire family
+  let client := { client with
+    keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }
+  let client ← match password with
+    | some password => client.legitimateW wire draws family publicKey sessionKey password
+    | none => pure client
+  let client := { client with
+    keyed := client.keyed.map (Keyed.skipAfterLegitimation · family password.isSome) }
+  let (client, _) ← client.stepW wire (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
+  pure client
+
+end Wire
+
+/-- Legitimate a keyed session with a password: read a fresh challenge from address
+    303, write the answer to address 1846, and fail if the controller refuses it
+    (`Client.legitimateW` on the socket). -/
+def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionKey : ByteArray)
+    (password : String) : IO Client :=
+  client.legitimateW client.ioWire (Client.ioDraws none) family publicKey sessionKey password
 
 /-- Open a V1 SessionKey session (S7-1200 FW < V4.5, S7-1500 FW 2.6–2.9, families 00
     and 01): build the blob and derive the session key, then the SessionKey setup, the
@@ -612,30 +698,8 @@ def Client.legitimate (client : Client) (family : KeyFamily) (publicKey sessionK
     which holds a configured session key: the session key must be the one derived from
     a key2 the emulator knows. Every other draw is random either way. -/
 def Client.openSessionKey (client : Client) (reply : CreateObjectReply) (challenge : ByteArray)
-    (fingerprint : String) (testKey2 : Option ByteArray) (password : Option String) : IO Client := do
-  let some (family, _) := parseFingerprint fingerprint
-    | throw <| IO.userError s!"unsupported fingerprint {fingerprint}"
-  let some publicKey := publicKey? fingerprint
-    | throw <| IO.userError s!"no bundled public key for {fingerprint}"
-  let (blob, sessionKey) ← if family = .plcsim then drawPlcsimBlob publicKey challenge testKey2
-    else drawBlob family publicKey challenge testKey2
-  let securityKey := SecurityKey.ofKeys family publicKey sessionKey blob
-  -- PLCSIM refuses the legitimation unless the echo carries the S7-1500's elements 315-318.
-  let echo := if family = .plcsim then Plcsim.patchServerSessionVersion reply.serverSessionVersion
-    else reply.serverSessionVersion
-  let (client, setupReply) ← client.step (.setupSessionKey echo securityKey.encode)
-  Client.checkSetupReply setupReply
-  let client := { client with keyed := some (Keyed.install sessionKey), keyOwner := some (family, publicKey) }
-  let client ← if sendsActivation family then pure (← client.step .activate).1 else pure client
-  let client := { client with
-    keyed := client.keyed.map (Keyed.continueAfterActivation · family client.session.sequence) }
-  let client ← match password with
-    | some password => client.legitimate family publicKey sessionKey password
-    | none => pure client
-  let client := { client with
-    keyed := client.keyed.map (Keyed.skipAfterLegitimation · family password.isSome) }
-  let (client, _) ← client.step (.getVarSubstreamed AttributeId.effectiveProtectionLevel)
-  pure client
+    (fingerprint : String) (testKey2 : Option ByteArray) (password : Option String) : IO Client :=
+  client.openSessionKeyW client.ioWire (Client.ioDraws testKey2) reply challenge fingerprint password
 
 /-- Open a session with each candidate key in turn, a fresh connection for every one
     after the first, until a controller accepts one. -/
@@ -1067,19 +1131,32 @@ def Client.responseIntegrity (client : Client) (function : UInt16) : ResponseInt
 def Client.frameOverhead (client : Client) : Nat :=
   requestFrameOverhead client.keyed.isSome client.keyed.isSome
 
-/-- One GetMultiVariables request and its decoded reply. -/
-def Client.readExchange (client : Client) (request : ReadRequest) : IO (Client × ReadReply) := do
-  let (client, payload) ← client.step (.read request)
-  let reply ← orFail "read reply"
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- One GetMultiVariables request and its decoded reply, over `wire`. -/
+def Client.readExchangeW (wire : Wire m) (client : Client) (request : ReadRequest) : m (Client × ReadReply) := do
+  let (client, payload) ← client.stepW wire (.read request)
+  let reply ← orFailW "read reply"
     (decodeWithIntegrity (client.responseIntegrity FunctionCode.getMultiVariables) decodeReadReply payload)
   pure (client, reply)
 
-/-- One SetMultiVariables request and its decoded reply. -/
-def Client.writeExchange (client : Client) (request : WriteRequest) : IO (Client × WriteReply) := do
-  let (client, payload) ← client.step (.write request)
-  let reply ← orFail "write reply"
+/-- One SetMultiVariables request and its decoded reply, over `wire`. -/
+def Client.writeExchangeW (wire : Wire m) (client : Client) (request : WriteRequest) : m (Client × WriteReply) := do
+  let (client, payload) ← client.stepW wire (.write request)
+  let reply ← orFailW "write reply"
     (decodeWithIntegrity (client.responseIntegrity FunctionCode.setMultiVariables) decodeWriteReply payload)
   pure (client, reply)
+
+end Wire
+
+/-- One GetMultiVariables request and its decoded reply (`Client.readExchangeW` on the socket). -/
+def Client.readExchange (client : Client) (request : ReadRequest) : IO (Client × ReadReply) :=
+  client.readExchangeW client.ioWire request
+
+/-- One SetMultiVariables request and its decoded reply (`Client.writeExchangeW` on the socket). -/
+def Client.writeExchange (client : Client) (request : WriteRequest) : IO (Client × WriteReply) :=
+  client.writeExchangeW client.ioWire request
 
 /-- A name attribute as text: UTF-16BE when it contains a zero byte (the emulator),
     one byte per character otherwise (an S7-1500), as the Python client decides. -/
@@ -1314,23 +1391,38 @@ class PlcSession (σ : Type) where
   unsubscribeAlarms : σ → UInt32 → IO σ :=
     fun _ _ => throw <| IO.userError "alarms are not supported in this session"
 
-/-- EXPLORE with this session's reply layout: a controller sends an ExploreId, and in a
-    session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
-def Client.exploreTrees (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
-    IO (Client × List Item) := do
-  let (client, payload) ← client.step (.explore exploreId attributes)
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- EXPLORE with this session's reply layout, over `wire`: a controller sends an ExploreId,
+    and in a session with IntegrityIds an IntegrityId, before the objects (`exploreItems`). -/
+def Client.exploreTreesW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    m (Client × List Item) := do
+  let (client, payload) ← client.stepW wire (.explore exploreId attributes)
   match exploreItems payload (client.peer == .controller) client.keyed.isSome with
   | .ok items => pure (client, items)
-  | .error message => throw <| IO.userError message
+  | .error message => failW message
 
-/-- EXPLORE, the reply payload as it came, once its return value is zero. -/
-def Client.exploreRaw (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
-    IO (Client × ByteArray) := do
-  let (client, payload) ← client.step (.explore exploreId attributes)
+/-- EXPLORE over `wire`, the reply payload as it came, once its return value is zero. -/
+def Client.exploreRawW (wire : Wire m) (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    m (Client × ByteArray) := do
+  let (client, payload) ← client.stepW wire (.explore exploreId attributes)
   match decodeReturnValue payload with
   | .ok 0 => pure (client, payload)
-  | .ok code => throw <| IO.userError s!"EXPLORE failed with return value {showCode code}"
-  | .error error => throw <| IO.userError s!"EXPLORE reply: {reprStr error}"
+  | .ok code => failW s!"EXPLORE failed with return value {showCode code}"
+  | .error error => failW s!"EXPLORE reply: {reprStr error}"
+
+end Wire
+
+/-- `Client.exploreTreesW` on the socket. -/
+def Client.exploreTrees (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    IO (Client × List Item) :=
+  client.exploreTreesW client.ioWire exploreId attributes
+
+/-- `Client.exploreRawW` on the socket. -/
+def Client.exploreRaw (client : Client) (exploreId : UInt32) (attributes : List UInt32) :
+    IO (Client × ByteArray) :=
+  client.exploreRawW client.ioWire exploreId attributes
 
 instance : PlcSession Client where
   readExchange := Client.readExchange
@@ -1351,135 +1443,207 @@ instance : PlcSession Client where
   receiveNotification := fun client id => client.receiveNotification id
   unsubscribe := Client.unsubscribe
 
-namespace PlcSession
+/-- The single-request operations of a session, in any monad: what `SessionOps.readDb`,
+    `SessionOps.readCpuState` and the rest below run on. `PlcSession.ops` gives a
+    session's own (in `IO`); `Client.wireOps` gives the plain client's over any `Wire`, so
+    `OperationsIO` can run the same operations on a recorded trace. -/
+structure SessionOps (σ : Type) (m : Type → Type) where
+  readExchange : σ → ReadRequest → m (σ × ReadReply)
+  writeExchange : σ → WriteRequest → m (σ × WriteReply)
+  explore : σ → UInt32 → List UInt32 → m (σ × List Item)
+  getVariable : σ → UInt32 → UInt32 → m (σ × ByteArray)
+  setVariable : σ → UInt32 → UInt32 → ByteArray → m (σ × ByteArray)
+  qualifierForm : σ → QualifierForm
 
-variable {σ : Type} [PlcSession σ]
+/-- A session's operations in `IO`. -/
+def PlcSession.ops (σ : Type) [PlcSession σ] : SessionOps σ IO where
+  readExchange := PlcSession.readExchange
+  writeExchange := PlcSession.writeExchange
+  explore := PlcSession.explore
+  getVariable := PlcSession.getVariable
+  setVariable := PlcSession.setVariable
+  qualifierForm := PlcSession.qualifierForm
+
+section Wire
+variable {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m]
+
+/-- The plain client's operations over `wire`. -/
+def Client.wireOps (wire : Wire m) : SessionOps Client m where
+  readExchange := Client.readExchangeW wire
+  writeExchange := Client.writeExchangeW wire
+  explore := Client.exploreTreesW wire
+  getVariable := fun client objectId address => client.stepW wire (.getVariableOf objectId address)
+  setVariable := fun client objectId address value => client.stepW wire (.setVariableOf objectId address value)
+  qualifierForm := Client.qualifierForm
+
+end Wire
+
+/-- The request `SessionOps.readBlob` sends for one ClassicBlob address. -/
+def blobReadRequest (form : QualifierForm) (address : ItemAddress) : ReadRequest :=
+  { addresses := [address], form, keyQualifier := 0 }
+
+/-- The request `SessionOps.writeBlob` sends: the bytes as one BLOB. -/
+def blobWriteRequest (form : QualifierForm) (address : ItemAddress) (data : ByteArray) : WriteRequest :=
+  { addresses := [address], values := [.scalar (.blob 0 data)], form, keyQualifier := 0 }
+
+/-- What `SessionOps.readBlob` makes of a read reply's results. -/
+def blobOfResults : List ItemResult → Except String ByteArray
+  | [.ok (.scalar (.blob _ data))] => .ok data
+  | [.ok _] => .error "read returned a value that is not a byte block"
+  | [.error code] => .error s!"read failed with PLC error {showCode code}"
+  | _ => .error "read returned no result"
+
+/-- Whether `SessionOps.writeBlob` takes a write reply as success: return value zero and
+    no item error. -/
+def writeReplyAccepted (reply : WriteReply) : Except String Unit :=
+  if reply.returnValue != 0 then .error s!"write failed with return value {showCode reply.returnValue}"
+  else match reply.errors.head? with
+    | some (_, code) => .error s!"write failed with PLC error {showCode code}"
+    | none => .ok ()
+
+/-- What `SessionOps.readSymbolicResult` makes of a read reply's results. -/
+def symbolicOfResults : List ItemResult → Except String (Except String Value)
+  | [.ok value] => .ok (.ok value)
+  | [.error code] => .ok (.error s!"read failed with PLC error {showCode code}")
+  | _ => .error "read returned no result"
+
+/-- What `SessionOps.readVariableOrRefused` makes of a GetVarSubstreamed reply. -/
+def variableOrRefused (payload : ByteArray) : Except String (Option (UInt8 × ByteArray)) :=
+  match decodeVariableReply payload with
+  | .ok value => .ok (some value)
+  | .error (.remoteFailure ..) => .ok none
+  | .error error => .error s!"identification reply: {reprStr error}"
+
+/-- What `SessionOps.readClock` makes of the clock reply. -/
+def clockOfReply (payload : ByteArray) : Except String UInt64 :=
+  match decodeClockReply payload with
+  | .ok nanoseconds => .ok nanoseconds
+  | .error error => .error s!"clock reply: {reprStr error}"
+
+/-- Whether `SessionOps.setClock` takes the clock write's reply as success. -/
+def clockWriteAccepted (reply : ByteArray) : Except String Unit :=
+  match decodeReturnValue reply with
+  | .ok 0 => .ok ()
+  | .ok returnValue => .error s!"Write of the PLC time failed: PLC returned {showCode returnValue}"
+  | .error error => .error s!"clock write reply: {reprStr error}"
+
+/-- What `SessionOps.requestOperatingState` makes of the reply: its return value. -/
+def operatingStateReturnValue (reply : ByteArray) : Except String UInt64 :=
+  match decodeReturnValue reply with
+  | .ok returnValue => .ok returnValue
+  | .error error => .error s!"operating-state reply: {reprStr error}"
+
+/-- What `SessionOps.typeInfoIdResult` makes of LID 1's read. -/
+def typeInfoIdOf (accessArea : UInt32) (result : Except String Value) : Except String UInt32 :=
+  result.bind fun
+    | .scalar (.rid id) => .ok id
+    | _ => .error s!"LID 1 of access area {accessArea} is not a RID"
+
+namespace SessionOps
+
+variable {σ : Type} {m : Type → Type} [Monad m] [MonadExceptOf IO.Error m] (ops : SessionOps σ m)
 
 /-- Read the bytes one ClassicBlob address names (`ItemAddress.db`, `ItemAddress.area`). -/
-def readBlob (session : σ) (address : ItemAddress) : IO (σ × ByteArray) := do
-  let request : ReadRequest := { addresses := [address], form := qualifierForm session, keyQualifier := 0 }
-  let (session, reply) ← readExchange session request
-  let results ← orFail "read results" (reply.results 1)
-  match results with
-  | [.ok (.scalar (.blob _ data))] => pure (session, data)
-  | [.ok _] => throw <| IO.userError "read returned a value that is not a byte block"
-  | [.error code] => throw <| IO.userError s!"read failed with PLC error {showCode code}"
-  | _ => throw <| IO.userError "read returned no result"
+def readBlob (session : σ) (address : ItemAddress) : m (σ × ByteArray) := do
+  let (session, reply) ← ops.readExchange session (blobReadRequest (ops.qualifierForm session) address)
+  let results ← orFailW "read results" (reply.results 1)
+  let data ← orFailTextW (blobOfResults results)
+  pure (session, data)
 
 /-- Write bytes to one ClassicBlob address, as a BLOB: s7commplus writes raw byte ranges
     untyped, since controllers refuse a scalar PValue there. -/
-def writeBlob (session : σ) (address : ItemAddress) (data : ByteArray) : IO σ := do
-  let request : WriteRequest :=
-    { addresses := [address], values := [.scalar (.blob 0 data)], form := qualifierForm session, keyQualifier := 0 }
-  let (session, reply) ← writeExchange session request
-  if reply.returnValue != 0 then
-    throw <| IO.userError s!"write failed with return value {showCode reply.returnValue}"
-  if let some (_, code) := reply.errors.head? then
-    throw <| IO.userError s!"write failed with PLC error {showCode code}"
+def writeBlob (session : σ) (address : ItemAddress) (data : ByteArray) : m σ := do
+  let (session, reply) ← ops.writeExchange session (blobWriteRequest (ops.qualifierForm session) address data)
+  orFailTextW (writeReplyAccepted reply)
   pure session
 
 /-- Read `size` bytes at `start` of data block `db`. -/
-def readDb (session : σ) (db : UInt16) (start size : UInt32) : IO (σ × ByteArray) :=
-  readBlob session (ItemAddress.db db start size)
+def readDb (session : σ) (db : UInt16) (start size : UInt32) : m (σ × ByteArray) :=
+  ops.readBlob session (ItemAddress.db db start size)
 
 /-- Write bytes at `start` of data block `db`. -/
-def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : IO σ :=
-  writeBlob session (ItemAddress.db db start (UInt32.ofNat data.size)) data
+def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : m σ :=
+  ops.writeBlob session (ItemAddress.db db start (UInt32.ofNat data.size)) data
 
 /-- Read `size` bytes at `start` of a controller area (s7commplus `read_area`). -/
-def readArea (session : σ) (area : ControllerArea) (start size : UInt32) : IO (σ × ByteArray) :=
-  readBlob session (ItemAddress.area area.rid start size)
+def readArea (session : σ) (area : ControllerArea) (start size : UInt32) : m (σ × ByteArray) :=
+  ops.readBlob session (ItemAddress.area area.rid start size)
 
 /-- Write bytes at `start` of a controller area (s7commplus `write_area` with its default
     BLOB datatype). -/
-def writeArea (session : σ) (area : ControllerArea) (start : UInt32) (data : ByteArray) : IO σ :=
-  writeBlob session (ItemAddress.area area.rid start (UInt32.ofNat data.size)) data
+def writeArea (session : σ) (area : ControllerArea) (start : UInt32) (data : ByteArray) : m σ :=
+  ops.writeBlob session (ItemAddress.area area.rid start (UInt32.ofNat data.size)) data
 
-/-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
-    way to reach the members of an optimized data block, which refuse absolute reads.
-    A PLC error for the item comes back as a result, with the session moved on. The LIDs
-    come from the PLC's type information (`typeInformation`). -/
+/-- Read one variable by its access area and LID path (`ItemAddress.symbolic`); a PLC error
+    for the item comes back as a result, with the session moved on. -/
 def readSymbolicResult (session : σ) (accessArea : UInt32) (lids : List UInt32) :
-    IO (σ × Except String Value) := do
-  let request : ReadRequest :=
-    { addresses := [ItemAddress.symbolic accessArea lids], form := qualifierForm session,
-      keyQualifier := 0 }
-  let (session, reply) ← readExchange session request
-  let results ← orFail "read results" (reply.results 1)
-  match results with
-  | [.ok value] => pure (session, .ok value)
-  | [.error code] => pure (session, .error s!"read failed with PLC error {showCode code}")
-  | _ => throw <| IO.userError "read returned no result"
+    m (σ × Except String Value) := do
+  let (session, reply) ← ops.readExchange session
+    (blobReadRequest (ops.qualifierForm session) (ItemAddress.symbolic accessArea lids))
+  let results ← orFailW "read results" (reply.results 1)
+  let result ← orFailTextW (symbolicOfResults results)
+  pure (session, result)
 
 /-- `readSymbolicResult`, a PLC error thrown. -/
-def readSymbolic (session : σ) (accessArea : UInt32) (lids : List UInt32) : IO (σ × Value) := do
-  let (session, result) ← readSymbolicResult session accessArea lids
-  match result with
-  | .ok value => pure (session, value)
-  | .error message => throw <| IO.userError message
+def readSymbolic (session : σ) (accessArea : UInt32) (lids : List UInt32) : m (σ × Value) := do
+  let (session, result) ← ops.readSymbolicResult session accessArea lids
+  let value ← orFailTextW result
+  pure (session, value)
 
 /-- The PLC's data blocks: relation id, name and number. -/
-def listDataBlocks (session : σ) : IO (σ × List (UInt32 × String × UInt32)) := do
-  let (session, items) ← explore session ObjectId.thePlcProgram
+def listDataBlocks (session : σ) : m (σ × List (UInt32 × String × UInt32)) := do
+  let (session, items) ← ops.explore session ObjectId.thePlcProgram
     [AttributeId.objectVariableTypeName, AttributeId.blockNumber]
   pure (session, collectDataBlocks items 0 none)
 
-/-- The CPU's operating state, from an EXPLORE of its execution unit with no attribute
-    list, as s7commplus `get_cpu_state()` sends it (`LeanS7CommPlus.cpuState`). -/
-def readCpuState (session : σ) : IO (σ × CpuState) := do
-  let (session, items) ← explore session cpuExecUnitId []
-  match LeanS7CommPlus.readCpuState items with
-  | .ok state => pure (session, state)
-  | .error message => throw (IO.userError message)
+/-- The CPU's operating state, from an EXPLORE of its execution unit with no attribute list. -/
+def readCpuState (session : σ) : m (σ × CpuState) := do
+  let (session, items) ← ops.explore session cpuExecUnitId []
+  let state ← orFailTextW (LeanS7CommPlus.readCpuState items)
+  pure (session, state)
 
-/-- The properties of the block `relationId` (a data block's is `0x8A0E0000` plus its
-    number), from an EXPLORE of it that asks for `blockPropertyAttributes`, as s7commplus
-    `block_properties()` sends it (`LeanS7CommPlus.blockProperties`). -/
-def readBlockProperties (session : σ) (relationId : UInt32) : IO (σ × BlockProperties) := do
-  let (session, items) ← explore session relationId blockPropertyAttributes
-  match LeanS7CommPlus.blockProperties relationId items with
-  | .ok properties => pure (session, properties)
-  | .error message => throw (IO.userError message)
+/-- The properties of the block `relationId`, from an EXPLORE that asks for
+    `blockPropertyAttributes`. -/
+def readBlockProperties (session : σ) (relationId : UInt32) : m (σ × BlockProperties) := do
+  let (session, items) ← ops.explore session relationId blockPropertyAttributes
+  let properties ← orFailTextW (LeanS7CommPlus.blockProperties relationId items)
+  pure (session, properties)
 
 /-- One identification read: the datatype and value bytes, or `none` when the controller
-    refused it (a CPU 1211C refuses some before a password login), as s7commplus
-    `identification_from_replies()` leaves such a field unset. -/
+    refused it. -/
 def readVariableOrRefused (session : σ) (objectId address : UInt32) :
-    IO (σ × Option (UInt8 × ByteArray)) := do
-  let (session, payload) ← getVariable session objectId address
-  match decodeVariableReply payload with
-  | .ok value => pure (session, some value)
-  | .error (.remoteFailure ..) => pure (session, none)
-  | .error error => throw <| IO.userError s!"identification reply: {reprStr error}"
+    m (σ × Option (UInt8 × ByteArray)) := do
+  let (session, payload) ← ops.getVariable session objectId address
+  let value ← orFailTextW (variableOrRefused payload)
+  pure (session, value)
 
-/-- The CPU's identification, read as s7commplus `read_identification()` reads it: the
-    I&M0 to I&M3 records of object 49, then the module name of theCPUcommon. A read the
-    controller refused is `none`. -/
-def readIdentification (session : σ) : IO (σ × Identification) := do
-  let record (session : σ) (address : UInt32) : IO (σ × Option ByteArray) := do
-    let (session, value) ← readVariableOrRefused session imDataObject address
+/-- The CPU's identification: the I&M0 to I&M3 records of object 49, then the module name
+    of theCPUcommon. A read the controller refused is `none`. -/
+def readIdentification (session : σ) : m (σ × Identification) := do
+  let record (session : σ) (address : UInt32) : m (σ × Option ByteArray) := do
+    let (session, value) ← ops.readVariableOrRefused session imDataObject address
     match value with
     | none => pure (session, none)
     | some (datatype, data) =>
       if datatype = DataType.blob then pure (session, some data)
-      else throw <| IO.userError s!"I&M record {address} is not a BLOB (datatype {datatype})"
+      else failW s!"I&M record {address} is not a BLOB (datatype {datatype})"
   let (session, im0) ← record session im0Address
   let (session, im1) ← record session im1Address
   let (session, im2) ← record session im2Address
   let (session, im3) ← record session im3Address
-  let (session, name) ← readVariableOrRefused session cpuCommonObject moduleNameAddress
+  let (session, name) ← ops.readVariableOrRefused session cpuCommonObject moduleNameAddress
   let moduleName ← match name with
     | none => pure none
     | some (datatype, text) =>
       if datatype = DataType.wstring then pure (String.fromUTF8? text)
-      else throw <| IO.userError s!"the module name is not a WString (datatype {datatype})"
+      else failW s!"the module name is not a WString (datatype {datatype})"
   let decode {α : Type} (what : String) (r : Option ByteArray) (f : ByteArray → Except DecodeError α) :
-      IO (Option α) :=
+      m (Option α) :=
     match r with
     | none => pure none
     | some data => match f data with
       | .ok v => pure (some v)
-      | .error error => throw <| IO.userError s!"{what}: {reprStr error}"
+      | .error error => failW s!"{what}: {reprStr error}"
   pure (session, {
     im0 := ← decode "I&M0" im0 decodeIm0,
     im1 := ← decode "I&M1" im1 (decodeImText im1BlockType im1Widths),
@@ -1488,30 +1652,125 @@ def readIdentification (session : σ) : IO (σ × Identification) := do
     moduleName })
 
 /-- The PLC clock in nanoseconds since 1970-01-01 UTC (s7commplus `get_plc_datetime()`). -/
-def readClock (session : σ) : IO (σ × UInt64) := do
-  let (session, payload) ← getVariable session cpuCommonObject clockAddress
-  match decodeClockReply payload with
-  | .ok nanoseconds => pure (session, nanoseconds)
-  | .error error => throw <| IO.userError s!"clock reply: {reprStr error}"
+def readClock (session : σ) : m (σ × UInt64) := do
+  let (session, payload) ← ops.getVariable session cpuCommonObject clockAddress
+  let nanoseconds ← orFailTextW (clockOfReply payload)
+  pure (session, nanoseconds)
+
+/-- Set the PLC clock to `nanoseconds` since 1970-01-01 UTC (s7commplus `set_plc_time`). -/
+def setClock (session : σ) (nanoseconds : UInt64) : m σ := do
+  let (session, reply) ← ops.setVariable session cpuCommonObject clockAddress
+    (clockWritePayloadValue nanoseconds)
+  orFailTextW (clockWriteAccepted reply)
+  pure session
+
+/-- Send an operating-state request and return the PLC's return value without judging it. -/
+def requestOperatingState (session : σ) (request : OperatingStateRequest) : m (σ × UInt64) := do
+  let (session, reply) ← ops.setVariable session cpuExecUnitId operatingStateRequestAddress
+    (PValue.dint request.code).encode
+  let returnValue ← orFailTextW (operatingStateReturnValue reply)
+  pure (session, returnValue)
+
+/-- EXPLORE the type-information container and return its type objects. -/
+def typeInformation (session : σ) : m (σ × List TypeObject) := do
+  let (session, items) ← ops.explore session ObjectId.typeInfoContainer []
+  pure (session, collectTypeObjects items)
+
+/-- The type-info id of a data block or other access area: the RID its LID 1 holds. -/
+def typeInfoIdResult (session : σ) (accessArea : UInt32) : m (σ × Except String UInt32) := do
+  let (session, result) ← ops.readSymbolicResult session accessArea [1]
+  pure (session, typeInfoIdOf accessArea result)
+
+/-- `typeInfoIdResult`, an error thrown. -/
+def typeInfoId (session : σ) (accessArea : UInt32) : m (σ × UInt32) := do
+  let (session, result) ← ops.typeInfoIdResult session accessArea
+  let id ← orFailTextW result
+  pure (session, id)
+
+end SessionOps
+
+namespace PlcSession
+
+variable {σ : Type} [PlcSession σ]
+
+/-- Read the bytes one ClassicBlob address names (`SessionOps.readBlob`). -/
+def readBlob (session : σ) (address : ItemAddress) : IO (σ × ByteArray) :=
+  (ops σ).readBlob session address
+
+/-- Write bytes to one ClassicBlob address, as a BLOB (`SessionOps.writeBlob`). -/
+def writeBlob (session : σ) (address : ItemAddress) (data : ByteArray) : IO σ :=
+  (ops σ).writeBlob session address data
+
+/-- Read `size` bytes at `start` of data block `db` (`SessionOps.readDb`). -/
+def readDb (session : σ) (db : UInt16) (start size : UInt32) : IO (σ × ByteArray) :=
+  (ops σ).readDb session db start size
+
+/-- Write bytes at `start` of data block `db` (`SessionOps.writeDb`). -/
+def writeDb (session : σ) (db : UInt16) (start : UInt32) (data : ByteArray) : IO σ :=
+  (ops σ).writeDb session db start data
+
+/-- Read `size` bytes at `start` of a controller area (s7commplus `read_area`). -/
+def readArea (session : σ) (area : ControllerArea) (start size : UInt32) : IO (σ × ByteArray) :=
+  (ops σ).readArea session area start size
+
+/-- Write bytes at `start` of a controller area (s7commplus `write_area` with its default
+    BLOB datatype). -/
+def writeArea (session : σ) (area : ControllerArea) (start : UInt32) (data : ByteArray) : IO σ :=
+  (ops σ).writeArea session area start data
+
+/-- Read one variable by its access area and LID path (`ItemAddress.symbolic`), the
+    way to reach the members of an optimized data block, which refuse absolute reads.
+    A PLC error for the item comes back as a result, with the session moved on. The LIDs
+    come from the PLC's type information (`typeInformation`). -/
+def readSymbolicResult (session : σ) (accessArea : UInt32) (lids : List UInt32) :
+    IO (σ × Except String Value) :=
+  (ops σ).readSymbolicResult session accessArea lids
+
+/-- `readSymbolicResult`, a PLC error thrown. -/
+def readSymbolic (session : σ) (accessArea : UInt32) (lids : List UInt32) : IO (σ × Value) :=
+  (ops σ).readSymbolic session accessArea lids
+
+/-- The PLC's data blocks: relation id, name and number. -/
+def listDataBlocks (session : σ) : IO (σ × List (UInt32 × String × UInt32)) :=
+  (ops σ).listDataBlocks session
+
+/-- The CPU's operating state, from an EXPLORE of its execution unit with no attribute
+    list, as s7commplus `get_cpu_state()` sends it (`LeanS7CommPlus.cpuState`). -/
+def readCpuState (session : σ) : IO (σ × CpuState) :=
+  (ops σ).readCpuState session
+
+/-- The properties of the block `relationId` (a data block's is `0x8A0E0000` plus its
+    number), from an EXPLORE of it that asks for `blockPropertyAttributes`, as s7commplus
+    `block_properties()` sends it (`LeanS7CommPlus.blockProperties`). -/
+def readBlockProperties (session : σ) (relationId : UInt32) : IO (σ × BlockProperties) :=
+  (ops σ).readBlockProperties session relationId
+
+/-- One identification read: the datatype and value bytes, or `none` when the controller
+    refused it (a CPU 1211C refuses some before a password login), as s7commplus
+    `identification_from_replies()` leaves such a field unset. -/
+def readVariableOrRefused (session : σ) (objectId address : UInt32) :
+    IO (σ × Option (UInt8 × ByteArray)) :=
+  (ops σ).readVariableOrRefused session objectId address
+
+/-- The CPU's identification, read as s7commplus `read_identification()` reads it: the
+    I&M0 to I&M3 records of object 49, then the module name of theCPUcommon. A read the
+    controller refused is `none`. -/
+def readIdentification (session : σ) : IO (σ × Identification) :=
+  (ops σ).readIdentification session
+
+/-- The PLC clock in nanoseconds since 1970-01-01 UTC (s7commplus `get_plc_datetime()`). -/
+def readClock (session : σ) : IO (σ × UInt64) :=
+  (ops σ).readClock session
 
 /-- Set the PLC clock to `nanoseconds` since 1970-01-01 UTC (s7commplus `set_plc_time`).
     Throws when the PLC refuses the write, e.g. for lack of access. -/
-def setClock (session : σ) (nanoseconds : UInt64) : IO σ := do
-  let (session, reply) ← setVariable session cpuCommonObject clockAddress
-    (clockWritePayloadValue nanoseconds)
-  match decodeReturnValue reply with
-  | .ok 0 => pure session
-  | .ok returnValue => throw <| IO.userError s!"Write of the PLC time failed: PLC returned {showCode returnValue}"
-  | .error error => throw <| IO.userError s!"clock write reply: {reprStr error}"
+def setClock (session : σ) (nanoseconds : UInt64) : IO σ :=
+  (ops σ).setClock session nanoseconds
 
 /-- Send an operating-state request and return the PLC's return value without judging
     it (s7commplus `request_operating_state`). This stops or starts the PLC program. -/
-def requestOperatingState (session : σ) (request : OperatingStateRequest) : IO (σ × UInt64) := do
-  let (session, reply) ← setVariable session cpuExecUnitId operatingStateRequestAddress
-    (PValue.dint request.code).encode
-  match decodeReturnValue reply with
-  | .ok returnValue => pure (session, returnValue)
-  | .error error => throw <| IO.userError s!"operating-state reply: {reprStr error}"
+def requestOperatingState (session : σ) (request : OperatingStateRequest) : IO (σ × UInt64) :=
+  (ops σ).requestOperatingState session request
 
 /-- Change the operating state to STOP or RUN and wait, polling `readCpuState` every
     `pollMs`, until the CPU reports it (s7commplus `set_plc_operating_state`). A PLC that
@@ -1543,24 +1802,17 @@ def setOperatingState (session : σ) (request : OperatingStateRequest)
 
 /-- EXPLORE the type-information container (no attribute list, as s7commplus `browse()`
     sends it) and return its type objects. The reply spans many fragments. -/
-def typeInformation (session : σ) : IO (σ × List TypeObject) := do
-  let (session, items) ← explore session ObjectId.typeInfoContainer []
-  pure (session, collectTypeObjects items)
+def typeInformation (session : σ) : IO (σ × List TypeObject) :=
+  (ops σ).typeInformation session
 
 /-- The type-info id of a data block or other access area: the RID its LID 1 holds
     (s7commplus `_read_typeinfo_rid`), or an error, with the session moved on. -/
-def typeInfoIdResult (session : σ) (accessArea : UInt32) : IO (σ × Except String UInt32) := do
-  let (session, result) ← readSymbolicResult session accessArea [1]
-  pure (session, result.bind fun
-    | .scalar (.rid id) => .ok id
-    | _ => .error s!"LID 1 of access area {accessArea} is not a RID")
+def typeInfoIdResult (session : σ) (accessArea : UInt32) : IO (σ × Except String UInt32) :=
+  (ops σ).typeInfoIdResult session accessArea
 
 /-- `typeInfoIdResult`, an error thrown. -/
-def typeInfoId (session : σ) (accessArea : UInt32) : IO (σ × UInt32) := do
-  let (session, result) ← typeInfoIdResult session accessArea
-  match result with
-  | .ok id => pure (session, id)
-  | .error message => throw <| IO.userError message
+def typeInfoId (session : σ) (accessArea : UInt32) : IO (σ × UInt32) :=
+  (ops σ).typeInfoId session accessArea
 
 end PlcSession
 
