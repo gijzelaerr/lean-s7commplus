@@ -110,6 +110,7 @@ def PValue.rawBytes : PValue → ByteArray
   | .timespan value => uint64BE value.toUInt64
   | .blob _ data => data
   | .typedBlob _ _ _ data => data
+  | .typedBlobMembers _ _ members => members
   | .wstring utf8 => utf8
 
 def Value.rawBytes : Value → ByteArray

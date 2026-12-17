@@ -87,13 +87,15 @@ Module: `LeanS7CommPlus.PValue`.
 
 All 22 scalar datatypes, BLOB (plain,
 root id 0 or 1, and type-safe, root id 2 or more with its eight-byte header and flags
-`0x02`, `0x03` or `0x83`, as s7commplus's codec reads it) and
+`0x02`, `0x03` or `0x83`, as s7commplus's codec reads it, or flags 0 with members up to
+the key 0, each a plain BLOB, as attribute 7921 of a CPU object sends them) and
 WSTRING. `decodePValue_encode`: decoding the encoding of any value, inside
 arbitrary surrounding bytes, returns it and consumes exactly its encoding.
 `decodePValue_canonical`: an accepted PValue is a zero flags byte, the datatype of
 the decoded value and its value bytes in `PValue.BodyForm`: the encoder's bytes,
 except that each VLQ field (the VLQ integers, the BLOB root, the BLOB and WSTRING
-lengths) may take any form the VLQ theorems allow. Fixed-width fields, REAL and
+lengths, and the member keys, roots and lengths of a flags-0 BLOB in `MembersForm`) may take
+any form the VLQ theorems allow. Fixed-width fields, REAL and
 LREAL included, are kept as raw bits. `PValue.bodyForm_encodeBody`: the encoder's
 own bytes are one of those forms.
 
