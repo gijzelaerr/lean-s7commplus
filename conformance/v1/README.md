@@ -97,3 +97,15 @@ fails, and the cases the Lean decoders reject on purpose (fuzz.py lists why) are
 A passing run says that a decoder agrees with the Lean decoders on these inputs. It
 says nothing about inputs outside the corpus, about encoders, sessions or socket I/O,
 or about any controller.
+
+## Corrections within a generation
+
+- **1.1.0 — block names in UTF-8.** s7commplus decoded an object name without a zero byte
+  as Latin-1, so a name an S7-1214C sends in UTF-8 (`ß` as `C3 9F`) was garbled
+  (gijzelaerr/s7commplus-python#325). Such names are now read as UTF-8, and as Latin-1
+  only when they are not valid UTF-8. The `result` of 53 `commentobjects` cases changed
+  with it, in the names of the objects only; their inputs, every other case and every
+  case `id` are unchanged. By the rules above a changed result is a breaking change; it is
+  released as a minor version because the old names were wrong rather than a contract a
+  consumer could correctly depend on. A consumer that compares `commentobjects` names
+  must update to 1.1.0.

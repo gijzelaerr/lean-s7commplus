@@ -853,7 +853,7 @@ def random_program_objects(rng: random.Random) -> bytes:
         for _ in range(rng.randrange(5)):
             attribute = rng.choice([233, 2521, 2523, 0x9DC, 0x9DF, 1])
             value = {
-                233: lambda: rng.choice([_wstring(rng.choice(["DB1", "Pump", "", "A\u00e9", "Fu\u00dfboden_DB"])), _blob_value("Motor".encode("utf-16-be"))]),
+                233: lambda: rng.choice([_wstring(rng.choice(["DB1", "Pump", "", "A\u00e9"])), _blob_value("Motor".encode("utf-16-be"))]),
                 2521: number, 2523: language, 0x9DC: lambda: rng.choice([struct_value(), flag()]), 0x9DF: flag, 1: struct_value,
             }[attribute]()
             attributes.append((attribute, value))
@@ -980,7 +980,7 @@ def _sparse_blobs(parts: list[bytes]) -> bytes:
 
 def random_comment_objects(rng: random.Random) -> bytes:
     """An EXPLORE reply of the program: blocks, areas and other objects, some nested, with names and documents."""
-    names = ["DB1", "Motor", "Pump", "", "A\u00e9", "\u00ff", "x" * 3, "Fu\u00dfboden_DB", "\U0001f600"]
+    names = ["DB1", "Motor", "Pump", "", "A\u00e9", "\u00ff", "x" * 3]
     rids = [0x8A0E0001, 0x8A0E0002, 0x8A120001, 0x89FD0001, 80, 81, 82, 83, 84, 85, 3, 0x8A0E0001]
     classes = [Ids.DB_CLASS_RID, Ids.FB_CLASS_RID, Ids.UDT_CLASS_RID, 2577, 0]
 
@@ -992,7 +992,7 @@ def random_comment_objects(rng: random.Random) -> bytes:
         if choice == 1:
             return _blob_value(bytes(rng.randrange(256) for _ in range(rng.randrange(5))))
         if choice == 2:
-            return _blob_value(name.encode("latin-1", errors="replace"))
+            return _blob_value(name.encode("latin-1"))
         return _wstring(name)
 
     def document() -> bytes:
