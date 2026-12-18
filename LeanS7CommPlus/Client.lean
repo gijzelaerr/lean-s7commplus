@@ -1158,8 +1158,12 @@ def Client.readExchange (client : Client) (request : ReadRequest) : IO (Client �
 def Client.writeExchange (client : Client) (request : WriteRequest) : IO (Client × WriteReply) :=
   client.writeExchangeW client.ioWire request
 
-/-- A name attribute as text: UTF-16BE when it contains a zero byte (the emulator),
-    one byte per character otherwise (an S7-1500), as the Python client decides. -/
+/-- A name without a zero byte that is not valid UTF-8, one character per byte (Python's Latin-1). -/
+def decodeName.latin1 (bytes : List UInt8) : String := String.ofList (bytes.map fun byte => Char.ofNat byte.toNat)
+
+/-- A name attribute as text, as s7commplus `decode_object_name` reads it: UTF-16BE when it
+    contains a zero byte (the emulator), else UTF-8 (an S7-1200 sends `ß` as `C3 9F`;
+    s7commplus-python#325), or one character per byte when it is not valid UTF-8. -/
 def decodeName (utf8OrUtf16 : ByteArray) : String :=
   let bytes := utf8OrUtf16.toList
   if bytes.contains 0 then
@@ -1167,12 +1171,17 @@ def decodeName (utf8OrUtf16 : ByteArray) : String :=
       | high :: low :: rest => Char.ofNat (high.toNat * 256 + low.toNat) :: pairs rest
       | _ => []
     String.ofList (pairs bytes)
-  else String.ofList (bytes.map fun byte => Char.ofNat byte.toNat)
+  else (String.fromUTF8? utf8OrUtf16).getD (decodeName.latin1 bytes)
 
-/-- A name without a zero byte is read one character per byte. -/
-theorem decodeName_of_zero_not_mem (name : ByteArray) (h : (0 : UInt8) ∉ name.toList) :
-    decodeName name = String.ofList (name.toList.map fun byte => Char.ofNat byte.toNat) := by
-  simp [decodeName, h]
+/-- A name without a zero byte is read as UTF-8 when it is valid UTF-8. -/
+theorem decodeName_of_valid (name : ByteArray) (h : (0 : UInt8) ∉ name.toList) (hv : name.IsValidUTF8) :
+    decodeName name = String.fromUTF8 name hv := by
+  simp [decodeName, h, String.fromUTF8?, hv]
+
+/-- A name without a zero byte that is not valid UTF-8 is read one character per byte. -/
+theorem decodeName_of_invalid (name : ByteArray) (h : (0 : UInt8) ∉ name.toList) (hv : ¬ name.IsValidUTF8) :
+    decodeName name = decodeName.latin1 name.toList := by
+  simp [decodeName, h, String.fromUTF8?, hv]
 
 /-- A name with a zero byte is read as UTF-16BE code units, two bytes per character; a
     trailing odd byte is dropped. -/
@@ -1187,32 +1196,12 @@ theorem decodeName.pairs_length : ∀ bytes : List UInt8, (decodeName.pairs byte
     simp only [decodeName.pairs, List.length_cons, decodeName.pairs_length rest]
     omega
 
-/-- A name of characters below 256, none of them NUL, written one byte per character
-    (as an S7-1500 sends it) reads back as itself. -/
-theorem decodeName_latin1 (text : String) (h : ∀ c ∈ text.toList, 0 < c.toNat ∧ c.toNat < 256) :
-    decodeName ⟨(text.toList.map fun c => UInt8.ofNat c.toNat).toArray⟩ = text := by
-  have hbytes : (ByteArray.mk (text.toList.map fun c => UInt8.ofNat c.toNat).toArray).toList =
-      text.toList.map fun c => UInt8.ofNat c.toNat := by
-    simp [byteArray_toList_data]
-  have hzero : (0 : UInt8) ∉ text.toList.map fun c => UInt8.ofNat c.toNat := by
-    simp only [List.mem_map, not_exists, not_and]
-    intro c hc heq
-    have := h c hc
-    have h' := congrArg UInt8.toNat heq
-    simp [UInt8.toNat_ofNat] at h'
-    omega
-  rw [decodeName_of_zero_not_mem _ (by rw [hbytes]; exact hzero), hbytes, List.map_map]
-  conv => rhs; rw [← String.ofList_toList (s := text)]
-  congr 1
-  have hid : ∀ c ∈ text.toList, ((fun byte : UInt8 => Char.ofNat byte.toNat) ∘ fun c : Char => UInt8.ofNat c.toNat) c = c := by
-    intro c hc
-    have := h c hc
-    have hnat : (UInt8.ofNat c.toNat).toNat = c.toNat := by
-      rw [UInt8.toNat_ofNat']
-      exact Nat.mod_eq_of_lt this.2
-    simp only [Function.comp, hnat]
-    exact Char.ofNat_toNat c
-  rw [List.map_congr_left hid, List.map_id']
+/-- A name sent as UTF-8 without a zero byte, as an S7-1200 and an S7-1500 send it, reads
+    back as itself, `ß` and all. -/
+theorem decodeName_utf8 (text : String) (h : (0 : UInt8) ∉ text.toUTF8.toList) :
+    decodeName text.toUTF8 = text := by
+  rw [decodeName_of_valid _ h text.isValidUTF8]
+  rfl
 
 /-- Each data-block object (class 2574) of a tree, with its name and block number. Only
     the block object's own attributes count: an instance data block holds nested objects

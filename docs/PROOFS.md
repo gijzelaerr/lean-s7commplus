@@ -428,12 +428,13 @@ data blocks in the DB area as the names to resolve from (`Comments.candidate_roo
 the documents of their name, interface and comment attributes with the preset dictionaries
 passed in at run time, and resolves them with `Comments.resolve`. Names are read as `add()`
 reads them, UTF-16BE with Python's replacement characters when they hold a zero byte
-(`Comments.utf16be_pair`, `Comments.utf16be_odd`), and attributes keep the last of two with
+(`Comments.utf16be_pair`, `Comments.utf16be_odd`), else UTF-8, or one character per byte when
+they are not valid UTF-8, and attributes keep the last of two with
 the same id (`Comments.setAttribute_keys_nodup`). The CLI's `comments ZLIB_DICTS_DIR` explores
 the program and prints every comment.
 
 The fuzz kind `commentobjects` builds EXPLORE replies of nested blocks, areas and other
-objects with names in WSTRINGs and in UTF-16 or Latin-1 BLOBs and documents in BLOBs and
+objects with names in WSTRINGs and in UTF-16, Latin-1 or random-byte BLOBs and documents in BLOBs and
 sparse BLOB arrays, mutates them, and compares the objects `add()` takes with s7commplus.
 Where s7commplus is lenient the Lean reader refuses: an unknown object element, an object
 cut short, objects that do not start right after the return value. `integration/run.py`
@@ -637,8 +638,10 @@ Python emulator and reads, writes and browses data blocks.
 `encodeS7CommPlusConnectionRequest_parameters`: the COTP connection request is a CR
 header and the calling TSAP, called TSAP and TPDU size in s7-lean's canonical TLV form
 (`encodeS7CommPlusConnectionRequest_size`: 16 bytes and the called TSAP).
-`decodeName_latin1`: a block name of characters 1 to 255 sent one byte per character, as an
-S7-1500 does, reads back as itself; `decodeName_of_zero_mem` and `decodeName.pairs_length`:
+`decodeName_utf8`: a block name sent as UTF-8 without a zero byte, as an S7-1200 and an
+S7-1500 do, reads back as itself (s7commplus-python#325); `decodeName_of_valid` and
+`decodeName_of_invalid`: a name without a zero byte is read as UTF-8 when it is valid UTF-8,
+else one character per byte; `decodeName_of_zero_mem` and `decodeName.pairs_length`:
 a name with a zero byte is read as UTF-16BE.
 
 Plan phase 9a. The client's IO code reads controller
