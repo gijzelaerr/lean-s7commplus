@@ -97,11 +97,15 @@ def utf16be (bytes : List UInt8) : List Char :=
   let (us, odd) := units16 bytes
   utf16Units odd us
 
-/-- A block's name as `add` reads it: UTF-16BE when it has a zero byte, one character per
-    byte otherwise, without trailing NULs. -/
+/-- A block's name as `add` reads it (s7commplus `decode_object_name`): UTF-16BE when it has a
+    zero byte, else UTF-8, or one character per byte when it is not valid UTF-8; without
+    trailing NULs. -/
 def objectName (raw : ByteArray) : String :=
   let bytes := raw.toList
-  let chars := if bytes.contains 0 then utf16be bytes else bytes.map fun b => Char.ofNat b.toNat
+  let chars := if bytes.contains 0 then utf16be bytes
+    else match String.fromUTF8? raw with
+      | some text => text.toList
+      | none => bytes.map fun b => Char.ofNat b.toNat
   String.ofList (chars.reverse.dropWhile (· == '\x00')).reverse
 
 /-- `ATTRIBUTES`: the name, the interface and the comments. -/

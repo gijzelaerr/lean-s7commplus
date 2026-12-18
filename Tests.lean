@@ -3300,9 +3300,13 @@ def testIdentEs : IO Unit := do
   IO.println "IdentES: ok"
 
 def testProgramComments : IO Unit := do
-  -- names as add() reads them: UTF-16BE with a zero byte, one byte per character otherwise
+  -- names as add() reads them: UTF-16BE with a zero byte, else UTF-8, else one byte per character
   check (Comments.objectName (ByteArray.mk #[0x00, 0x44, 0x00, 0x42, 0x00, 0x00]) == "DB") "UTF-16 name"
   check (Comments.objectName (ByteArray.mk #[0xff, 0x41]) == "\u00ffA") "Latin-1 name"
+  check (Comments.objectName "Fußbodenheizung1_DB".toUTF8 == "Fußbodenheizung1_DB") "UTF-8 name"
+  check (Comments.objectName (ByteArray.mk #[0x46, 0x75, 0xdf]) == "Fu\u00df") "invalid UTF-8 name"
+  check (decodeName "Mischer Fußbodenheizung1_DB".toUTF8 == "Mischer Fußbodenheizung1_DB") "UTF-8 data block name"
+  check (decodeName (ByteArray.mk #[0xed, 0xa0, 0x80]) == "\u00ed\u00a0\u0080") "surrogate is not UTF-8"
   check (Comments.objectName (ByteArray.mk #[0xd8, 0x00, 0x00, 0x42]) == "\uFFFDB") "lone surrogate"
   check (Comments.objectName (ByteArray.mk #[0x00, 0x41, 0xd8, 0x00, 0x41]) == "A\uFFFD") "surrogate and odd byte"
   let name (text : String) : Item := .attribute 233 (.scalar (.wstring text.toUTF8))

@@ -75,6 +75,7 @@ from s7commplus.catalog import _WIRE_TYPES, _WRITE_FORMS
 from s7commplus.codec import (
     PValueArray,
     decode_header,
+    decode_object_name,
     decode_pvalue_to_bytes,
     encode_pvalue_array,
     encode_pvalue_typed,
@@ -307,7 +308,7 @@ def lean_block_properties(line: str, python_line: str) -> str:
     fields = parts[1].split("/")
     if fields[1] != "-":
         raw = bytes.fromhex(fields[1])
-        fields[1] = raw.decode("utf-16-be" if b"\x00" in raw else "utf-8", errors="replace").rstrip("\x00").encode().hex()
+        fields[1] = decode_object_name(raw).encode().hex()
     for index in (10, 11):
         texts: dict[str, str] = {}
         for entry in filter(None, fields[index].split(",")):
@@ -942,7 +943,7 @@ def comment_objects(data: bytes) -> str:
         pending.extend(obj.objects)
         rid = obj.relation_id
         raw_name = obj.attributes.get(Ids.OBJECT_VARIABLE_TYPE_NAME, b"")
-        name = raw_name.decode("utf-16-be" if b"\x00" in raw_name else "latin-1", errors="replace").rstrip("\x00")
+        name = decode_object_name(raw_name)
         if rid not in _AREAS and not (name and obj.class_id in _BLOCK_CLASS_IDS):
             continue
         root = obj.class_id == Ids.DB_CLASS_RID and rid & 0xFFFF0000 == Ids.DB_ACCESS_AREA_BASE
