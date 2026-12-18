@@ -82,7 +82,7 @@ shows in the process list and the shell history.
 ## Test
 
 ```console
-python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@333222b1584b28a4226aecc45c5d28e2d31ae517" cryptography
+python -m pip install "s7commplus @ git+https://github.com/gijzelaerr/s7commplus-python@cc507c01a812232b63ea084aafe01b7f84ce3969" cryptography
 python integration.py
 ```
 
