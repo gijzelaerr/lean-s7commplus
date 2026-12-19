@@ -2096,7 +2096,17 @@ def legitimationModeVectors : List (String × Option LegitimationMode) := [
   ("1;6es7 212-1ae50-0xb0;v1.0", some .new), ("1;6ES7 512-1DK01-0AB0;X;V3.1", some .new),
   ("1;6ES7 512-1DK01-0AB0;V03.1", some .new), ("1;6ES7 512-1DK01-0AB0;V123.1", none),
   ("1;6ES7 512\t-1DK01;V3.1", some .new), ("1;6ES7 1\t512;V3.1", some .new), ("1;6ES7 512;V3.", none),
-  ("1;;V3.1", none), ("1;6ES7 515-2FM02-0AB0;S4.1", some .new)]
+  ("1;;V3.1", none), ("1;6ES7 515-2FM02-0AB0;S4.1", some .new),
+  -- S7-1200 G2 numbers without "50-0XB0", and SIPLUS RAIL (TIA Portal V21.1 catalog)
+  ("1;6ES7 216-1AL51-0XB0;V4.2", some .new), ("1;6ES7 217-1AM51-0XB0 ;V4.2", some .new),
+  ("1;6AG1 214-1AH50-7XB0;V4.2", some .new), ("1;6AG1 214-1AF50-2XB0;V4.2", some .new),
+  ("1;6AG2 214-1HH50-4XB0;V4.1", some .new), ("1;6AG2 212-1AE40-1XB0;V4.2", none),
+  ("1;6AG2 214-1AG40-1XB0;V4.7", some .new), ("1;6AG2 516-3FP03-4AB0;V3.0", some .legacy),
+  ("1;6AG2 516-3FP03-4AB0;V4.2", some .new), ("1;6AG1 214-1AG40-2XB0;V4.2", none),
+  ("1; 6ag1 214-1ah50-7xb0;V4.2", some .new), ("1;6ES7 214-1AH5-0XB0;V4.2", none),
+  -- SINUMERIK ONE counts as an S7-1500 (gijzelaerr/s7commplus-python#266)
+  ("1;6FC5 518-4FP00-5AB1;V2.8", none), ("1;6FC5 518-4FP00-5AB1;V3.0", some .legacy),
+  ("1;6FC5 317-4AA01-0AB0;V3.1", some .new), ("1;6fc5  317-4AA01-0AB0;V3.0", some .legacy)]
 
 def longPassword : String := "pässwört-long-enough-to-span-blocks"
 def longUser : String := "Ünïcode user"

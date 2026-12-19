@@ -109,3 +109,13 @@ or about any controller.
   released as a minor version because the old names were wrong rather than a contract a
   consumer could correctly depend on. A consumer that compares `commentobjects` names
   must update to 1.1.0.
+- **1.2.0 — S7-1200 G2, SIPLUS RAIL and SINUMERIK ONE device strings.** s7commplus took any
+  device string holding `50-0XB0` with an S7-1200 model for a G2, and now takes an S7-1200
+  order number (`6ES7 21x-…`, `6AGn 21x-…`) whose second group has a `5` in its fourth
+  place, which also finds the 1216C/1217C G2 (`51-0XB0`) and the SIPLUS G2 CPUs; it reads
+  the series of a SIPLUS RAIL number (`6AG2 …`) after `6AG2` and counts a SINUMERIK ONE
+  (`6FC5 5xx`, `6FC5 317`) as an S7-1500 (gijzelaerr/s7commplus-python#266, #327). Four
+  `mode` seeds and the cases derived from them were added, and the `result` of
+  `mode-003-mutated-00` and `mode-003-mutated-10` changed from `new` to `none`: their inputs
+  (`60S7 212-1AE50-0XB0`, `6EQ7 212-1AE50-0XB0`) are not G2 order numbers. Every other case
+  and every case `id` is unchanged. Released as a minor version on the same grounds as 1.1.0.

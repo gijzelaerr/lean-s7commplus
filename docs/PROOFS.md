@@ -908,7 +908,8 @@ check that the protection level dropped. `legitimate` reproduces s7commplus's re
 `authenticate()` requests byte for byte. `decodeProtectionLevel_canonical`,
 `legitimationVerdict_accepted`, `legitimationOutcome_ok_iff` and `Aes.pkcs7Pad_size`.
 `parsePaom_spec`: a device string gives a model and firmware only without a newline, with
-an ASCII series digit from its second field and the firmware from its last.
+an ASCII series digit from its second field (`orderNumberSeries_digit`: SINUMERIK ONE,
+SIPLUS RAIL and the other order numbers alike) and the firmware from its last.
 `legitimate_omsSecret_after_response`: once a new-mode answer was sent, the OMS secret
 rolls whether the PLC accepted or refused it, as the PLC's own key does.
 
