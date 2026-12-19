@@ -19226,7 +19226,7 @@
    "input_hex": "00170000013a823f00151b313b36305337203231322d31414535302d30584230203b56312e3000",
    "expected": {
     "status": "accept",
-    "result": "new",
+    "result": "none",
     "consumed": 0
    }
   },
@@ -19276,7 +19276,7 @@
    "input_hex": "00170000013a823f00151b313b36455137203231322d31414535302d30584230203b56312e3000",
    "expected": {
     "status": "accept",
-    "result": "new",
+    "result": "none",
     "consumed": 0
    }
   },
@@ -20127,6 +20127,1476 @@
    "expected": {
     "status": "accept",
     "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b364553372032",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-25",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-26",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-28",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-30",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d3058",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-31",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-33",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-34",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-36",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56342e",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-truncated-37",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56342e32",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-extended-00",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56342e320000",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-extended-ff",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56342e3200ff",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-00",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b56342e6e00",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-01",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31434c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-03",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151ad43b36455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-04",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203265362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-07",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313936455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-08",
+   "kind": "mode",
+   "input_hex": "00170000013a823f001505313b36455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-09",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36e0455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-10",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d30584442303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-14",
+   "kind": "mode",
+   "input_hex": "00170000013a823ff100151a313b36455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-15",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d30",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-16",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842307b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d3058dc42303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-18",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d30585242303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455311203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3645ed5337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-21",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36455337203231362d31414c35312d305842303b76342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f30151a313b36455337203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-006-mutated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3645533f203231362d31414c35312d305842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-15",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3641",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b364147312032",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-25",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d314148",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-26",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-28",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-30",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d3758",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-31",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-33",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-34",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-36",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56342e",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-truncated-37",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56342e32",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-extended-00",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56342e320000",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-extended-ff",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56342e3200ff",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-00",
+   "kind": "mode",
+   "input_hex": "00170000013a923f00151a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-01",
+   "kind": "mode",
+   "input_hex": "00170000013a82123f00151a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-03",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d37",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-05",
+   "kind": "mode",
+   "input_hex": "00170000013a833f00151a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-06",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731243231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-07",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d3141",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-08",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414721203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-09",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56342c3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-10",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302db75842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-11",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3641473120503231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-12",
+   "kind": "mode",
+   "input_hex": "001700d600013a823f00151a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-14",
+   "kind": "mode",
+   "input_hex": "00170000013a823f0015f01a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-15",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b364147312032318a2d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-16",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b364147b1203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731b0203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-18",
+   "kind": "mode",
+   "input_hex": "0017000001",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414731203231342d31414835302d375842303b56cd2e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-20",
+   "kind": "mode",
+   "input_hex": "8000170000013a823f00151a313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-21",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3641473120e831342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a213b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-007-mutated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151b313b36414731203231342d31414835302d375842303b56342e3200",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b364147322035",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-25",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d334650",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-26",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-28",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-30",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d3441",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-31",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-33",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-34",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-36",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56332e",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-truncated-37",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56332e30",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-extended-00",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56332e300000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-extended-ff",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56332e3000ff",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-00",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d3346245030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-02",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142383b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-03",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142303b56372e3000",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-04",
+   "kind": "mode",
+   "input_hex": "00170400013a823f00151a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-05",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33468730332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-07",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36412e4732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-08",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b365a4732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-10",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33b9465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-11",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d4d4142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-12",
+   "kind": "mode",
+   "input_hex": "00170008013a823f00151a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-13",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732303531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-14",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d44465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-16",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732203531362d33465030332d344142308b3b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3641473218203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-18",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36414732200331362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a825a00151a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f000c1a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-21",
+   "kind": "mode",
+   "input_hex": "00170000013a82d300151a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-008-mutated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f2d151a313b36414732203531362d33465030332d344142303b56332e3000",
+   "expected": {
+    "status": "accept",
+    "result": "legacy",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-15",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3646",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b364643352033",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-23",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-25",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d344141",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-26",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-28",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-30",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d3041",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-31",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-33",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-34",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-36",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56332e",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-truncated-37",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56332e31",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-extended-00",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56332e310000",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-extended-ff",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56332e3100ff",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-01",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335243331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-02",
+   "kind": "mode",
+   "input_hex": "00170000d5013a823f00151a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-03",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b37464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-05",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304152303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-06",
+   "kind": "mode",
+   "input_hex": "001f0000013a823f00151a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-07",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56332e3102",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-08",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a311d36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-09",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3646433520338331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-11",
+   "kind": "mode",
+   "input_hex": "00170004013a823f00151a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-12",
+   "kind": "mode",
+   "input_hex": "00170000013a823f003c151a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-13",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d344141303189304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-14",
+   "kind": "mode",
+   "input_hex": "00170000018e823f00151a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-15",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464735203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-16",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b56312e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-17",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b3646433520",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-18",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00c31a313b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-19",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d3441413e30312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-20",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142383b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-21",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a713b36464335203331372d34414130312d304142303b56332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "new",
+    "consumed": 0
+   }
+  },
+  {
+   "id": "mode-009-mutated-22",
+   "kind": "mode",
+   "input_hex": "00170000013a823f00151a313b36464335203331372d34414130312d304142303b57332e3100",
+   "expected": {
+    "status": "accept",
+    "result": "none",
     "consumed": 0
    }
   },

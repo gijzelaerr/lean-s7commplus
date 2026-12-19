@@ -134,16 +134,51 @@ def firmwareNumber (field : List Char) : Option Nat :=
     else none
   | [] => none
 
+/-- `field` with the ASCII-letter `prefix` (upper case) removed, any case accepted. -/
+def dropPrefixAnyCase : List Char → List Char → Option (List Char)
+  | [], field => some field
+  | p :: ps, c :: cs => if c.toUpper = p then dropPrefixAnyCase ps cs else none
+  | _ :: _, [] => none
+
+/-- A SINUMERIK ONE order number, as s7commplus `_SINUMERIK_MODEL_NUMBER` matches it:
+    `6FC5`, optional whitespace, then `5` and two digits or `317`. Its PLC is an
+    S7-1500. -/
+def isSinumerikOne (field : List Char) : Bool :=
+  match dropPrefixAnyCase "6FC5".toList field with
+  | some rest =>
+    match rest.dropWhile isAsciiSpace with
+    | '5' :: a :: b :: _ => isAsciiDigit a && isAsciiDigit b
+    | '3' :: '1' :: '7' :: _ => true
+    | _ => false
+  | none => false
+
+/-- The series of a SIPLUS RAIL order number (`6AG2 214-…`), as s7commplus
+    `_SIPLUS_RAIL_MODEL_NUMBER` reads it: the `2` or `5` that starts the three digits
+    after `6AG2`. `modelSeries` finds none there, since no `1` or `7` comes first. -/
+def siplusRailSeries (field : List Char) : Option Char :=
+  match dropPrefixAnyCase "6AG2".toList (field.dropWhile isAsciiSpace) with
+  | some rest =>
+    match rest.dropWhile isAsciiSpace with
+    | s :: a :: b :: _ =>
+      if (s = '2' || s = '5') && isAsciiDigit a && isAsciiDigit b then some s else none
+    | _ => none
+  | none => none
+
+/-- The series digit of an order number, as s7commplus `_parse_paom_string` picks it:
+    `5` for a SINUMERIK ONE, the SIPLUS RAIL series, else `modelSeries`. -/
+def orderNumberSeries (field : List Char) : Option Char :=
+  if isSinumerikOne field then some '5' else (siplusRailSeries field).orElse fun _ => modelSeries field
+
 /-- The series digit and the firmware number of a device string
     `<paom id>;<order number>;…;<firmware>`, as s7commplus `_parse_paom_string` reads it:
-    the model from the second field, the firmware from the last, and nothing from a
-    string with a newline. Digits and whitespace are ASCII only, where Python's `\d` and
-    `\s` also match other Unicode digits and spaces. -/
+    the series from the second field (`orderNumberSeries`), the firmware from the last,
+    and nothing from a string with a newline. Digits and whitespace are ASCII only, where
+    Python's `\d` and `\s` also match other Unicode digits and spaces. -/
 def parsePaom (text : String) : Option (Char × Nat) := do
   if text.toList.contains '\n' then none
   match text.splitOn ";" with
   | _ :: model :: rest@(_ :: _) =>
-    let series ← modelSeries model.toList
+    let series ← orderNumberSeries model.toList
     let firmware ← firmwareNumber (← rest.getLast?).toList
     pure (series, firmware)
   | _ => none
@@ -184,13 +219,44 @@ theorem modelSeries_digit (field : List Char) (c : Char) (h : modelSeries field 
     isAsciiDigit c = true :=
   modelSeries.go_digit field none c (by simp) h
 
+theorem siplusRailSeries_digit (field : List Char) (c : Char) (h : siplusRailSeries field = some c) :
+    isAsciiDigit c = true := by
+  unfold siplusRailSeries at h
+  split at h
+  · split at h
+    · split at h
+      · rename_i s a b _ hcond
+        simp only [Option.some.injEq] at h
+        subst h
+        simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hcond
+        rcases hcond.1.1 with rfl | rfl <;> decide
+      · contradiction
+    · contradiction
+  · contradiction
+
+/-- The series `orderNumberSeries` returns is an ASCII digit. -/
+theorem orderNumberSeries_digit (field : List Char) (c : Char) (h : orderNumberSeries field = some c) :
+    isAsciiDigit c = true := by
+  unfold orderNumberSeries at h
+  split at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    decide
+  · rcases hs : siplusRailSeries field with _ | d
+    · rw [hs] at h
+      exact modelSeries_digit field c h
+    · rw [hs] at h
+      simp only [Option.orElse, Option.some.injEq] at h
+      subst h
+      exact siplusRailSeries_digit field _ hs
+
 /-- An accepted device string has no newline, at least three `;`-separated fields, a
-    series digit in its second field and a firmware number in its last. -/
+    series digit read from its second field and a firmware number in its last. -/
 theorem parsePaom_spec (text : String) (series : Char) (firmware : Nat)
     (h : parsePaom text = some (series, firmware)) :
     '\n' ∉ text.toList ∧ isAsciiDigit series = true ∧
       ∃ paomId model rest last, text.splitOn ";" = paomId :: model :: rest ∧ rest.getLast? = some last ∧
-        modelSeries model.toList = some series ∧ firmwareNumber last.toList = some firmware := by
+        orderNumberSeries model.toList = some series ∧ firmwareNumber last.toList = some firmware := by
   unfold parsePaom at h
   split at h
   · rename_i paomId model second rest hsplit
@@ -200,22 +266,42 @@ theorem parsePaom_spec (text : String) (series : Char) (firmware : Nat)
     · simp only [hnl, ite_false, Option.bind_eq_some_iff,
         Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨s, hs, last, hlast, fw, hfw, rfl, rfl⟩ := h
-      exact ⟨hnl, modelSeries_digit _ _ hs, paomId, model, second :: rest, last, hsplit, hlast, hs, hfw⟩
+      exact ⟨hnl, orderNumberSeries_digit _ _ hs, paomId, model, second :: rest, last, hsplit, hlast, hs, hfw⟩
   · simp only [List.contains_iff_mem, bind] at h
     by_cases hnl : '\n' ∈ text.toList <;> simp [hnl] at h
 
-def hasInfix (needle : List Char) : List Char → Bool
-  | [] => needle.isEmpty
-  | c :: rest => needle.isPrefixOf (c :: rest) || hasInfix needle rest
+def isAsciiLetter (c : Char) : Bool := ('A' ≤ c && c ≤ 'Z') || ('a' ≤ c && c ≤ 'z')
+
+/-- An S7-1200 G2 order number, as s7commplus `_S7_1200_G2_ORDER_NUMBER` matches it: an
+    S7-1200 number (`21x`) whose second group has a `5` in its fourth place
+    (`6ES7 214-1AH50-0XB0`, `6ES7 216-1AL51-0XB0`, `6AG1 214-1AF50-2XB0`). -/
+def isS71200G2 (field : List Char) : Bool :=
+  match field.dropWhile isAsciiSpace with
+  | '6' :: rest =>
+    let afterPrefix : Option (List Char) :=
+      match dropPrefixAnyCase "ES7".toList rest with
+      | some r => some r
+      | none =>
+        match dropPrefixAnyCase "AG".toList rest with
+        | some (d :: r) => if isAsciiDigit d then some r else none
+        | _ => none
+    match afterPrefix.map (·.dropWhile isAsciiSpace) with
+    | some ('2' :: '1' :: d :: '-' :: e :: l1 :: l2 :: '5' :: f :: '-' :: _) =>
+      isAsciiDigit d && isAsciiDigit e && isAsciiLetter l1 && isAsciiLetter l2 && isAsciiDigit f
+    | _ => false
+  | _ => false
 
 /-- The exchange the firmware of a device string expects, `none` when it does not
     support legitimation (s7commplus `decide_legitimation_mode`). -/
 def decideLegitimationMode (text : String) : Option LegitimationMode := do
   let (series, firmware) ← parsePaom text
+  let g2 := match text.splitOn ";" with
+    | _ :: model :: _ => isS71200G2 model.toList
+    | _ => false
   if series = '5' then
     if firmware < 209 then none
     else some (if firmware < 301 then .legacy else .new)
-  else if series = '2' && hasInfix "50-0XB0".toList (text.toList.map Char.toUpper) then
+  else if series = '2' && g2 then
     some .new
   else if series = '2' then
     if firmware < 403 then none
